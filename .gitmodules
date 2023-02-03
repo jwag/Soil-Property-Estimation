@@ -1,0 +1,3 @@
+[submodule "gym-simple-blade"]
+	path = gym-simple-blade
+	url = git@public.git.erdc.dren.mil:erdc_robotics/earthmoving/gym-simple-blade.git
