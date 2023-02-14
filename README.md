@@ -1,9 +1,9 @@
 # Installation
 
 ## Vortex
-Install Vortex version 2022.4 or later and add edit the User environmental variable PYTHONPATH to point to the Vortex Python3 modules(Vortex and vxatp3)
+Install Vortex version 2023.1 or later and add edit the User environmental variable PYTHONPATH to point to the Vortex Python3 modules(Vortex and vxatp3)
 ```
-PYTHONPATH=C:\CM Labs\Vortex Studio 2022.4\bin
+PYTHONPATH=C:\CM Labs\Vortex Studio 2023.1\bin
 ```
 ## Soil Property Estimation
 
