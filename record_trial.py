@@ -18,7 +18,7 @@ if __name__== "__main__":
     TRIAL_NAME = 'test_record'
     insert_obstacle = False
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
-    num_trials = 2
+    num_trials = 1
     H = 135
     # A single trial is composed of multiple episodes that get recorded seprately
     episodes_per_trial = 3
@@ -34,30 +34,35 @@ if __name__== "__main__":
             plot_hm=True)
         obs = env.reset(options=options)
         env.render(mode)
-        a_last = env.start_vel # Initialize with random velocity
+        a_last = env.start_cmd # Initialize with random command
+        a_last[1] = a_last[1] + obs['position'][1] #Turn relative z command into absolute
+        a_full = env.get_full_action(a_last)
         N = H * episodes_per_trial
-        recording_hm = np.zeros((N,)+obs['heightmap'].shape, dtype=np.float32)
         recording_pos = np.zeros((N,)+obs['position'].shape, dtype=np.float32)
         recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
-        recording_action = np.zeros((N,)+a_last.shape, dtype=np.float32)
+        recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
+        recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
+        recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
         print("Starting Trial {}".format(i))
         time.sleep(1)
         for s in range(N):
             # start = time.time()
             # TODO: Preallocate list so that this is faster!!!
-            recording_hm[s] = obs['heightmap']
             recording_pos[s]  = obs['position']
             recording_vel[s] = obs['velocity']
+            recording_force[s] = obs['cuttingForce']
+            recording_depth[s] = obs['depthImage']
 
             a = env.get_keyboard_action(a_last)
+            a_full = env.get_full_action(a_last)
             # override with constant vel
             # a = [1.5,0.05]
-            recording_action[s]  = a
+            recording_action[s]  = a_full
             # Note: it is important to use a copy here otherwise we end up shifting the control
             # signal by 1 timestep backward essentially adding a delay in the system
             a_last = a.copy()
             #start = time.time()
-            obs, reward, done, info = env.step(a)
+            obs, reward, done, info = env.step(a_full[[0,2]])
             # end = time.time()
             # print ("Freq for step: {}".format(1/(end-start)))
             if s % 5 == 0:
@@ -68,29 +73,58 @@ if __name__== "__main__":
         for i in range(episodes_per_trial):
             full_filename = filename + '_' + str(i) + '.npz'
             steps = np.arange(i*H,(i+1)*H)
-            np.savez_compressed(full_filename, heightmap=recording_hm[steps], position=recording_pos[steps], velocity=recording_vel[steps], action=recording_action[steps],
-                                                roi_goal_height=env.roi_goal_height, roi_position=env.box_c[0], roi_exists=env.roi_exists)
+            np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
+                                               action=recording_action[steps], metadata=env.metadata)
         # plt.ioff()
         env.render(mode)
 
-        # M = len(recording_vel)
+        M = len(recording_force)
+        f = recording_force
+        p = recording_pos
+        v = recording_vel
+        a = recording_action
+        d = recording_depth
         # vtruth = np.zeros((2,M))
         # vctrl = np.zeros((2,M))
         # for i in np.arange(M):
         #     vtruth[:,i] = recording_vel[i]
         #     vctrl[:,i] = recording_action[i]
 
-        # v_fig = plt.figure()
-        # v_ax = v_fig.gca()
-        # v_ax.plot(vtruth[0,:],'-r', label='Velocity 1 truth')
-        # v_ax.plot(vctrl[0,:],'*r', label='Velocity 1 Control')
-        # v_ax.plot(vtruth[1,:],'-b', label='Velocity 2 truth')
-        # v_ax.plot(vctrl[1,:],'*b', label='Velocity 2 Control')
-        # v_ax.legend()
-        # plt.title("Directly from episode")
-        # plt.show()
+        f_fig = plt.figure()
+        f_ax = f_fig.gca()
+        f_ax.plot(f[:,0],'-r', label='X Force')
+        f_ax.plot(f[:,1],'-b', label='Z Force')
+        f_ax.legend()
+        plt.title("Recorded Forces")
 
-        # add python path stuff in readme
-        # Record a small number of trials ~10
-        # Read up on how to do DMD with control
+        p_fig = plt.figure()
+        p_ax = p_fig.gca()
+        # position: blade x position, chassis z position, blade z position
+        # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
+        p_ax.plot(p[:,0],'-r', label='Blade X Position')
+        p_ax.plot(p[:,2],'-b', label='Blade Z Position')
+        p_ax.plot(a[:,1],'-.b', label='Blade Z Absolute Position Command')
+        p_ax.plot(a[:,2],':b', label='Blade Z Relative Position Command')
+        p_ax.plot(p[:,1],'--b', label='Chassis Z Position')
+        p_ax.legend()
+        plt.title("Recorded Positions")
+
+        v_fig = plt.figure()
+        v_ax = v_fig.gca()
+        # velocity: chassis x velocity, chassis z velocity, blade z velocity
+        # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
+        v_ax.plot(v[:,0],'-r', label='Chassis X Velocity')
+        v_ax.plot(a[:,0],'-.r', label='Chassis X Velocity Command')
+        v_ax.plot(v[:,2],'-b', label='Blade Z Velocity')
+        v_ax.plot(v[:,1],'--b', label='Chassis Z Velocity')
+        v_ax.legend()
+        plt.title("Recorded Velocities")
+
+        d_fig = plt.figure()
+        d_ax = d_fig.gca()
+        im = d_ax.imshow(d[M-1], cmap='inferno_r')
+        plt.title("Final Depth Image")
+        d_fig.colorbar(im, ax=d_ax)
+        plt.show()
+
         # Be nice to yourself. You are doing a good job. :)
