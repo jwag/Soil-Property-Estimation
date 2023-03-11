@@ -75,6 +75,7 @@ if __name__== "__main__":
             steps = np.arange(i*H,(i+1)*H)
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
                                                action=recording_action[steps], metadata=env.metadata)
+            # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
 
