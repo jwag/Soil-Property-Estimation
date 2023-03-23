@@ -16,8 +16,16 @@ if __name__== "__main__":
     # env.render(mode)
     DIR_NAME = 'data/record0'
     TRIAL_NAME = 'test_record'
-    insert_obstacle = False
+    randomize_hm = False
+    randomize_slope = False
+    slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+    insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
+    randomize_z_start = True
+    blade_x = None
+    soil_type = 'Loam'
+    init_rel_density = 50.0
+    remove_particles = False
     num_trials = 1
     H = 135
     # A single trial is composed of multiple episodes that get recorded seprately
@@ -29,9 +37,17 @@ if __name__== "__main__":
         timestr = time.strftime("%Y-%m-%d--%H%M.%S")
         filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
         options = dict(
+            randomize_hm=randomize_hm,
+            randomize_slope=randomize_slope,
+            slope_range=slope_range,
             insert_obstacle=insert_obstacle, 
-            obstacle_position=obstacle_position, 
-            plot_hm=True)
+            obstacle_position=obstacle_position,  
+            blade_x=blade_x, 
+            randomize_z_start=randomize_z_start, 
+            plot_hm=True,
+            soil_type=soil_type,
+            init_rel_density=init_rel_density,
+            remove_particles=remove_particles)
         obs = env.reset(options=options)
         env.render(mode)
         a_last = env.start_cmd # Initialize with random command
