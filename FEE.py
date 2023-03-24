@@ -149,65 +149,134 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     plt.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     plt.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath):
+def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
     c = metadata['soil_cohesion']
-    c = 10000 # Override
+    # c = 10000 # Override
     gamma = metadata['soil_moist_unit_weight']
     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
     c_a = metadata['soil_tool_adhesion']
-    c_a = 5000 # Override
+    # c_a = 5000 # Override
     alpha = 0.0
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
     w = metadata['tool_width']
     Q = 0.0
 
-    print("phi={}".format(phi))
-    print("c={}".format(c))
-    print("gamma={}".format(gamma))
-    print("delta={}".format(delta))
-    print("c_a={}".format(c_a))
-    print("alpha={}".format(alpha))
-    print("rho={}".format(rho))
-    print("w={}".format(w))
-    print("Q={}".format(Q))
+    print("Original Parameters:")
+    print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
+
+    # Increment parameters using provided deltas
+    phi += dphi
+    c += dc
+    gamma += dgamma
+    delta += ddelta
+    c_a += dc_a
+    alpha += dalpha
+    rho += drho
+    w += dw
+    Q += dQ
 
     soil_surface_height = metadata['cut_depth_offset']
 
-    d_test = 0.1
+    d_test = 0.1 # Not used in computing beta. TODO: Clean this up so we can just get beta from a funciton call
     _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q, min_force=True, minimizer='accurate')
 
     N = data['position'].shape[0]
     F_FEE = np.zeros((N,2))
+    cut_depths = np.zeros((N))
     F_mag_FEE = np.zeros((N))
     for i in range(N):
         # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
         d = -(data['position'][i,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+        cut_depths[i] = d
+        d += dd
         if d > 0:
-            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta)
+            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta, print_ang_sum=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
         F_FEE[i,0] = math.cos(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
         F_FEE[i,1] = math.sin(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
-        if F_FEE[i,1] > 10:
-            print(F_FEE[i])
 
     F = data['cuttingForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
+    d_ax = f_ax.twinx()
     f_ax.plot(F[:,0],'-r', label='X Force')
     f_ax.plot(F[:,1],'-b', label='Z Force')
     f_ax.plot(F_FEE[:,0],'--r', label='FEE X Force')
     f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force')
-    f_ax.legend()
-    plt.title("Recorded Forces")
+    f_ax.set_ylabel('Force (N)')
+    d_ax.plot(cut_depths,'-g', label='Cut Depth')
+    d_ax.set_ylabel('Cut Depth (m)')
+    h1, l1 = f_ax.get_legend_handles_labels()
+    h2, l2 = d_ax.get_legend_handles_labels()
+    f_ax.legend(h1+h2, l1+l2, loc=2)
+    plt.title("Recorded Forces vs. FEE Forces")
     # plt.show()
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
     # plt.plot(d, FEE, marker="o", markersize=10, markeredgecolor="blue", markerfacecolor="blue")
+
+def plot_forces(data):
+    f = data['cuttingForce']
+    f_fig = plt.figure()
+    f_ax = f_fig.gca()
+    f_ax.plot(f[:,0],'-r', label='X Force')
+    f_ax.plot(f[:,1],'-b', label='Z Force')
+    f_ax.legend()
+    plt.title("Recorded Forces")
+
+def plot_positions(data):
+    p = data['position']
+    a = data['action']
+    p_fig = plt.figure()
+    px_ax = p_fig.gca()
+    pz_ax = px_ax.twinx()
+    # position: blade x position, chassis z position, blade z position
+    # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
+    px_ax.plot(p[:,0],'-r', label='Blade X Position')
+    px_ax.set_ylabel('X Position (m)')
+    pz_ax.plot(p[:,2],'-b', label='Blade Z Position')
+    pz_ax.plot(a[:,1],'-.b', label='Blade Z Absolute Position Command')
+    pz_ax.plot(a[:,2],':b', label='Blade Z Relative Position Command')
+    pz_ax.plot(p[:,1],'--b', label='Chassis Z Position')
+    pz_ax.set_ylabel('Z Position (m)')
+    h1, l1 = px_ax.get_legend_handles_labels()
+    h2, l2 = pz_ax.get_legend_handles_labels()
+    px_ax.legend(h1+h2, l1+l2, loc=2)
+    plt.title("Recorded Positions")
+
+def plot_velocities(data):
+    v = data['velocity']
+    a = data['action']
+    v_fig = plt.figure()
+    vx_ax = v_fig.gca()
+    vz_ax = vx_ax.twinx()
+    # velocity: chassis x velocity, chassis z velocity, blade z velocity
+    # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
+    vx_ax.plot(v[:,0],'-r', label='Chassis X Velocity')
+    vx_ax.plot(a[:,0],'-.r', label='Chassis X Velocity Command')
+    vx_ax.set_ylabel('X Velocity (m/s)')
+    vz_ax.plot(v[:,2],'-b', label='Blade Z Velocity')
+    vz_ax.plot(v[:,1],'--b', label='Chassis Z Velocity')
+    vz_ax.set_ylabel('Z Velocity (m/s)')
+    h1, l1 = vx_ax.get_legend_handles_labels()
+    h2, l2 = vz_ax.get_legend_handles_labels()
+    vx_ax.legend(h1+h2, l1+l2, loc=2)
+    plt.title("Recorded Velocities")
+
+def plot_depth(data):
+    d = data['depth']
+    N = data['position'].shape[0]
+    d_fig = plt.figure()
+    d_ax = d_fig.gca()
+    im = d_ax.imshow(d[N-1], cmap='inferno_r')
+    plt.title("Final Depth Image")
+    d_fig.colorbar(im, ax=d_ax)
+    plt.show()
 
 
 if __name__== "__main__":
@@ -236,6 +305,8 @@ if __name__== "__main__":
     # print('Resulting Soil Failure Angle beta (deg) = ' + str(beta * 180 / math.pi))
 
     fpath1 = 'data/record0/test_record_no_particles-2023-03-24--0914.07_0.npz'
+    data = np.load(fpath, allow_pickle=True)
+    plot_forces(data)
     fpath2 = 'data/record0/test_record_no_particles-2023-03-24--0914.07_1.npz'
     fpath3 = 'data/record0/test_record_no_particles-2023-03-24--0914.07_2.npz'
     plot_FEE_vs_measured(fpath1)
