@@ -15,7 +15,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record0'
-    TRIAL_NAME = 'test_record'
+    TRIAL_NAME = 'test_record_no_particles'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -25,7 +25,7 @@ if __name__== "__main__":
     blade_x = None
     soil_type = 'Loam'
     init_rel_density = 50.0
-    remove_particles = False
+    remove_particles = True
     num_trials = 1
     H = 135
     # A single trial is composed of multiple episodes that get recorded seprately
@@ -90,7 +90,7 @@ if __name__== "__main__":
             full_filename = filename + '_' + str(i) + '.npz'
             steps = np.arange(i*H,(i+1)*H)
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
-                                               action=recording_action[steps], metadata=env.metadata)
+                                               action=recording_action[steps], metadata=env.soil_metadata)
             # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
