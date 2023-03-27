@@ -154,18 +154,15 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
     c = metadata['soil_cohesion']
-    # c = 10000 # Override
     gamma = metadata['soil_moist_unit_weight']
     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
     c_a = metadata['soil_tool_adhesion']
-    # c_a = 5000 # Override
     alpha = 0.0
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
     w = metadata['tool_width']
-    Q = 0.0
 
-    print("Original Parameters:")
-    print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
+    # print("Original Parameters:")
+    # print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
 
     # Increment parameters using provided deltas
     phi += dphi
@@ -176,12 +173,12 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
     alpha += dalpha
     rho += drho
     w += dw
-    Q += dQ
 
     soil_surface_height = metadata['cut_depth_offset']
 
     d_test = 0.1 # Not used in computing beta. TODO: Clean this up so we can just get beta from a funciton call
-    _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q, min_force=True, minimizer='accurate')
+    Q_test = 0.0
+    _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, min_force=True, minimizer='accurate')
 
     N = data['position'].shape[0]
     F_FEE = np.zeros((N,2))
@@ -192,6 +189,8 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
         d = -(data['position'][i,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         cut_depths[i] = d
         d += dd
+        Q = data['surchargeForce'][i]
+        Q += dQ
         if d > 0:
             F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta, print_ang_sum=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
@@ -201,11 +200,14 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
         F_FEE[i,1] = math.sin(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
 
     F = data['cuttingForce']
-    f_fig = plt.figure()
+    s = data['surchargeForce']
+    f_fig = plt.figure(1)
+    f_fig.clf()
     f_ax = f_fig.gca()
     d_ax = f_ax.twinx()
     f_ax.plot(F[:,0],'-r', label='X Force')
     f_ax.plot(F[:,1],'-b', label='Z Force')
+    f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.plot(F_FEE[:,0],'--r', label='FEE X Force')
     f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force')
     f_ax.set_ylabel('Force (N)')
@@ -215,6 +217,8 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
     h2, l2 = d_ax.get_legend_handles_labels()
     f_ax.legend(h1+h2, l1+l2, loc=2)
     plt.title("Recorded Forces vs. FEE Forces")
+    # Change size of figure
+    f_fig.set_size_inches(12, 8)
     # plt.show()
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
@@ -222,10 +226,12 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
 
 def plot_forces(data):
     f = data['cuttingForce']
+    s = data['surchargeForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
     f_ax.plot(f[:,0],'-r', label='X Force')
     f_ax.plot(f[:,1],'-b', label='Z Force')
+    f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
     plt.title("Recorded Forces")
 

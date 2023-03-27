@@ -15,17 +15,18 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record0'
-    TRIAL_NAME = 'test_record_no_particles_longer_real'
+    TRIAL_NAME = 'test_record_no_merge_w_surcharge_noxzlimit'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
     insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
-    randomize_z_start = True
+    randomize_z_start = False
     blade_x = None
+    blade_vx = 0.0
     soil_type = 'Loam'
     init_rel_density = 50.0
-    remove_particles = True
+    particle_config = 'Disable Merging'
     num_trials = 1
     H = 600
     # A single trial is composed of multiple episodes that get recorded seprately
@@ -43,11 +44,12 @@ if __name__== "__main__":
             insert_obstacle=insert_obstacle, 
             obstacle_position=obstacle_position,  
             blade_x=blade_x, 
+            blade_vx=blade_vx,
             randomize_z_start=randomize_z_start, 
             plot_hm=True,
             soil_type=soil_type,
             init_rel_density=init_rel_density,
-            remove_particles=remove_particles)
+            particle_config=particle_config)
         obs = env.reset(options=options)
         env.render(mode)
         a_last = env.start_cmd # Initialize with random command
@@ -57,6 +59,7 @@ if __name__== "__main__":
         recording_pos = np.zeros((N,)+obs['position'].shape, dtype=np.float32)
         recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
         recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
+        recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
         recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
         recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
         print("Starting Trial {}".format(i))
@@ -68,6 +71,7 @@ if __name__== "__main__":
             recording_vel[s] = obs['velocity']
             recording_force[s] = obs['cuttingForce']
             recording_depth[s] = obs['depthImage']
+            recording_surcharge[s] = obs['surchargeForce']
 
             a = env.get_keyboard_action(a_last)
             a_full = env.get_full_action(a_last)
@@ -90,13 +94,15 @@ if __name__== "__main__":
             full_filename = filename + '_' + str(i) + '.npz'
             steps = np.arange(i*H,(i+1)*H)
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
-                                               depth=recording_depth[steps], action=recording_action[steps], metadata=env.soil_metadata)
+                                               surchargeForce=recording_surcharge[steps], depth=recording_depth[steps], action=recording_action[steps],
+                                               metadata=env.soil_metadata)
             # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
 
         M = len(recording_force)
         f = recording_force
+        s = recording_surcharge
         p = recording_pos
         v = recording_vel
         a = recording_action
