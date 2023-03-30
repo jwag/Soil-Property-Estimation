@@ -10,7 +10,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=True, minimizer='fast', print_ang_sum=True):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
 
     # ## Parameters
     # # Soil properties
@@ -30,8 +30,6 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
     # # Outside Forces
     # Q = 10                   # surcharge force per tool width
 
-    # Model warning params
-    warn_factor_rad = .1/180 * math.pi
 
     def N_gamma_fn(beta, print_ang_sum=False):
 
@@ -43,15 +41,29 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
         N_gamma = ( (cot(rho) + cot(beta)) * math.sin(alpha + phi + beta) ) / (2 *  math.sin(delta + rho + phi + beta) )
 
         ang_sum = delta + rho + phi + beta
-        # if ( ang_sum >= math.pi - warn_factor_rad):
-        #     print("WARNING: Approaching singular configuration of model with ang_sum = " + str(ang_sum*180/math.pi))
+        # Hack to fix bug with basin hopping see https://github.com/scipy/scipy/issues/7799
+        scale_N_gamma = 1000
+        intercept_N_gamma = 5
+        violation1 = 0
+        violation2 = 0
+        if ( ang_sum <= 0):
+            violation1 = abs(ang_sum)
+        elif(ang_sum >= math.pi):
+            violation1 = abs(ang_sum - math.pi)
+        if (beta <= 0):
+            violation2 = abs(beta)
+        elif(beta >= math.pi/2):
+            violation2 = abs(beta - math.pi/2)
+        if (violation1 > 0 or violation2 > 0):
+            N_gamma = (violation1+violation2)*scale_N_gamma + intercept_N_gamma
+            
 
         if ( print_ang_sum):
             print("ang_sum = delta + rho + phi + beta = " + str(ang_sum*180/math.pi))
 
         return N_gamma
 
-    def FEE_fn(beta, print_ang_sum=False):
+    def FEE_fn(beta, print_ang_sum=False, print_components=False):
 
         # Model outputs
         # beta:                   soil failure angle
@@ -66,26 +78,65 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
         # Adhesive force coeficient
         N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(delta + rho + phi + beta) )
 
-        F = w * (gamma * pow(d,2) * N_gamma + c * d * N_c + Q * N_Q + c_a * d * N_a)
+        C_gamma = w * (gamma * pow(d,2) * N_gamma)
+        C_c = w * (c * d * N_c)
+        C_q = w * (Q * N_Q)
+        C_a = w * (c_a * d * N_a)
+        F = C_gamma + C_q + C_c + C_a
+        if print_components:
+            print("C_gamma = {}, C_q = {}, C_c = {}, C_a = {}".format(C_gamma, C_q, C_c, C_a))
+
+        # F = w * (gamma * pow(d,2) * N_gamma + c * d * N_c + Q * N_Q + c_a * d * N_a)
 
         return F
 
     class MyBounds(object):
-        def __init__(self, xmax=60/180 * math.pi, xmin=5/180 * math.pi , fmin=0.0):
-            self.xmax = np.array([xmax,xmax])
-            self.xmin = np.array([xmin,xmin])
+        def __init__(self, delta, rho, phi, betamax=math.pi/2, betamin= 0 , angsummin=0, angsummax=math.pi, fmin=0.0):
+            self.delta = delta
+            self.rho = rho
+            self.phi = phi
+            self.xmax = np.array([betamax,betamax])
+            self.xmin = np.array([betamin,betamin])
+            self.angsummax = np.array([angsummax,angsummax])
+            self.angsummin = np.array([angsummin,angsummin])
             self.fmin = fmin
         def __call__(self, **kwargs):
-            x = kwargs["x_new"]
+            beta = kwargs["x_new"]
             f_new = kwargs["f_new"]
-            tmax = bool(np.all(x <= self.xmax))
-            tmin = bool(np.all(x >= self.xmin))
+            # print("beta = " + str(beta))
+            # print("xmax = " + str(self.xmax))
+            # print("xmin = " + str(self.xmin))
+            tmax = bool(np.all(beta <= self.xmax))
+            tmin = bool(np.all(beta >= self.xmin))
+            # print("tmin = " + str(tmin))
+            # print("tmax = " + str(tmax))
             fvalid = f_new > self.fmin
-            return tmax and tmin and fvalid
+            ang_sum = delta + rho + phi + beta
+            asmax = bool(np.all(ang_sum <= self.angsummax))
+            asmin = bool(np.all(ang_sum >= self.angsummin))
+            # if not asmax or not asmin:
+            #     print("ang_sum = delta + rho + phi + beta = " + str(ang_sum*180/math.pi))
+            #     # print("beta = " + str(beta*180/math.pi))
+            #     print("beta = " + str(beta))
+            # if not (tmax and tmin and fvalid and asmax and asmin):
+            #     print("beta = " + str(beta))
+            #     print("ang_sum = " + str(ang_sum*180/math.pi))
+            #     print("tmin = " + str(tmin))
+            #     print("tmax = " + str(tmax))
+            #     print("fvalid = " + str(fvalid))
+            #     print("asmax = " + str(asmax))
+            #     print("asmin = " + str(asmin))
+            return tmax and tmin and fvalid and asmax and asmin
 
     def debug(x, f, accepted):
         return
-        print("f({})={}, \tIs accepted: {}".format(round(x[0]*180/math.pi,3),round(f, 3), int(accepted)))
+        beta = x[0]
+        ang_sum = delta + rho + phi + beta
+        print("----------------------------------")
+        print("beta = " + str(beta))
+        print("f(beta={})={}, \tIs accepted: {}".format(round(beta*180/math.pi,3),round(f, 3), int(accepted)))
+        print("ang_sum = delta + rho + phi + beta = " + str(ang_sum*180/math.pi))
+        print("----------------------------------")
 
     if min_force:
         if minimizer=='fast':
@@ -93,15 +144,15 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
             beta = res.x
         elif minimizer=='accurate':
             minimizer_kwargs = {"method": "BFGS"}
-            mybounds = MyBounds()
-            res = basinhopping(N_gamma_fn, 0.35, minimizer_kwargs=minimizer_kwargs, niter=50, stepsize=0.4, accept_test=mybounds, callback=debug)
+            mybounds = MyBounds(delta, rho, phi)
+            res = basinhopping(N_gamma_fn, 0.35, minimizer_kwargs=minimizer_kwargs, niter=50, T=0.1, stepsize=0.1, accept_test=mybounds, callback=debug)
             beta = res.x[0]
 
         F = FEE_fn(beta, print_ang_sum=print_ang_sum)
     elif beta is not None:
-        F = FEE_fn(beta)
+        F = FEE_fn(beta, print_ang_sum = print_ang_sum, print_components=print_components)
     else:
-        beta = np.arange(5/180 * math.pi, 60/180 * math.pi , 1/180 * math.pi)
+        beta = np.arange(1/180 * math.pi, 89/180 * math.pi , 1/180 * math.pi)
         F = np.array([FEE_fn(b) for b in beta])
 
     return F, beta
@@ -122,13 +173,16 @@ def plot_FEE_F_v_beta_for_phi(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0
 def plot_FEE_F_v_beta(phi=0.75, c=1105, gamma=14635, delta=0.17, c_a=200, d=0.1, alpha=0.0, rho=1.39, w=3.164, Q=0.0):
     F, beta = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, min_force=False)
     F_min, beta_min = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, min_force=True, minimizer='accurate')
-    plt.plot(beta * 180 / math.pi, F)
+    fig = plt.figure(1)
+    fig.clf()
+    ax = fig.gca()
+    ax.plot(beta * 180 / math.pi, F)
     min_coords = [beta_min * 180 / math.pi, F_min]
-    plt.plot(min_coords[0], min_coords[1], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
-    plt.xlabel('beta (deg)')
-    plt.ylabel('F')
+    ax.plot(min_coords[0], min_coords[1], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
+    ax.set_xlabel('beta (deg)')
+    ax.set_ylabel('F')
     plt.title("Failure Force vs. Failure Angle")
-    plt.text(min_coords[0], min_coords[1]+(max(F)-min(F))*0.1, "beta = {:.1f}".format(min_coords[0]) + ', F = {:.1f}'.format(min_coords[1]), fontsize=12 )
+    ax.text(min_coords[0], min_coords[1]+(max(F)-min(F))*0.1, "beta = {:.1f}".format(min_coords[0]) + ', F = {:.1f}'.format(min_coords[1]), fontsize=12 )
 
 
 def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0.0, rho=1.3, w=3.164, Q=10.0):
@@ -141,15 +195,18 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
         f, b = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, min_force=True, minimizer='accurate',print_ang_sum=False)
         F[ind] = f
         beta[ind] = b
-    plt.plot(d_range, F)
-    plt.xlabel('d (m)')
-    plt.ylabel('F')
+    fig = plt.figure(1)
+    fig.clf()
+    ax = fig.gca()
+    ax.plot(d_range, F)
+    ax.set_xlabel('d (m)')
+    ax.set_ylabel('F')
     plt.title("Failure Force vs. Depth of Cut")
     ind = int(d_len/2)
-    plt.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
-    plt.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
+    ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
+    ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0):
+def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=0.5, dbeta=0.0):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -179,6 +236,9 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
     d_test = 0.1 # Not used in computing beta. TODO: Clean this up so we can just get beta from a funciton call
     Q_test = 0.0
     _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, min_force=True, minimizer='accurate')
+    # beta = 23.0 * math.pi/180
+    beta += dbeta
+    print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
 
     N = data['position'].shape[0]
     F_FEE = np.zeros((N,2))
@@ -191,8 +251,10 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
         d += dd
         Q = data['surchargeForce'][i]
         Q += dQ
+        Q *= surchargeContributionFactor
+        
         if d > 0:
-            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta, print_ang_sum=False)
+            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
@@ -201,24 +263,30 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
 
     F = data['cuttingForce']
     s = data['surchargeForce']
+    F_react = cut_depths * 287000.0
+    simFEE = data['FEEForce'] #* w # Testing if vortex reports force/unit tool width
     f_fig = plt.figure(1)
     f_fig.clf()
     f_ax = f_fig.gca()
     d_ax = f_ax.twinx()
     f_ax.plot(F[:,0],'-r', label='X Force')
-    f_ax.plot(F[:,1],'-b', label='Z Force')
+    f_ax.plot(F[:,1] -400*9.81,'-b', label='Z Force') # Figure out where we want to account for gravity
     f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
+    f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+    # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')
+    f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force') # TODO: remove sign later after recording new data
     f_ax.plot(F_FEE[:,0],'--r', label='FEE X Force')
-    f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force')
+    # f_ax.plot(F_react[:],'-g', label='Linear Reaction Force')
+    f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force') # TODO: Figure out where to flip sign
     f_ax.set_ylabel('Force (N)')
-    d_ax.plot(cut_depths,'-g', label='Cut Depth')
+    d_ax.plot(cut_depths,'-c', label='Cut Depth')
     d_ax.set_ylabel('Cut Depth (m)')
     h1, l1 = f_ax.get_legend_handles_labels()
     h2, l2 = d_ax.get_legend_handles_labels()
     f_ax.legend(h1+h2, l1+l2, loc=2)
     plt.title("Recorded Forces vs. FEE Forces")
     # Change size of figure
-    f_fig.set_size_inches(12, 8)
+    f_fig.set_size_inches(8, 6)
     # plt.show()
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
@@ -227,13 +295,17 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
 def plot_forces(data):
     f = data['cuttingForce']
     s = data['surchargeForce']
+    simFEE = data['FEEForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
     f_ax.plot(f[:,0],'-r', label='X Force')
     f_ax.plot(f[:,1],'-b', label='Z Force')
+    f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+    f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
     plt.title("Recorded Forces")
+    f_fig.set_size_inches(8, 6)
 
 def plot_positions(data):
     p = data['position']
@@ -254,6 +326,7 @@ def plot_positions(data):
     h2, l2 = pz_ax.get_legend_handles_labels()
     px_ax.legend(h1+h2, l1+l2, loc=2)
     plt.title("Recorded Positions")
+    p_fig.set_size_inches(8, 6)
 
 def plot_velocities(data):
     v = data['velocity']
@@ -273,6 +346,7 @@ def plot_velocities(data):
     h2, l2 = vz_ax.get_legend_handles_labels()
     vx_ax.legend(h1+h2, l1+l2, loc=2)
     plt.title("Recorded Velocities")
+    v_fig.set_size_inches(8, 6)
 
 def plot_depth(data):
     d = data['depth']
@@ -282,7 +356,7 @@ def plot_depth(data):
     im = d_ax.imshow(d[N-1], cmap='inferno_r')
     plt.title("Final Depth Image")
     d_fig.colorbar(im, ax=d_ax)
-    plt.show()
+    d_fig.set_size_inches(8, 6)
 
 
 if __name__== "__main__":

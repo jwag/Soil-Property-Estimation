@@ -3,8 +3,10 @@ import gym_simple_blade
 import matplotlib.pyplot as plt
 import keyboard
 import numpy as np
+import math
 import os
 import time
+import FEE
 
 
 if __name__== "__main__":
@@ -15,7 +17,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record0'
-    TRIAL_NAME = 'test_record_no_merge_w_surcharge_noxzlimit'
+    TRIAL_NAME = 'vortex_test_part_nomerge_rel_density_0_dynamic_contact_stiffness_disabled'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -25,7 +27,7 @@ if __name__== "__main__":
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Loam'
-    init_rel_density = 50.0
+    init_rel_density = 0.0
     particle_config = 'Disable Merging'
     num_trials = 1
     H = 600
@@ -60,6 +62,7 @@ if __name__== "__main__":
         recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
         recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
         recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
+        recording_FEE_force = np.zeros((N,)+obs['FEEForce'].shape, dtype=np.float32)
         recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
         recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
         print("Starting Trial {}".format(i))
@@ -72,6 +75,7 @@ if __name__== "__main__":
             recording_force[s] = obs['cuttingForce']
             recording_depth[s] = obs['depthImage']
             recording_surcharge[s] = obs['surchargeForce']
+            recording_FEE_force[s] = obs['FEEForce']
 
             a = env.get_keyboard_action(a_last)
             a_full = env.get_full_action(a_last)
@@ -87,6 +91,18 @@ if __name__== "__main__":
             # print ("Freq for step: {}".format(1/(end-start)))
             if s % 5 == 0:
                 env.render(mode)
+                metadata = env.soil_metadata
+                phi = metadata['soil_internal_friction_angle']
+                c = metadata['soil_cohesion']
+                gamma = metadata['soil_moist_unit_weight']
+                delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
+                c_a = metadata['soil_tool_adhesion']
+                alpha = 0.0
+                rho = (90-metadata['blade_angle_deg'])*math.pi/180
+                w = metadata['tool_width']
+                soil_surface_height = metadata['cut_depth_offset']
+                d = -(obs['position'][2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+                env.set_overlay_text('Cut Depth: {}'.format(d))
             # end = time.time()
             # print ("Freq for loop: {}".format(1/(end-start)))
 
@@ -94,62 +110,21 @@ if __name__== "__main__":
             full_filename = filename + '_' + str(i) + '.npz'
             steps = np.arange(i*H,(i+1)*H)
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
-                                               surchargeForce=recording_surcharge[steps], depth=recording_depth[steps], action=recording_action[steps],
-                                               metadata=env.soil_metadata)
+                                               surchargeForce=recording_surcharge[steps], FEEForce=recording_FEE_force[steps], depth=recording_depth[steps],
+                                               action=recording_action[steps], metadata=env.soil_metadata)
             # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
 
-        M = len(recording_force)
-        f = recording_force
-        s = recording_surcharge
-        p = recording_pos
-        v = recording_vel
-        a = recording_action
-        d = recording_depth
-        # vtruth = np.zeros((2,M))
-        # vctrl = np.zeros((2,M))
-        # for i in np.arange(M):
-        #     vtruth[:,i] = recording_vel[i]
-        #     vctrl[:,i] = recording_action[i]
 
-        f_fig = plt.figure()
-        f_ax = f_fig.gca()
-        f_ax.plot(f[:,0],'-r', label='X Force')
-        f_ax.plot(f[:,1],'-b', label='Z Force')
-        f_ax.legend()
-        plt.title("Recorded Forces")
+        # Plotting
+        FEE.plot_FEE_vs_measured(full_filename)
+        data = np.load(full_filename, allow_pickle=True)
 
-        p_fig = plt.figure()
-        p_ax = p_fig.gca()
-        # position: blade x position, chassis z position, blade z position
-        # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
-        p_ax.plot(p[:,0],'-r', label='Blade X Position')
-        p_ax.plot(p[:,2],'-b', label='Blade Z Position')
-        p_ax.plot(a[:,1],'-.b', label='Blade Z Absolute Position Command')
-        p_ax.plot(a[:,2],':b', label='Blade Z Relative Position Command')
-        p_ax.plot(p[:,1],'--b', label='Chassis Z Position')
-        p_ax.legend()
-        plt.title("Recorded Positions")
-
-        v_fig = plt.figure()
-        v_ax = v_fig.gca()
-        # velocity: chassis x velocity, chassis z velocity, blade z velocity
-        # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
-        v_ax.plot(v[:,0],'-r', label='Chassis X Velocity')
-        v_ax.plot(a[:,0],'-.r', label='Chassis X Velocity Command')
-        v_ax.plot(v[:,2],'-b', label='Blade Z Velocity')
-        v_ax.plot(v[:,1],'--b', label='Chassis Z Velocity')
-        v_ax.legend()
-        plt.title("Recorded Velocities")
-
-        d_fig = plt.figure()
-        d_ax = d_fig.gca()
-        im = d_ax.imshow(d[M-1], cmap='inferno_r')
-        plt.title("Final Depth Image")
-        d_fig.colorbar(im, ax=d_ax)
+        FEE.plot_forces(data)
+        FEE.plot_positions(data)
+        FEE.plot_velocities(data)
+        FEE.plot_depth(data)
         plt.show()
-
-        
 
         # Be nice to yourself. You are doing a good job. :)
