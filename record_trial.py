@@ -17,7 +17,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record0'
-    TRIAL_NAME = 'testin_fee_no_part_rel_den_0_small_depth_loam_moved_configure_soil_changed_default'
+    TRIAL_NAME = 'testin_fee_no_part_rel_den_50_small_depth_loam_fix_depth_again4'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -27,7 +27,7 @@ if __name__== "__main__":
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Loam'
-    init_rel_density = 0.0
+    init_rel_density = 50.0
     particle_config = 'Disable'
     num_trials = 1
     H = 600
