@@ -329,6 +329,29 @@ def plot_positions(data):
     p_fig.set_size_inches(8, 6)
 
 def plot_velocities(data):
+    p = data['position']
+    v = data['velocity']
+    a = data['action']
+    v_fig = plt.figure()
+    vx_ax = v_fig.gca()
+    pz_ax = vx_ax.twinx()
+    # velocity: chassis x velocity, chassis z velocity, blade z velocity
+    # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
+    vx_ax.plot(v[:,0],'-r', label='Chassis X Velocity')
+    vx_ax.plot(a[:,0],'-.r', label='Chassis X Velocity Command')
+    vx_ax.set_ylabel('X Velocity (m/s)')
+
+    pz_ax.plot(p[:,2],'-g', label='Blade Z Position')
+    pz_ax.plot(a[:,1],'-.g', label='Blade Z Absolute Position Command')
+    pz_ax.plot(a[:,2],':g', label='Blade Z Relative Position Command')
+    pz_ax.set_ylabel('Z Posiiton (m)')
+    h1, l1 = vx_ax.get_legend_handles_labels()
+    h2, l2 = pz_ax.get_legend_handles_labels()
+    vx_ax.legend(h1+h2, l1+l2, loc=2)
+    plt.title("Controller Tuning Plot")
+    v_fig.set_size_inches(8, 6)
+
+def plot_controller(data):
     v = data['velocity']
     a = data['action']
     v_fig = plt.figure()

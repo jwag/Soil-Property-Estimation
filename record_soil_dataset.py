@@ -9,20 +9,22 @@ import time
 import FEE
 
 
+# TODO: Clean this up
 class BulldozerBladeController:
-    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_violation_steps = 10, max_depth_offset = 0.3,
-                 depth_offset_step=0.01, max_depth_offset_reduction_steps = 10):
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_violation_steps = 10,
+                 depth_offset_step=0.005, max_depth_offset_reduction_steps = 1):
         self.desired_velocity = desired_velocity
         self.max_velocity_error_percent = max_velocity_error_percent
         self.max_violation_steps = max_violation_steps
         self.desired_depth = desired_depth
-        self.max_depth_offset = max_depth_offset
+        self.max_depth_offset = desired_depth + 0.1 # Allow for raising blade up to 10 cm above surface
         self.depth_offset_step = depth_offset_step
         self.max_depth_offset_reduction_steps = max_depth_offset_reduction_steps
         self.depth_offset = 0
         self.violation_count = 0
         self.reduction_count = 0
         self.incr_count = 0
+        self.vel_gain = 0.02
 
     def get_action(self, x_vel):
         # Get current velocity
@@ -54,18 +56,43 @@ class BulldozerBladeController:
                 # Cap reduction count at threshold
                 self.reduction_count = self.max_depth_offset_reduction_steps
                 # Reduce depth offset until it is 0
-                # if velocity_error >= .05:
-                #     gain = 1/velocity_error
-                # else:
-                #     gain = 1/.1
-                gain = 1
-                self.depth_offset = max(self.depth_offset - self.depth_offset_step*gain, 0)
+                if velocity_error >= self.desired_velocity * self.max_velocity_error_percent /100.0:
+                    gain = 1/velocity_error/30
+                else:
+                    gain = 1
+                doffset = self.depth_offset_step*gain
+                self.depth_offset = max(self.depth_offset - doffset, 0)
 
         # Return action with modified depth offset
         return np.array([self.desired_velocity, -(self.desired_depth - self.depth_offset)],dtype=np.float32)
     
     def get_action_no_adjustment(self, x_vel):
         return np.array([self.desired_velocity, -self.desired_depth],dtype=np.float32)
+    
+    def get_action_velocity_controller(self,x_vel):
+        self.randomize_desired()
+        # Get current velocity
+        current_velocity = x_vel
+        # Compute velocity error. Only count positive errors
+        max_allowable_vel_error = self.desired_velocity * self.max_velocity_error_percent /100.0
+        # velocity_error = (self.desired_velocity - max_allowable_vel_error) - current_velocity
+        velocity_error = self.desired_velocity - current_velocity
+        gain = self.vel_gain / self.desired_velocity
+        doffset  = gain * ( velocity_error-max_allowable_vel_error )
+        self.depth_offset = max(min(self.depth_offset + doffset,
+                                        self.max_depth_offset), 0)
+        
+
+        # Return action with modified depth offset
+        return np.array([self.desired_velocity, -(self.desired_depth - self.depth_offset)],dtype=np.float32)
+    
+    # Randomize desired velocity and depth using a random walk
+    def randomize_desired(self):
+        self.desired_velocity += np.random.uniform(-0.01,0.01) 
+        self.desired_depth += np.random.uniform(-0.01,0.01)
+        self.desired_velocity = np.clip(self.desired_velocity,0.1,self.env.max_speed)
+        self.desired_depth = np.clip(self.desired_depth,0.05,-self.env.blade_min_rel_z_pos)
+
 
 
 def record_run(N, env, options, controller, filename, mode):
@@ -92,8 +119,11 @@ def record_run(N, env, options, controller, filename, mode):
         recording_surcharge[s] = obs['surchargeForce']
         recording_FEE_force[s] = obs['FEEForce']
 
-        a = controller.get_action(obs['velocity'][0])
-        # a = controller.get_action_no_adjustment(obs['velocity'][0])
+        # a = controller.get_action(obs['velocity'][0])
+        if s < 30:
+            a = controller.get_action_no_adjustment(obs['velocity'][0])
+        else:
+            a = controller.get_action_velocity_controller(obs['velocity'][0])
         a_full = env.get_full_action(a_last)
         recording_action[s]  = a_full
         # Note: it is important to use a copy here otherwise we end up shifting the control
@@ -127,23 +157,23 @@ def record_run(N, env, options, controller, filename, mode):
         # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
     # plt.ioff()
     env.render(mode)
-    # Plotting
-    FEE.plot_FEE_vs_measured(full_filename)
-    data = np.load(full_filename, allow_pickle=True)
 
-    FEE.plot_forces(data)
-    FEE.plot_positions(data)
-    FEE.plot_velocities(data)
-    FEE.plot_depth(data)
-    plt.show()
+    # # Plotting
+    # FEE.plot_FEE_vs_measured(full_filename)
+    # data = np.load(full_filename, allow_pickle=True)
 
-
+    # # FEE.plot_forces(data)
+    # FEE.plot_positions(data)
+    # FEE.plot_velocities(data)
+    # # FEE.plot_depth(data)
+    # FEE.plot_controller(data)
+    # plt.show()
 
 if __name__== "__main__":
     # Testing The environment
     env = gym.make('simple-blade-v0')
-    # mode = 'human_matplotlib'
-    mode = 'human_vortex'
+    mode = None
+    # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record_dataset0'
@@ -160,14 +190,14 @@ if __name__== "__main__":
     blade_vx = 0.0
     soil_type = 'Loam'
     init_rel_density = 50.0
-    particle_config = 'Enable'
+    particle_config = 'Disable Merging'
     N = 60 * 10 # 10 seconds
 
     # Define parameter ranges
     soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-    relative_densities = list(range(50, 101, 5))
-    cut_depths = [round(x, 2) for x in np.arange(.30, 0.31, 0.05)]
-    forward_velocities = [round(x, 2) for x in np.arange(1.0, 1.1, 0.1)]
+    relative_densities = list(range(0, 101, 5))
+    cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
+    forward_velocities = [round(x, 2) for x in np.arange(0.1, 1.1, 0.1)]
 
     # Loop through all parameter combinations
     for soil_type in soil_types:
@@ -197,5 +227,6 @@ if __name__== "__main__":
                     target_commands = np.array([forward_velocity, cut_depth])
                     # TODO: Remove mode and put into options
                     record_run(N, env, options, controller, filename, mode)
+                    debug = 0
 
         # Be nice to yourself. You are doing a good job. :)
