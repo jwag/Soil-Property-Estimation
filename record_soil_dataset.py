@@ -90,8 +90,8 @@ class BulldozerBladeController:
     def randomize_desired(self):
         self.desired_velocity += np.random.uniform(-0.01,0.01) 
         self.desired_depth += np.random.uniform(-0.01,0.01)
-        self.desired_velocity = np.clip(self.desired_velocity,0.1,self.env.max_speed)
-        self.desired_depth = np.clip(self.desired_depth,0.05,-self.env.blade_min_rel_z_pos)
+        self.desired_velocity = np.clip(self.desired_velocity,0.1, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_depth = np.clip(self.desired_depth,0.05,0.3) # TODO: FIx this self.env.blade_min_rel_z_pos
 
 
 
@@ -199,11 +199,28 @@ if __name__== "__main__":
     cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
     forward_velocities = [round(x, 2) for x in np.arange(0.1, 1.1, 0.1)]
 
+    # For resuming interrupted trials
+    start_soil_type = "Loam"
+    start_relative_density = 40
+    start_cut_depth = 0.15
+    start_forward_velocity = 0.7
+    start = False
+
     # Loop through all parameter combinations
     for soil_type in soil_types:
         for relative_density in relative_densities:
             for cut_depth in cut_depths:
                 for forward_velocity in forward_velocities:
+                    # For resuming interrupted trials
+                    if start == False and \
+                       soil_type == start_soil_type and \
+                       relative_density == start_relative_density and \
+                       cut_depth == start_cut_depth and \
+                       forward_velocity == start_forward_velocity:
+                        start = True
+                    elif start == False:
+                        continue
+                    # else: # start == True
                     controller = BulldozerBladeController(forward_velocity, cut_depth)
                     timestr = time.strftime("%Y-%m-%d--%H%M.%S")
                     filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
