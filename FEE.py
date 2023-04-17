@@ -209,10 +209,10 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
 def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=0.5, dbeta=0.0):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
-    phi = metadata['soil_internal_friction_angle']
+    phi = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
     c = metadata['soil_cohesion']
     gamma = metadata['soil_moist_unit_weight']
-    delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
+    delta = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
     c_a = metadata['soil_tool_adhesion']
     alpha = 0.0
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
