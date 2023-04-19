@@ -3,8 +3,7 @@ from torch.utils.data import Dataset
 import numpy as np
 from sklearn.model_selection import train_test_split
 import math
-
-
+from torch.utils.data import DataLoader
 
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Gravel']):
     dataset = np.array([])
@@ -64,8 +63,10 @@ class DozerSoilDataset(Dataset):
         data = self.dataset[idx].copy()
         # Apply Transforms
         # TODO: Decide if this is the location to do normalization of data or if this should be done elsewhere
+        # Convert metadata entry to dictionary not object
+        data['metadata'] = data['metadata'][()]
         if self.metadata_transform: # TODO: add metadata transform that performs atan on phi and delta
-            data['metadata'][()] = self.metadata_transform(data['metadata'][()])
+            data['metadata'] = self.metadata_transform(data['metadata'])
         if self.depth_transform:
             data['depth'] = self.depth_transform(data['depth'])
         
@@ -94,10 +95,13 @@ class DozerSoilDataset(Dataset):
         # # Regressors
         # cuttingforce = self.dataset[idx]['cuttingForce']
 
+        # TODO: Add transform for fixing particle_config. Should be 'Disable Merging' not False. This was a bug in the data collection
         return data
     
 if __name__ == '__main__':
     train, val, test = create_splits(data_dir='./data/debug_dataset_loader')
     train_data = DozerSoilDataset(train)
     ind = 0
-    t = train_data[ind]
+    train_dataloader = DataLoader(train_data, batch_size=3, shuffle=True)
+    train_features= next(iter(train_dataloader))
+    debug = true
