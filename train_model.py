@@ -33,7 +33,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def train_dataloader(self):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
-        return DataLoader(self.mnist_dataset)
+        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(len(self.mnist_dataset))))
         # return DataLoader(self.train_data, shuffle=True,
         #                     batch_size=self.hparams.get("batch_size", 4), 
         #                     num_workers=self.hparams.get("num_workers", 16))
@@ -42,14 +42,14 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
         #TODO: somehow only use part of dataset because it takes forever...
-        return DataLoader(self.mnist_dataset, num_workers=16)
+        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(1000,2000)),batch_size=4)
         # return DataLoader(self.val_data, shuffle=True,
         #                     batch_size=self.hparams.get("batch_size", 4),
         #                     num_workers=self.hparams.get("num_workers", 16))
     def test_dataloader(self):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
-        return DataLoader(self.mnist_dataset)
+        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(2000,3000)),batch_size=4)
         # return DataLoader(self.test_data, shuffle=True,
         #                     batch_size=self.hparams.get("batch_size", 4),
         #                     num_workers=self.hparams.get("num_workers", 16))
@@ -73,6 +73,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
         x_hat = self.model(x)
         loss = nn.functional.mse_loss(x_hat, x)
         self.log("val_loss", loss)
+        # TODO: Possibly return dictionary with multiple losses
+        return loss
+    
+    def test_step(self, batch, batch_idx):
+        x, y = batch
+        x = x.view(x.size(0), -1)
+        x_hat = self.model(x)
+        loss = nn.functional.mse_loss(x_hat, x)
+        self.log("test_loss", loss)
         # TODO: Possibly return dictionary with multiple losses
         return loss
 
@@ -166,8 +175,8 @@ if __name__ == '__main__':
         # Optional hparams
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 0.00005,
-        "limit_train_batches": 1,
+        "lr": 1e-3,
+        "limit_train_batches": 1000,
         "max_epochs": 10,
         "n_gpu": 1,
         "batch_size": 4,
@@ -178,26 +187,23 @@ if __name__ == '__main__':
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
 
-    # # embed 4 fake images!
-    # fake_image_batch = Tensor(4, 28 * 28)
-    # # Sample 4 images from the dataset
-    # for i, (image, label) in enumerate(dataset):
-    #     if i == 4:
-    #         break
-    #     fake_image_batch[i] = image.view(28 * 28)
+    fake_image_batch = Tensor(4, 28 * 28)
+    imgs, labels = next(iter(dz.test_dataloader()))
 
     # embeddings = encoder(fake_image_batch)
     # print("⚡" * 20, "\nPredictions (4 image embeddings):\n", embeddings, "\n", "⚡" * 20)
     # reconstruction = autoencoder.decoder(embeddings)
 
-    # for i in range(len(fake_image_batch)):
-    #     img = fake_image_batch[i].numpy().reshape(28,28)
-    #     rimg = reconstruction[i].detach().numpy().reshape(28,28)
-    #     # create subplot with 2 columns and 1 row
-    #     fig, ax = plt.subplots(2, 1)
-    #     # plot the image
-    #     ax[0].imshow(img, cmap='gray')
-    #     ax[0].set_title('Original')
-    #     ax[1].imshow(rimg, cmap='gray')
-    #     ax[1].set_title('Reconstruction')
-    # plt.show()
+    x = imgs.view(imgs.size(0), -1)
+    r_imgs = dz.model(x)
+    for i in range(len(imgs)):
+        img = imgs[i].detach().numpy().reshape(28,28)
+        rimg = r_imgs[i].detach().numpy().reshape(28,28)
+        # create subplot with 2 columns and 1 row
+        fig, ax = plt.subplots(2, 1)
+        # plot the image
+        ax[0].imshow(img, cmap='gray')
+        ax[0].set_title('Original')
+        ax[1].imshow(rimg, cmap='gray')
+        ax[1].set_title('Reconstruction')
+    plt.show()
