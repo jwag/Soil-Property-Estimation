@@ -1,0 +1,203 @@
+import os
+import random
+from torch import optim, nn, Tensor, torch
+from torchvision.datasets import MNIST
+from torch.utils.data import DataLoader
+from torchvision.transforms import ToTensor
+import lightning.pytorch as pl
+import matplotlib.pyplot as plt
+import numpy as np
+from import_dataset import create_splits, DozerSoilDataset
+from DozerSoilPropEstNet import DozerSoilPropEstNet
+
+
+# define the LightningModule
+class DozerSoilPropEstModel(pl.LightningModule):
+    def __init__(self, hparams):
+        for data_key in ["data_dir" ]:
+            if data_key not in hparams.keys():
+                raise KeyError(
+                    f"{data_key} is a required hparam in this model"
+                )
+        super(DozerSoilPropEstModel,self).__init__()
+        self.save_hyperparameters(hparams)
+        self.trainer_params = self._get_trainer_params()
+        self.train_data, self.val_data, self.test_data = self._build_datasets()
+        # TODO: Remove this later
+        # Override the dataloaders with the MNIST dataset
+        # setup data
+        self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
+
+        self.model = self._build_model()
+
+    def train_dataloader(self):
+        # TODO: Remove this later
+        # Override the dataloaders with the MNIST dataset
+        return DataLoader(self.mnist_dataset)
+        # return DataLoader(self.train_data, shuffle=True,
+        #                     batch_size=self.hparams.get("batch_size", 4), 
+        #                     num_workers=self.hparams.get("num_workers", 16))
+    
+    def val_dataloader(self):
+        # TODO: Remove this later
+        # Override the dataloaders with the MNIST dataset
+        #TODO: somehow only use part of dataset because it takes forever...
+        return DataLoader(self.mnist_dataset, num_workers=16)
+        # return DataLoader(self.val_data, shuffle=True,
+        #                     batch_size=self.hparams.get("batch_size", 4),
+        #                     num_workers=self.hparams.get("num_workers", 16))
+    def test_dataloader(self):
+        # TODO: Remove this later
+        # Override the dataloaders with the MNIST dataset
+        return DataLoader(self.mnist_dataset)
+        # return DataLoader(self.test_data, shuffle=True,
+        #                     batch_size=self.hparams.get("batch_size", 4),
+        #                     num_workers=self.hparams.get("num_workers", 16))
+
+    def training_step(self, batch, batch_idx):
+        # training_step defines the train loop.
+        # it is independent of forward
+        x, y = batch
+        x = x.view(x.size(0), -1)
+        z = self.model.encoder(x)
+        x_hat = self.model.decoder(z)
+        # TODO: Make this loss function part of the NN class or this class
+        loss = nn.functional.mse_loss(x_hat, x)
+        # Logging to TensorBoard (if installed) by default
+        self.log("train_loss", loss)
+        return loss
+    
+    def validation_step(self, batch, batch_idx):
+        x, y = batch
+        x = x.view(x.size(0), -1)
+        x_hat = self.model(x)
+        loss = nn.functional.mse_loss(x_hat, x)
+        self.log("val_loss", loss)
+        # TODO: Possibly return dictionary with multiple losses
+        return loss
+
+    # TODO: Determine if we need this method
+    # def validation_epoch_end(self, outputs):
+    #     avg_loss = torch.stack(
+    #         tuple(
+    #             output["batch_val_loss"] 
+    #             for output in outputs
+    #         )
+    #     ).mean()
+        
+    #     return {
+    #         "val_loss": avg_loss,
+    #         "progress_bar":{"avg_val_loss": avg_loss}
+    #     }
+
+    def configure_optimizers(self):
+        optimizer = optim.Adam(self.model.parameters(), lr=self.hparams.get("lr", 0.001))
+        return optimizer
+    
+    ## Convenience Methods ##
+    def fit(self):
+        self._set_seed(self.hparams.get("random_state", 42))
+        self.trainer = pl.Trainer(**self.trainer_params)
+        self.trainer.fit(self)
+
+    def _set_seed(self, seed):
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+    def _build_datasets(self):
+        train, val, test = create_splits(data_dir=
+                                         self.hparams.get("data_dir",'./data/debug_dataset_loader'))
+        train_data = DozerSoilDataset(train)
+        val_data = DozerSoilDataset(val)
+        test_data = DozerSoilDataset(test)
+
+        return train_data, val_data, test_data
+    
+    def _get_trainer_params(self):
+        checkpoint_callback = pl.callbacks.ModelCheckpoint(
+            monitor=self.hparams.get(
+                "checkpoint_monitor", "train_loss" # TODO: Review this
+            ),
+            mode=self.hparams.get(
+                "checkpoint_monitor_mode", "min"
+            ),
+            verbose=self.hparams.get("verbose", True)
+        )
+
+        early_stop_callback = pl.callbacks.EarlyStopping(
+            monitor=self.hparams.get(
+                "early_stop_monitor", "train_loss" # TODO: Revisit this
+            ),
+            min_delta=self.hparams.get(
+                "early_stop_min_delta", 0.001
+            ),
+            patience=self.hparams.get(
+                "early_stop_patience", 3
+            ),
+            verbose=self.hparams.get("verbose", True),
+        )
+
+        trainer_params = {
+            "callbacks": [checkpoint_callback, early_stop_callback],
+            "accumulate_grad_batches": self.hparams.get(
+                "accumulate_grad_batches", 1
+            ),
+            "devices": self.hparams.get("devices", "auto"),
+            "accelerator": self.hparams.get("accelerator", "auto"),
+            "limit_train_batches": self.hparams.get("limit_train_batches", 1),
+            "max_epochs": self.hparams.get("max_epochs", 10),
+            "gradient_clip_val": self.hparams.get(
+                "gradient_clip_val", 0
+            ),
+        }
+        return trainer_params
+    
+    def _build_model(self):
+        # TODO: Add model config parameters from self.hparams
+        return DozerSoilPropEstNet()
+
+if __name__ == '__main__':
+    # TODO: Load this from file
+    hparams = hparams = {
+        # Required hparams
+        "data_dir": './data/debug_dataset_loader',
+        # Optional hparams
+        "accelerator": "gpu",
+        "devices": 1,
+        "lr": 0.00005,
+        "limit_train_batches": 1,
+        "max_epochs": 10,
+        "n_gpu": 1,
+        "batch_size": 4,
+        # allows us to "simulate" having larger batches 
+        "accumulate_grad_batches": 16,
+        "early_stop_patience": 3,
+    }
+    dz = DozerSoilPropEstModel(hparams)
+    dz.fit()
+
+    # # embed 4 fake images!
+    # fake_image_batch = Tensor(4, 28 * 28)
+    # # Sample 4 images from the dataset
+    # for i, (image, label) in enumerate(dataset):
+    #     if i == 4:
+    #         break
+    #     fake_image_batch[i] = image.view(28 * 28)
+
+    # embeddings = encoder(fake_image_batch)
+    # print("⚡" * 20, "\nPredictions (4 image embeddings):\n", embeddings, "\n", "⚡" * 20)
+    # reconstruction = autoencoder.decoder(embeddings)
+
+    # for i in range(len(fake_image_batch)):
+    #     img = fake_image_batch[i].numpy().reshape(28,28)
+    #     rimg = reconstruction[i].detach().numpy().reshape(28,28)
+    #     # create subplot with 2 columns and 1 row
+    #     fig, ax = plt.subplots(2, 1)
+    #     # plot the image
+    #     ax[0].imshow(img, cmap='gray')
+    #     ax[0].set_title('Original')
+    #     ax[1].imshow(rimg, cmap='gray')
+    #     ax[1].set_title('Reconstruction')
+    # plt.show()
