@@ -8,7 +8,7 @@ import lightning.pytorch as pl
 import matplotlib.pyplot as plt
 import numpy as np
 from import_dataset import create_splits, DozerSoilDataset
-from DozerSoilPropEstNet import DozerSoilPropEstNet
+from DozerSoilPropEstNet import DozerSoilPropEstNet, TSTransformerEncoderClassiregressor
 
 
 # define the LightningModule
@@ -23,10 +23,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.save_hyperparameters(hparams)
         self.trainer_params = self._get_trainer_params()
         self.train_data, self.val_data, self.test_data = self._build_datasets()
+        self. = data.labels_df.shape[1]  # dimensionality of labels
+        feat_dim = data.X_train.shape[2]  # dimensionality of features
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
         # setup data
-        self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
+        # self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
 
         self.model = self._build_model()
 
@@ -124,6 +126,18 @@ class DozerSoilPropEstModel(pl.LightningModule):
 
         return train_data, val_data, test_data
     
+    def _build_transforms(self):
+        # Possibly useful for preprocessing sequences into windows
+        # if config['data_window_len'] is not None:   
+        #     self.max_seq_len = config['data_window_len']
+        #     # construct sample IDs: 0, 0, ..., 0, 1, 1, ..., 1, 2, ..., (num_whole_samples - 1)
+        #     # num_whole_samples = len(self.all_df) // self.max_seq_len  # commented code is for more general IDs
+        #     # IDs = list(chain.from_iterable(map(lambda x: repeat(x, self.max_seq_len), range(num_whole_samples + 1))))
+        #     # IDs = IDs[:len(self.all_df)]  # either last sample is completely superfluous, or it has to be shortened
+        #     IDs = [i // self.max_seq_len for i in range(self.all_df.shape[0])]
+        #     self.all_df.insert(loc=0, column='ExID', value=IDs)
+        pass
+    
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
             monitor=self.hparams.get(
@@ -165,6 +179,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_model(self):
         # TODO: Add model config parameters from self.hparams
+        # data windowing is used when samples don't have a predefined length or the length is too long
+        max_seq_len = self.hparams['data_window_len'] if self.hparams['data_window_len'] is not None else self.hparams['max_seq_len']
+        TSTransformerEncoderClassiregressor(feat_dim, max_seq_len, self.hparams['d_model'],
+                                                    self.hparams['num_heads'],
+                                                    self.hparams['num_layers'], self.hparams['dim_feedforward'],
+                                                    num_classes=num_labels,
+                                                    dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
+                                                    activation=self.hparams['activation'],
+                                                    norm=self.hparams['normalization_layer'], freeze=self.hparams['freeze'])
         return DozerSoilPropEstNet()
 
 if __name__ == '__main__':
@@ -183,9 +206,21 @@ if __name__ == '__main__':
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 16,
         "early_stop_patience": 3,
+        # Network Parameters
+        'd_model': 128,
+        'num_heads': 8,
+        'num_layers': 4,
+        'dim_feedforward': 512,
+        'dropout': 0.1,
+        'pos_encoding': 'fixed',
+        'activation': 'gelu',
+        'normalization_layer': 'LayerNorm',
+        'freeze': False,
+        'data_window_len': 60
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
+
 
     fake_image_batch = Tensor(4, 28 * 28)
     imgs, labels = next(iter(dz.test_dataloader()))
