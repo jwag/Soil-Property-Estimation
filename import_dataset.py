@@ -1,9 +1,11 @@
 import os
-from torch.utils.data import Dataset
+import torch
+from torch.utils.data import Dataset, DataLoader
+from torchvision import transforms
 import numpy as np
 from sklearn.model_selection import train_test_split
 import math
-from torch.utils.data import DataLoader
+import warnings
 
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Gravel']):
     dataset = np.array([])
@@ -21,8 +23,10 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
         if x.endswith(".npz"):
             fpath = os.path.join(data_dir, x)
             data = np.load(fpath, allow_pickle=True)
-            metadata = data['metadata'][()]
             data_dict = {key: data[key] for key in data.keys()}
+            metadata = data_dict['metadata'][()]
+            # Convert metadata entry to dictionary not object
+            data_dict['metadata'] = metadata
             # Hold out all gravel data for testing
             if np.any(metadata['soil_type'] == soil_type_test_holdout):
                 test_data = np.append(test_data, data_dict)
@@ -49,11 +53,81 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
 
     return train_dataset, val_dataset, test_dataset
 
+def std_mean(loader):
+    data = next(iter(loader))
+    # Data is a dictionary of numpy arrays
+    # Compute the mean and std of each of these arrays
+    mean = {}
+    std = {}
+    keys = list(data.keys())
+    keys.remove('metadata')
+    for key in keys:
+        # Reduce the first two dimensions [batch, time, ...]
+        s, m = torch.std_mean(data[key],dim=[0,1])
+        std[key] = np.clip(s.detach().numpy(),a_min=1e-6,a_max=None)
+        mean[key] = m.detach().numpy()
+    return std, mean
+
+def ceildiv(a, b):
+    return -(a // -b)
+
+class TransformMetadata(object):
+    """Apply any fixes to metadata that may be required
+        Fix friction angles in metadata so that instead of tan(phi) it is phi
+        Compute soil tool angle from blade angle
+    """
+
+    def __init__(self, correct_friction_angles=True):
+        self.correct_friction_angles = correct_friction_angles
+
+    def __call__(self, metadata):
+        if self.correct_friction_angles:
+            metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
+            metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
+        metadata['soil_tool_angle'] = (90-metadata['blade_angle_deg'])*math.pi/180
+        metadata['soil_surface_angle'] = 0.0
+
+        return metadata
+    
+class TransformDozerSoil(object):
+    """Compute any other features from the dataset that we don't want to be part of the network itself
+        Compute depth of cut
+    """
+
+    def __init__(self):
+        pass
+
+    def __call__(self, sample):
+        # Transforms for computing depth of cut. decide if we want to embed into network or if we want to do it here
+        soil_surface_height = sample['metadata']['cut_depth_offset']
+        alpha = sample['metadata']['soil_surface_angle']
+        rho = sample['metadata']['soil_tool_angle']
+        # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
+        cut_depth = -(sample['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+        sample['cut_depth'] = cut_depth
+
+        return sample
+
+class NormalizeDozerSoil(object):
+    """Normalize the dataset to have zero mean and unit variance
+    """
+
+    def __init__(self, mean, std):
+        self.mean = mean
+        self.std = std
+
+    def __call__(self, sample):
+        keys = list(sample.keys())
+        keys.remove('metadata')
+        for key in keys:
+            sample[key] = (sample[key] - self.mean[key])/self.std[key]
+        return sample
+
 class DozerSoilDataset(Dataset):
-    def __init__(self, dataset, metadata_transform=None, depth_transform=None):
-        self.dataset = dataset
+    def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None):
+        self.dataset = self.chunk_data(dataset, sample_len)
         self.metadata_transform = metadata_transform
-        self.depth_transform = depth_transform
+        self.data_transform = data_transform
 
     def __len__(self):
         return len(self.dataset)
@@ -62,13 +136,10 @@ class DozerSoilDataset(Dataset):
 
         data = self.dataset[idx].copy()
         # Apply Transforms
-        # TODO: Decide if this is the location to do normalization of data or if this should be done elsewhere
-        # Convert metadata entry to dictionary not object
-        data['metadata'] = data['metadata'][()]
-        if self.metadata_transform: # TODO: add metadata transform that performs atan on phi and delta
+        if self.metadata_transform:
             data['metadata'] = self.metadata_transform(data['metadata'])
-        if self.depth_transform:
-            data['depth'] = self.depth_transform(data['depth'])
+        if self.data_transform:
+            data = self.data_transform(data)
         
         # # Observations
         # position = self.dataset[idx]['position']
@@ -98,10 +169,56 @@ class DozerSoilDataset(Dataset):
         # TODO: Add transform for fixing particle_config. Should be 'Disable Merging' not False. This was a bug in the data collection
         return data
     
+    # This function will chunk data into samples of maximum length sample_len.
+    # The input dataset is a numpy array of dictionaries. Each dictionary contains
+    # the data for a single recording along with metadata. The metadata is also a dictionary
+    # containing scalar values that apply to the entire recording.
+    # The output is a numpy array of dictionaries where each sample from the original dataset
+    # is split into multiple samples of length sample_len. The metadata is copied to each sample.
+    def chunk_data(self, data, sample_len):
+        keys = list(data[0].keys())
+        keys.remove('metadata')
+        data_new = np.array([])
+        for i in range(len(data)):
+            key = 'position'
+            N = ceildiv(len(data[i][key]),sample_len)
+            if N != len(data[i][key])/sample_len:
+                warnings.warn("Data length is not a multiple of sample length. Will need to use collate_fn in DataLoader")
+            L = len(data_new)
+            data_new = np.append(data_new, np.asarray([{} for _ in range(N)]))
+            for key in keys:
+                arrs = np.array_split(data[i][key], N)
+                for j, arr in enumerate(arrs):
+                    ind = L+j
+                    data_new[ind][key] = arr
+                    data_new[ind]['metadata'] = data[i]['metadata']
+        return data_new
+
 if __name__ == '__main__':
     train, val, test = create_splits(data_dir='./data/debug_dataset_loader')
-    train_data = DozerSoilDataset(train)
+    # Test out the transforms
+    metadata_transform = TransformMetadata(correct_friction_angles=True)
+    data_transform = TransformDozerSoil()
+    train_data = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform)
     ind = 0
-    train_dataloader = DataLoader(train_data, batch_size=3, shuffle=True)
-    train_features= next(iter(train_dataloader))
+    train_dataloader = DataLoader(train_data, batch_size=len(train_data))
+    std, mean = std_mean(train_dataloader)
+
+    data_transform_n = transforms.Compose([TransformDozerSoil(),
+                                        NormalizeDozerSoil(mean, std)])
+    train_data_tfd = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform_n)
+    train_dataloader_tfd = DataLoader(train_data_tfd, batch_size=len(train_data_tfd))
+    
+    std_tfd, mean_tfd = std_mean(train_dataloader_tfd)
+
+    for key in std_tfd.keys():
+        print("Key: {}".format(key))
+        print("Unnormalized std: {}, Normalized std: {}".format(std[key], std_tfd[key]))
+        print("Unnormalized mean: {}, Normalized mean: {}".format(mean[key], mean_tfd[key]))
+
+    td = train_data[10]['position']
+    
+    tdt = train_data_tfd[10]['position']
+    np.all(np.equal(td,tdt))
+
     debug = true
