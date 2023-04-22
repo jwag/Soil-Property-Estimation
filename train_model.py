@@ -3,11 +3,11 @@ import random
 from torch import optim, nn, Tensor, torch
 from torchvision.datasets import MNIST
 from torch.utils.data import DataLoader
-from torchvision.transforms import ToTensor
+from torchvision.transforms import ToTensor, transforms
 import lightning.pytorch as pl
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, DozerSoilDataset
+from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, TransformDozerSoil, TransformMetadata, std_mean
 from DozerSoilPropEstNet import DozerSoilPropEstNet, TSTransformerEncoderClassiregressor
 
 
@@ -22,9 +22,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
         self.trainer_params = self._get_trainer_params()
-        self.train_data, self.val_data, self.test_data = self._build_datasets()
-        self. = data.labels_df.shape[1]  # dimensionality of labels
-        feat_dim = data.X_train.shape[2]  # dimensionality of features
+        train, val, test = create_splits(data_dir=
+                                    self.hparams.get("data_dir",'./data/debug_dataset_loader'))
+        self.metadata_transform, self.data_transform = self._get_transforms(train)
+        self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
+        # self. = data.labels_df.shape[1]  # dimensionality of labels
+        # feat_dim = data.X_train.shape[2]  # dimensionality of features
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
         # setup data
@@ -35,26 +38,26 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def train_dataloader(self):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
-        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(len(self.mnist_dataset))))
-        # return DataLoader(self.train_data, shuffle=True,
-        #                     batch_size=self.hparams.get("batch_size", 4), 
-        #                     num_workers=self.hparams.get("num_workers", 16))
+        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(len(self.mnist_dataset))))
+        return DataLoader(self.train_data, shuffle=True,
+                            batch_size=self.hparams.get("batch_size", 4), 
+                            num_workers=self.hparams.get("num_workers", 16))
     
     def val_dataloader(self):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
         #TODO: somehow only use part of dataset because it takes forever...
-        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(1000,2000)),batch_size=4)
-        # return DataLoader(self.val_data, shuffle=True,
-        #                     batch_size=self.hparams.get("batch_size", 4),
-        #                     num_workers=self.hparams.get("num_workers", 16))
+        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(1000,2000)),batch_size=4)
+        return DataLoader(self.val_data, shuffle=True,
+                            batch_size=self.hparams.get("batch_size", 4),
+                            num_workers=self.hparams.get("num_workers", 16))
     def test_dataloader(self):
         # TODO: Remove this later
         # Override the dataloaders with the MNIST dataset
-        return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(2000,3000)),batch_size=4)
-        # return DataLoader(self.test_data, shuffle=True,
-        #                     batch_size=self.hparams.get("batch_size", 4),
-        #                     num_workers=self.hparams.get("num_workers", 16))
+        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(2000,3000)),batch_size=4)
+        return DataLoader(self.test_data, shuffle=True,
+                            batch_size=self.hparams.get("batch_size", 4),
+                            num_workers=self.hparams.get("num_workers", 16))
 
     def training_step(self, batch, batch_idx):
         # training_step defines the train loop.
@@ -117,26 +120,22 @@ class DozerSoilPropEstModel(pl.LightningModule):
         torch.manual_seed(seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
-    def _build_datasets(self):
-        train, val, test = create_splits(data_dir=
-                                         self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        train_data = DozerSoilDataset(train)
-        val_data = DozerSoilDataset(val)
-        test_data = DozerSoilDataset(test)
-
+    
+    def _build_datasets(self, train, val, test):
+        train_data = DozerSoilDataset(train, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        val_data = DozerSoilDataset(val, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        test_data = DozerSoilDataset(test, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         return train_data, val_data, test_data
     
-    def _build_transforms(self):
-        # Possibly useful for preprocessing sequences into windows
-        # if config['data_window_len'] is not None:   
-        #     self.max_seq_len = config['data_window_len']
-        #     # construct sample IDs: 0, 0, ..., 0, 1, 1, ..., 1, 2, ..., (num_whole_samples - 1)
-        #     # num_whole_samples = len(self.all_df) // self.max_seq_len  # commented code is for more general IDs
-        #     # IDs = list(chain.from_iterable(map(lambda x: repeat(x, self.max_seq_len), range(num_whole_samples + 1))))
-        #     # IDs = IDs[:len(self.all_df)]  # either last sample is completely superfluous, or it has to be shortened
-        #     IDs = [i // self.max_seq_len for i in range(self.all_df.shape[0])]
-        #     self.all_df.insert(loc=0, column='ExID', value=IDs)
-        pass
+    def _build_transforms(self, data):
+        # First compute the mean and std of the training data for normalization
+        metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", True))
+        data_transform = TransformDozerSoil()
+        train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
+        train_dataloader = DataLoader(train_data_unnorm, batch_size=len(train_data_unnorm))
+        std, mean = std_mean(train_dataloader)
+        data_transform = transforms.Compose([TransformDozerSoil(), NormalizeDozerSoil(mean, std)])
+        return metadata_transform, data_transform
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -216,11 +215,12 @@ if __name__ == '__main__':
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'data_window_len': 60
+        'data_window_len': 60,
+        # Data Parameters
+        'correct_friction_angles': True
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
-
 
     fake_image_batch = Tensor(4, 28 * 28)
     imgs, labels = next(iter(dz.test_dataloader()))
