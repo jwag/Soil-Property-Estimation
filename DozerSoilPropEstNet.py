@@ -174,7 +174,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
     softmax. Concatenates final layer embeddings and uses 0s to ignore padding embeddings in final output layer.
     """
 
-    def __init__(self, feat_dim, max_len, d_model, n_heads, num_layers, dim_feedforward, num_classes,
+    def __init__(self, max_len, d_model, n_heads, num_layers, dim_feedforward, num_classes,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False):
         super(TSTransformerEncoderClassiregressor, self).__init__()
 
@@ -182,7 +182,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
         self.d_model = d_model
         self.n_heads = n_heads
 
-        self.project_inp = nn.Linear(feat_dim, d_model)
+        # self.project_inp = nn.Linear(feat_dim, d_model)
         self.pos_enc = get_pos_encoder(pos_encoding)(d_model, dropout=dropout*(1.0 - freeze), max_len=max_len)
 
         if norm == 'LayerNorm':
@@ -196,7 +196,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         self.dropout1 = nn.Dropout(dropout)
 
-        self.feat_dim = feat_dim
+        # self.feat_dim = feat_dim
         self.num_classes = num_classes
         self.output_layer = self.build_output_module(d_model, max_len, num_classes)
 
@@ -217,8 +217,10 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         # permute because pytorch convention for transformers is [seq_length, batch_size, feat_dim]. padding_masks [batch_size, feat_dim]
         inp = X.permute(1, 0, 2)
-        inp = self.project_inp(inp) * math.sqrt(
-            self.d_model)  # [seq_length, batch_size, d_model] project input vectors to d_model dimensional space
+        # Not sure why this sqrt is here, but it's in the original code for MTVS paper.
+        # I have moved the projection out of this network and into the dozer network
+        # inp = self.project_inp(inp) * math.sqrt(
+        #     self.d_model)  # [seq_length, batch_size, d_model] project input vectors to d_model dimensional space
         inp = self.pos_enc(inp)  # add positional encoding
         # NOTE: logic for padding masks is reversed to comply with definition in MultiHeadAttention, TransformerEncoderLayer
         output = self.transformer_encoder(inp, src_key_padding_mask=~padding_masks)  # (seq_length, batch_size, d_model)
@@ -232,11 +234,67 @@ class TSTransformerEncoderClassiregressor(nn.Module):
         output = self.output_layer(output)  # (batch_size, num_classes)
 
         return output
+    
+# class FEE(nn.Module):
+
+#     # TODO: Add model configuration parameters
+#     def __init__(self, unknown_FEE_params=['phi', 'delta', 'beta']):
+#         # this is the place where you instantiate all your modules
+#         # you can later access them using the same names you've given them in
+#         # here
+#         super(FEE, self).__init__()
+#         # ## Parameters
+#         # # Soil properties
+#         # phi = 30/180*math.pi    # soil internal friction angle
+#         # c = 52.5                # soil cohesion
+#         # gamma = 19.5            # specific weight of the soil
+
+#         # # Soil/Tool properties
+#         # delta = 17/180*math.pi  # tool/soil friction angle
+#         # c_a = c/2               # tool/soil adhesion
+
+#         # # Geometric parameters
+#         # d = 0.4                 # tool penetration depth
+#         # alpha = 0/180 * math.pi # soil slope inclination angle
+#         # rho = 10/180*math.pi    # tool/soil angle
+
+#         # # Outside Forces
+#         # Q = 10                   # surcharge force per tool width
+
+#     def forward(self, input):
+#         metadata = input['metadata']
+#         Q = input['Q']
+#         d = input['d']
+#         # Model outputs
+#         # beta:                   soil failure angle
+#         # F:                      cutting force per tool width
+
+#         # Weight of soil wedge coeficient
+#         N_gamma = ( (cot(rho) + cot(beta)) * math.sin(alpha + phi + beta) ) / (2 *  math.sin(delta + rho + phi + beta) )
+#         # Surcharge force coeficient
+#         N_Q = ( math.sin(alpha + phi + beta)) / ( math.sin(delta + rho + phi + beta) )
+#         # Cohesive/Normal forces?
+#         N_c = ( math.cos(phi) ) / ( math.sin(beta) * math.sin(delta + rho + phi + beta) )
+#         # Adhesive force coeficient
+#         N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(delta + rho + phi + beta) )
+
+#         C_gamma = w * (gamma * pow(d,2) * N_gamma)
+#         C_c = w * (c * d * N_c)
+#         C_q = w * (Q * N_Q)
+#         C_a = w * (c_a * d * N_a)
+#         F = C_gamma + C_q + C_c + C_a
+#         if d > 0:
+#             F = 0
+#         else:
+#             F_mag_FEE[i] = 0
+#         F_FEE[i,0] = math.cos(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
+#         F_FEE[i,1] = math.sin(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
+#         return F
 
 class DozerSoilPropEstNet(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, feat_dim, max_len, d_model, n_heads, num_layers, dim_feedforward, num_classes,
+    def __init__(self, feat_keys, feat_dim, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -245,19 +303,42 @@ class DozerSoilPropEstNet(nn.Module):
         # max_seq_len = config['data_window_len'] if config['data_window_len'] is not None else config['max_seq_len']
         # num_labels = data.labels_df.shape[1]  # dimensionality of labels
         # feat_dim = data.X_train.shape[2]  # dimensionality of features
-        self.transformer = TSTransformerEncoderClassiregressor(feat_dim, max_len, d_model,
+        # Parameters of the model:
+        # feat_keys = ['position', 'velocity', 'action'] #, 'depth'] # Keys to access features to feed to the model
+        # unknown_FEE_params = ['alpha', 'rho', ...] # List of FEE params to have model estimate
+        # feat_dim = 9 # dimensionality of the features
+        # l_in = 60 # length of the input sequence
+        # t_reduction = 1 # temporal reduction factor should be integer. Controls convolutional layer stride and kernel size
+        # l_model # length of the sequence fed to the transformer
+        # d_model # dimensonaliity of the features fed to the transformer
+        # TODO: Modules to add:
+        # 1. 1D convolutional layer for reucing the temporal dimensionality of the input and projecting to the correct feature dimensionality
+        # 2. CNN for depth image (before or after 1D conv?)
+        # 3. Transformer encoder
+        # 4. FEE Physics model
+
+        
+        max_len = math.ceil(sample_len/t_reduction)
+        # d_FEE = len(unkown_FEE_params)
+        d_FEE = 2 # Override for now
+
+        self.conv_proj_inp = torch.nn.Conv1d(feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
+        self.transformer = TSTransformerEncoderClassiregressor(max_len, d_model,
                                                     n_heads,
                                                     num_layers, dim_feedforward,
-                                                    num_classes=num_labels,
+                                                    num_classes=d_FEE,
                                                     dropout=dropout, pos_encoding=pos_encoding,
                                                     activation=activation,
                                                     norm=norm, freeze=freeze)
 
-    def forward(self, input):
-        z = self.encoder(input)
-        x_hat = self.decoder(z)
-
-        return x_hat
+    def forward(self, input):\
+        # Might need to concatenate the features here using feat_keys
+        inp = torch.cat((input['position'],input['velocity'], input['action']),2)
+        # TODO: Resume Here: Figure out convolution size and decide if we need to permute anything
+        # RuntimeError: Given groups=1, weight of size [10, 9, 1], expected input[4, 60, 9] to have 9 channels, but got 60 channels instead
+        out = self.conv_proj_inp(inp)
+        out = self.transformer(out)
+        return out
 
 
 if __name__ == "__main__":
@@ -271,16 +352,14 @@ if __name__ == "__main__":
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'data_window_len': 60,
+        'feat_keys': ['position', 'velocity', 'action'],
+        'feat_dim': 9,
+        'sample_len': 60,
+        't_reduction': 1
     }
-    # data windowing is used when samples don't have a predefined length or the length is too long
-    max_seq_len = config['data_window_len'] if config['data_window_len'] is not None else config['max_seq_len']
-    num_labels = data.labels_df.shape[1]  # dimensionality of labels
-    feat_dim = data.X_train.shape[2]  # dimensionality of features
-    TSTransformerEncoderClassiregressor(feat_dim, max_seq_len, config['d_model'],
-                                                config['num_heads'],
-                                                config['num_layers'], config['dim_feedforward'],
-                                                num_classes=num_labels,
-                                                dropout=config['dropout'], pos_encoding=config['pos_encoding'],
-                                                activation=config['activation'],
-                                                norm=config['normalization_layer'], freeze=config['freeze'])
+    dznet = DozerSoilPropEstNet(config['feat_keys'], config['feat_dim'], config['sample_len'],
+                        config['t_reduction'], config['d_model'], config['num_heads'],
+                        config['num_layers'], config['dim_feedforward'],
+                        dropout=config['dropout'], pos_encoding=config['pos_encoding'],
+                        activation=config['activation'], norm=config['normalization_layer'],
+                        freeze=config['freeze'])

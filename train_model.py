@@ -24,7 +24,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.trainer_params = self._get_trainer_params()
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.metadata_transform, self.data_transform = self._get_transforms(train)
+        self.metadata_transform, self.data_transform = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         # self. = data.labels_df.shape[1]  # dimensionality of labels
         # feat_dim = data.X_train.shape[2]  # dimensionality of features
@@ -34,6 +34,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
 
         self.model = self._build_model()
+        self.loss_fn = self._build_loss()
 
     def train_dataloader(self):
         # TODO: Remove this later
@@ -48,7 +49,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Override the dataloaders with the MNIST dataset
         #TODO: somehow only use part of dataset because it takes forever...
         # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(1000,2000)),batch_size=4)
-        return DataLoader(self.val_data, shuffle=True,
+        return DataLoader(self.val_data, shuffle=False,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
     def test_dataloader(self):
@@ -62,33 +63,49 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         # training_step defines the train loop.
         # it is independent of forward
-        x, y = batch
-        x = x.view(x.size(0), -1)
-        z = self.model.encoder(x)
-        x_hat = self.model.decoder(z)
-        # TODO: Make this loss function part of the NN class or this class
-        loss = nn.functional.mse_loss(x_hat, x)
-        # Logging to TensorBoard (if installed) by default
+        # x, y = batch
+        # x = x.view(x.size(0), -1)
+        # z = self.model.encoder(x)
+        # x_hat = self.model.decoder(z)
+        # # TODO: Make this loss function part of the NN class or this class
+        # loss = nn.functional.mse_loss(x_hat, x)
+        # # Logging to TensorBoard (if installed) by default
+        # self.log("train_loss", loss)
+        out = self.model.forward(batch)
+        loss = self.loss_fn(out, batch)
+
         self.log("train_loss", loss)
         return loss
     
     def validation_step(self, batch, batch_idx):
-        x, y = batch
-        x = x.view(x.size(0), -1)
-        x_hat = self.model(x)
-        loss = nn.functional.mse_loss(x_hat, x)
+        # x, y = batch
+        # x = x.view(x.size(0), -1)
+        # x_hat = self.model(x)
+        # loss = nn.functional.mse_loss(x_hat, x)
+        # self.log("val_loss", loss)
+        # # TODO: Possibly return dictionary with multiple losses
+        # return loss
+        out = self.model.forward(batch)
+        loss = self.loss_fn(out, batch)
+
         self.log("val_loss", loss)
-        # TODO: Possibly return dictionary with multiple losses
         return loss
     
+    
     def test_step(self, batch, batch_idx):
-        x, y = batch
-        x = x.view(x.size(0), -1)
-        x_hat = self.model(x)
-        loss = nn.functional.mse_loss(x_hat, x)
+        # x, y = batch
+        # x = x.view(x.size(0), -1)
+        # x_hat = self.model(x)
+        # loss = nn.functional.mse_loss(x_hat, x)
+        # self.log("test_loss", loss)
+        # # TODO: Possibly return dictionary with multiple losses
+        # return loss
+        out = self.model.forward(batch)
+        loss = self.loss_fn(out, batch)
+
         self.log("test_loss", loss)
-        # TODO: Possibly return dictionary with multiple losses
         return loss
+    
 
     # TODO: Determine if we need this method
     # def validation_epoch_end(self, outputs):
@@ -137,6 +154,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         data_transform = transforms.Compose([TransformDozerSoil(), NormalizeDozerSoil(mean, std)])
         return metadata_transform, data_transform
     
+    def _build_loss(self):
+        return nn.MSELoss()
+    
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
             monitor=self.hparams.get(
@@ -173,21 +193,18 @@ class DozerSoilPropEstModel(pl.LightningModule):
             "gradient_clip_val": self.hparams.get(
                 "gradient_clip_val", 0
             ),
+            "num_sanity_val_steps": self.hparams.get("num_sanity_val_steps", 0),
         }
         return trainer_params
     
     def _build_model(self):
-        # TODO: Add model config parameters from self.hparams
-        # data windowing is used when samples don't have a predefined length or the length is too long
-        max_seq_len = self.hparams['data_window_len'] if self.hparams['data_window_len'] is not None else self.hparams['max_seq_len']
-        TSTransformerEncoderClassiregressor(feat_dim, max_seq_len, self.hparams['d_model'],
-                                                    self.hparams['num_heads'],
-                                                    self.hparams['num_layers'], self.hparams['dim_feedforward'],
-                                                    num_classes=num_labels,
-                                                    dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
-                                                    activation=self.hparams['activation'],
-                                                    norm=self.hparams['normalization_layer'], freeze=self.hparams['freeze'])
-        return DozerSoilPropEstNet()
+        # TODO: Consider passing config as a dictionary
+        return DozerSoilPropEstNet(self.hparams['feat_keys'], self.hparams['feat_dim'], self.hparams['sample_len'],
+                        self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
+                        self.hparams['num_layers'], self.hparams['dim_feedforward'],
+                        dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
+                        activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
+                        freeze=self.hparams['freeze'])
 
 if __name__ == '__main__':
     # TODO: Load this from file
@@ -205,40 +222,44 @@ if __name__ == '__main__':
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 16,
         "early_stop_patience": 3,
+        "num_sanity_val_steps": 0, # TODO: For debugging long sanity checking
         # Network Parameters
-        'd_model': 128,
-        'num_heads': 8,
-        'num_layers': 4,
-        'dim_feedforward': 512,
+        'd_model': 10,
+        'num_heads': 2,
+        'num_layers': 2,
+        'dim_feedforward': 20,
         'dropout': 0.1,
         'pos_encoding': 'fixed',
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'data_window_len': 60,
+        'feat_keys': ['position', 'velocity', 'action'],
+        'feat_dim': 9,
+        'sample_len': 60,
+        't_reduction': 1,
         # Data Parameters
         'correct_friction_angles': True
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
 
-    fake_image_batch = Tensor(4, 28 * 28)
-    imgs, labels = next(iter(dz.test_dataloader()))
+    # fake_image_batch = Tensor(4, 28 * 28)
+    # imgs, labels = next(iter(dz.test_dataloader()))
 
-    # embeddings = encoder(fake_image_batch)
-    # print("⚡" * 20, "\nPredictions (4 image embeddings):\n", embeddings, "\n", "⚡" * 20)
-    # reconstruction = autoencoder.decoder(embeddings)
+    # # embeddings = encoder(fake_image_batch)
+    # # print("⚡" * 20, "\nPredictions (4 image embeddings):\n", embeddings, "\n", "⚡" * 20)
+    # # reconstruction = autoencoder.decoder(embeddings)
 
-    x = imgs.view(imgs.size(0), -1)
-    r_imgs = dz.model(x)
-    for i in range(len(imgs)):
-        img = imgs[i].detach().numpy().reshape(28,28)
-        rimg = r_imgs[i].detach().numpy().reshape(28,28)
-        # create subplot with 2 columns and 1 row
-        fig, ax = plt.subplots(2, 1)
-        # plot the image
-        ax[0].imshow(img, cmap='gray')
-        ax[0].set_title('Original')
-        ax[1].imshow(rimg, cmap='gray')
-        ax[1].set_title('Reconstruction')
-    plt.show()
+    # x = imgs.view(imgs.size(0), -1)
+    # r_imgs = dz.model(x)
+    # for i in range(len(imgs)):
+    #     img = imgs[i].detach().numpy().reshape(28,28)
+    #     rimg = r_imgs[i].detach().numpy().reshape(28,28)
+    #     # create subplot with 2 columns and 1 row
+    #     fig, ax = plt.subplots(2, 1)
+    #     # plot the image
+    #     ax[0].imshow(img, cmap='gray')
+    #     ax[0].set_title('Original')
+    #     ax[1].imshow(rimg, cmap='gray')
+    #     ax[1].set_title('Reconstruction')
+    # plt.show()
