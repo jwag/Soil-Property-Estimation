@@ -62,10 +62,75 @@ def std_mean(loader):
     keys = list(data.keys())
     keys.remove('metadata')
     for key in keys:
+        # Converting to float64 to ensure precision
+        samp = data[key].to(torch.float64)
+        shp = samp.shape
+        # Regular features, not image
+        if len(shp) == 3:
+            reduce_dims = [0, 1]
+            moment_shp = shp[2]
+        # Else depth image. Normalize over all pixels
+        elif len(shp) == 4:
+            reduce_dims = [0, 1, 2, 3]
+            moment_shp = [1]
+        else:
+            raise ValueError("Invalid shape for sample[{}].shape".format(key, shp))
         # Reduce the first two dimensions [batch, time, ...]
-        s, m = torch.std_mean(data[key],dim=[0,1])
-        std[key] = np.clip(s.detach().numpy(),a_min=1e-6,a_max=None)
+        s, m = torch.std_mean(data[key],dim=reduce_dims)
+        # std[key] = np.clip(s.detach().numpy(),a_min=1e-6,a_max=None)
+        std[key] = s.detach().numpy()
         mean[key] = m.detach().numpy()
+    return std, mean
+
+# For some reason these two functions compute slightly different means and stds when the features get large
+# It is very minor though. I think it has to do with their internal floating point representations
+def batch_std_mean(loader):
+    
+    cnt = {}
+    fst_moment = {}
+    snd_moment = {}
+
+    for sample in loader:
+        keys = list(sample.keys())
+        keys.remove('metadata')
+        for key in keys:
+            # Converting to float64 to ensure precision
+            samp = sample[key].to(torch.float64)
+            shp = samp.shape
+            # Regular features, not image
+            if len(shp) == 3:
+                reduce_dims = [0, 1]
+                moment_shp = shp[2]
+            # Else depth image. Normalize over all pixels
+            elif len(shp) == 4:
+                reduce_dims = [0, 1, 2, 3]
+                moment_shp = [1]
+            else:
+                raise ValueError("Invalid shape for sample[{}].shape".format(key, shp))
+            if key not in fst_moment:
+                cnt[key] = 0
+                fst_moment[key] = torch.zeros(moment_shp, dtype=torch.float64)
+                snd_moment[key] = torch.zeros(moment_shp, dtype=torch.float64)
+            n = 1
+            for d in reduce_dims:
+                n *= shp[d]
+            sum_ = torch.sum(samp, dim=reduce_dims)
+            sum_of_square = torch.sum(samp ** 2,
+                                    dim=reduce_dims)
+            fst_moment[key] = (cnt[key] * fst_moment[key] + sum_) / (
+                        cnt[key] + n)
+            snd_moment[key] = (cnt[key] * snd_moment[key] + sum_of_square) / (
+                                cnt[key] + n)
+            cnt[key] += n
+
+    mean = {}
+    std = {}
+    for key in keys:
+        correction = cnt[key] / (cnt[key] - 1)
+        mean[key], std[key] = fst_moment[key], torch.sqrt((snd_moment[key] - fst_moment[key] ** 2)*correction)
+        # Possibly remove this conversion...
+        mean[key] = mean[key].detach().numpy()
+        std[key] = std[key].detach().numpy()      
     return std, mean
 
 def ceildiv(a, b):
@@ -104,7 +169,7 @@ class TransformDozerSoil(object):
         rho = sample['metadata']['soil_tool_angle']
         # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
         cut_depth = -(sample['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-        sample['cut_depth'] = cut_depth
+        sample['cut_depth'] = cut_depth[:, np.newaxis]
 
         return sample
 
@@ -123,6 +188,20 @@ class NormalizeDozerSoil(object):
             sample[key] = (sample[key] - self.mean[key])/self.std[key]
         return sample
 
+class InverseNormalize(object):
+    """Apply the Inverse of the Normalization for getting value in real units
+    """
+
+    def __init__(self, mean, std):
+        self.mean = mean
+        self.std = std
+
+    def __call__(self, sample):
+        keys = list(sample.keys())
+        # keys.remove('metadata')
+        for key in keys:
+            sample[key] = (sample[key].cpu()*self.std[key])+self.mean[key]
+        return sample
 class DozerSoilDataset(Dataset):
     def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None):
         self.dataset = self.chunk_data(dataset, sample_len)
@@ -202,8 +281,11 @@ if __name__ == '__main__':
     train_data = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform)
     ind = 0
     train_dataloader = DataLoader(train_data, batch_size=len(train_data))
+    train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data)//4)
+    # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data))
     std, mean = std_mean(train_dataloader)
-
+    std_b, mean_b = batch_std_mean(train_dataloader_batch)
+    print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position'].numpy()))))
     data_transform_n = transforms.Compose([TransformDozerSoil(),
                                         NormalizeDozerSoil(mean, std)])
     train_data_tfd = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform_n)
@@ -217,7 +299,7 @@ if __name__ == '__main__':
         print("Unnormalized mean: {}, Normalized mean: {}".format(mean[key], mean_tfd[key]))
 
     td = train_data[10]['position']
-    
+
     tdt = train_data_tfd[10]['position']
     np.all(np.equal(td,tdt))
 

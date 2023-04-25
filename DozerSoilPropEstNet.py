@@ -206,7 +206,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
         # add F.log_softmax and use NLLoss
         return output_layer
 
-    def forward(self, X, padding_masks):
+    def forward(self, X):#, padding_masks):
         """
         Args:
             X: (batch_size, seq_length, feat_dim) torch tensor of masked features (input)
@@ -223,13 +223,13 @@ class TSTransformerEncoderClassiregressor(nn.Module):
         #     self.d_model)  # [seq_length, batch_size, d_model] project input vectors to d_model dimensional space
         inp = self.pos_enc(inp)  # add positional encoding
         # NOTE: logic for padding masks is reversed to comply with definition in MultiHeadAttention, TransformerEncoderLayer
-        output = self.transformer_encoder(inp, src_key_padding_mask=~padding_masks)  # (seq_length, batch_size, d_model)
+        output = self.transformer_encoder(inp)#, src_key_padding_mask=~padding_masks)  # (seq_length, batch_size, d_model)
         output = self.act(output)  # the output transformer encoder/decoder embeddings don't include non-linearity
         output = output.permute(1, 0, 2)  # (batch_size, seq_length, d_model)
         output = self.dropout1(output)
 
         # Output
-        output = output * padding_masks.unsqueeze(-1)  # zero-out padding embeddings
+        # output = output * padding_masks.unsqueeze(-1)  # zero-out padding embeddings
         output = output.reshape(output.shape[0], -1)  # (batch_size, seq_length * d_model)
         output = self.output_layer(output)  # (batch_size, num_classes)
 
@@ -336,7 +336,14 @@ class DozerSoilPropEstNet(nn.Module):
         inp = torch.cat((input['position'],input['velocity'], input['action']),2)
         # TODO: Resume Here: Figure out convolution size and decide if we need to permute anything
         # RuntimeError: Given groups=1, weight of size [10, 9, 1], expected input[4, 60, 9] to have 9 channels, but got 60 channels instead
+        # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
+        inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
+        # Flip back to [batch_size, reduced_seq_len, feat_dim]
+        out = out.permute(0, 2, 1)
+        # # TODO: Get rid of mask
+        # shp = out.shape
+        # mask = torch.ones(shp[0],shp[1], dtype=torch.bool)
         out = self.transformer(out)
         return out
 

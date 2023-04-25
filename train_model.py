@@ -7,7 +7,7 @@ from torchvision.transforms import ToTensor, transforms
 import lightning.pytorch as pl
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, TransformDozerSoil, TransformMetadata, std_mean
+from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, InverseNormalize, TransformDozerSoil, TransformMetadata, batch_std_mean
 from DozerSoilPropEstNet import DozerSoilPropEstNet, TSTransformerEncoderClassiregressor
 
 
@@ -22,9 +22,10 @@ class DozerSoilPropEstModel(pl.LightningModule):
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
         self.trainer_params = self._get_trainer_params()
+        # self.example_input_array = torch.Tensor(32, 1, 28, 28) # Consider adding this later for debugging
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.metadata_transform, self.data_transform = self._build_transforms(train)
+        self.metadata_transform, self.data_transform , self.inverse_normalize = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         # self. = data.labels_df.shape[1]  # dimensionality of labels
         # feat_dim = data.X_train.shape[2]  # dimensionality of features
@@ -72,7 +73,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # # Logging to TensorBoard (if installed) by default
         # self.log("train_loss", loss)
         out = self.model.forward(batch)
-        loss = self.loss_fn(out, batch)
+        # Use final measured force as the target. Not sure what I should be do though
+        # TODO: instead of doing the extraction here, do it in the self.loss_fn
+        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
 
         self.log("train_loss", loss)
         return loss
@@ -86,9 +89,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # # TODO: Possibly return dictionary with multiple losses
         # return loss
         out = self.model.forward(batch)
-        loss = self.loss_fn(out, batch)
+        # Use final measured force as the target. Not sure what I should be do though
+        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
+        truth = {'cuttingForce': batch['cuttingForce'][:,-1,:]}
+        pred = {'cuttingForce': out}
+        truth = self.inverse_normalize(truth)
+        pred = self.inverse_normalize(pred)
+        loss_N = self.loss_fn(pred['cuttingForce'], truth['cuttingForce'])
 
         self.log("val_loss", loss)
+        self.log("val_loss_N", loss_N)
         return loss
     
     
@@ -101,7 +111,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # # TODO: Possibly return dictionary with multiple losses
         # return loss
         out = self.model.forward(batch)
-        loss = self.loss_fn(out, batch)
+        # Use final measured force as the target. Not sure what I should be do though
+        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
 
         self.log("test_loss", loss)
         return loss
@@ -149,10 +160,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
         metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", True))
         data_transform = TransformDozerSoil()
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
-        train_dataloader = DataLoader(train_data_unnorm, batch_size=len(train_data_unnorm))
-        std, mean = std_mean(train_dataloader)
+        train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
+        std, mean = batch_std_mean(train_dataloader)
         data_transform = transforms.Compose([TransformDozerSoil(), NormalizeDozerSoil(mean, std)])
-        return metadata_transform, data_transform
+        inverse_normalize = transforms.Compose([InverseNormalize(mean, std)])
+        return metadata_transform, data_transform, inverse_normalize
     
     def _build_loss(self):
         return nn.MSELoss()
@@ -181,11 +193,17 @@ class DozerSoilPropEstModel(pl.LightningModule):
             verbose=self.hparams.get("verbose", True),
         )
 
+        model_summary_callback = pl.callbacks.ModelSummary(max_depth=-1)
+        device_stats_callback = pl.callbacks.DeviceStatsMonitor()
+        # TODO: Add profiler later when optimizing: https://lightning.ai/docs/pytorch/stable/tuning/profiler_basic.html
+
+
         trainer_params = {
-            "callbacks": [checkpoint_callback, early_stop_callback],
+            "callbacks": [checkpoint_callback, early_stop_callback, model_summary_callback, device_stats_callback],
             "accumulate_grad_batches": self.hparams.get(
                 "accumulate_grad_batches", 1
             ),
+            "log_every_n_steps": self.hparams.get("log_every_n_steps", 50),
             "devices": self.hparams.get("devices", "auto"),
             "accelerator": self.hparams.get("accelerator", "auto"),
             "limit_train_batches": self.hparams.get("limit_train_batches", 1),
@@ -210,21 +228,23 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
         # Optional hparams
+        "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
         "lr": 1e-3,
-        "limit_train_batches": 1000,
-        "max_epochs": 10,
+        "limit_train_batches": None,
+        "max_epochs": 100,
         "n_gpu": 1,
-        "batch_size": 4,
+        "batch_size": 100,
         # allows us to "simulate" having larger batches 
-        "accumulate_grad_batches": 16,
+        "accumulate_grad_batches": 1,
         "early_stop_patience": 3,
-        "num_sanity_val_steps": 0, # TODO: For debugging long sanity checking
+        "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
+        "log_every_n_steps": 1,
         # Network Parameters
-        'd_model': 10,
+        'd_model': 12,
         'num_heads': 2,
         'num_layers': 2,
         'dim_feedforward': 20,
@@ -236,7 +256,7 @@ if __name__ == '__main__':
         'feat_keys': ['position', 'velocity', 'action'],
         'feat_dim': 9,
         'sample_len': 60,
-        't_reduction': 1,
+        't_reduction': 6,
         # Data Parameters
         'correct_friction_angles': True
     }
