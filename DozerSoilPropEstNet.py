@@ -317,7 +317,8 @@ class DozerSoilPropEstNet(nn.Module):
         # 3. Transformer encoder
         # 4. FEE Physics model
 
-        
+        self.feat_keys = feat_keys
+
         max_len = math.ceil(sample_len/t_reduction)
         # d_FEE = len(unkown_FEE_params)
         d_FEE = 2 # Override for now
@@ -331,9 +332,13 @@ class DozerSoilPropEstNet(nn.Module):
                                                     activation=activation,
                                                     norm=norm, freeze=freeze)
 
-    def forward(self, input):\
+    def forward(self, input):
         # Might need to concatenate the features here using feat_keys
-        inp = torch.cat((input['position'],input['velocity'], input['action']),2)
+        inp_list = []
+        for feat_key in self.feat_keys:
+            inp_list.append(input[feat_key])
+        inp = torch.cat((inp_list),2)
+        # inp = torch.cat((input['position'],input['velocity'], input['action']),2)
         # TODO: Resume Here: Figure out convolution size and decide if we need to permute anything
         # RuntimeError: Given groups=1, weight of size [10, 9, 1], expected input[4, 60, 9] to have 9 channels, but got 60 channels instead
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]

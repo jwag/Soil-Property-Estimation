@@ -23,7 +23,10 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
         if x.endswith(".npz"):
             fpath = os.path.join(data_dir, x)
             data = np.load(fpath, allow_pickle=True)
-            data_dict = {key: data[key] for key in data.keys()}
+            keys = list(data.keys())
+            # REMOVE DEPTH IMAGE FROM DATA for now to reduce memory issues
+            del keys[keys.index('depth')]
+            data_dict = {key: data[key] for key in keys}
             metadata = data_dict['metadata'][()]
             # Convert metadata entry to dictionary not object
             data_dict['metadata'] = metadata
@@ -78,8 +81,8 @@ def std_mean(loader):
         # Reduce the first two dimensions [batch, time, ...]
         s, m = torch.std_mean(data[key],dim=reduce_dims)
         # std[key] = np.clip(s.detach().numpy(),a_min=1e-6,a_max=None)
-        std[key] = s.detach().numpy()
-        mean[key] = m.detach().numpy()
+        std[key] = s.detach().numpy().astype(np.float32)
+        mean[key] = m.detach().numpy().astype(np.float32)
     return std, mean
 
 # For some reason these two functions compute slightly different means and stds when the features get large
@@ -129,8 +132,8 @@ def batch_std_mean(loader):
         correction = cnt[key] / (cnt[key] - 1)
         mean[key], std[key] = fst_moment[key], torch.sqrt((snd_moment[key] - fst_moment[key] ** 2)*correction)
         # Possibly remove this conversion...
-        mean[key] = mean[key].detach().numpy()
-        std[key] = std[key].detach().numpy()      
+        mean[key] = mean[key].detach().numpy().astype(np.float32)
+        std[key] = std[key].detach().numpy().astype(np.float32) 
     return std, mean
 
 def ceildiv(a, b):
@@ -285,7 +288,7 @@ if __name__ == '__main__':
     # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data))
     std, mean = std_mean(train_dataloader)
     std_b, mean_b = batch_std_mean(train_dataloader_batch)
-    print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position'].numpy()))))
+    print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position']))))
     data_transform_n = transforms.Compose([TransformDozerSoil(),
                                         NormalizeDozerSoil(mean, std)])
     train_data_tfd = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform_n)

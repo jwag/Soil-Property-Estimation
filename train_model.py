@@ -35,7 +35,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
 
         self.model = self._build_model()
-        self.loss_fn = self._build_loss()
+        self.train_loss_fn, self.val_loss_fn = self._build_loss()
 
     def train_dataloader(self):
         # TODO: Remove this later
@@ -75,7 +75,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         out = self.model.forward(batch)
         # Use final measured force as the target. Not sure what I should be do though
         # TODO: instead of doing the extraction here, do it in the self.loss_fn
-        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
+        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])*10
 
         self.log("train_loss", loss)
         return loss
@@ -90,15 +90,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # return loss
         out = self.model.forward(batch)
         # Use final measured force as the target. Not sure what I should be do though
-        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
+        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])
         truth = {'cuttingForce': batch['cuttingForce'][:,-1,:]}
         pred = {'cuttingForce': out}
         truth = self.inverse_normalize(truth)
         pred = self.inverse_normalize(pred)
-        loss_N = self.loss_fn(pred['cuttingForce'], truth['cuttingForce'])
+        loss_N = self.val_loss_fn(pred['cuttingForce'], truth['cuttingForce'])
+        loss_Nx = self.val_loss_fn(pred['cuttingForce'][:,0], truth['cuttingForce'][:,0])
+        loss_Nz = self.val_loss_fn(pred['cuttingForce'][:,1], truth['cuttingForce'][:,1])
 
         self.log("val_loss", loss)
         self.log("val_loss_N", loss_N)
+        self.log("val_loss_Nx", loss_Nx)
+        self.log("val_loss_Nz", loss_Nz)
         return loss
     
     
@@ -112,9 +116,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # return loss
         out = self.model.forward(batch)
         # Use final measured force as the target. Not sure what I should be do though
-        loss = self.loss_fn(out, batch['cuttingForce'][:,-1,:])
+        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])
+        truth = {'cuttingForce': batch['cuttingForce'][:,-1,:]}
+        pred = {'cuttingForce': out}
+        truth = self.inverse_normalize(truth)
+        pred = self.inverse_normalize(pred)
+        loss_N = self.val_loss_fn(pred['cuttingForce'], truth['cuttingForce'])
+        loss_Nx = self.val_loss_fn(pred['cuttingForce'][:,0], truth['cuttingForce'][:,0])
+        loss_Nz = self.val_loss_fn(pred['cuttingForce'][:,1], truth['cuttingForce'][:,1])
 
         self.log("test_loss", loss)
+        self.log("test_loss_N", loss_N)
+        self.log("test_loss_Nx", loss_Nx)
+        self.log("test_loss_Nz", loss_Nz)
         return loss
     
 
@@ -142,6 +156,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.trainer = pl.Trainer(**self.trainer_params)
         self.trainer.fit(self)
 
+    def test(self):
+        self._set_seed(self.hparams.get("random_state", 42))
+        # Try catch block to determine if the trainer is already defined
+        try:
+            hasattr(self, 'trainer')
+        except:
+            self.trainer = pl.Trainer(**self.trainer_params)
+        self.trainer.test(self)
+
     def _set_seed(self, seed):
         random.seed(seed)
         np.random.seed(seed)
@@ -167,7 +190,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return metadata_transform, data_transform, inverse_normalize
     
     def _build_loss(self):
-        return nn.MSELoss()
+        train_loss = nn.MSELoss()
+        val_loss = nn.L1Loss()
+        return train_loss, val_loss
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -182,7 +207,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
 
         early_stop_callback = pl.callbacks.EarlyStopping(
             monitor=self.hparams.get(
-                "early_stop_monitor", "train_loss" # TODO: Revisit this
+                "early_stop_monitor", "val_loss" # TODO: Revisit this
             ),
             min_delta=self.hparams.get(
                 "early_stop_min_delta", 0.001
@@ -233,7 +258,7 @@ if __name__ == '__main__':
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 1e-3,
+        "lr": 1e-2,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
@@ -253,15 +278,19 @@ if __name__ == '__main__':
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'feat_keys': ['position', 'velocity', 'action'],
-        'feat_dim': 9,
+        'feat_keys': ['position', 'velocity', 'action', 'surchargeForce'],
+        'feat_dim': 10,
         'sample_len': 60,
         't_reduction': 6,
         # Data Parameters
         'correct_friction_angles': True
     }
-    dz = DozerSoilPropEstModel(hparams)
-    dz.fit()
+    # dz = DozerSoilPropEstModel(hparams)
+    # dz.fit()
+
+    checkpoint_path = "./lightning_logs/version_12/checkpoints/epoch=7-step=2544.ckpt"
+    dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path)
+    dz.test()
 
     # fake_image_batch = Tensor(4, 28 * 28)
     # imgs, labels = next(iter(dz.test_dataloader()))
