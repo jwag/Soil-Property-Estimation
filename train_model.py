@@ -8,7 +8,7 @@ import lightning.pytorch as pl
 import matplotlib.pyplot as plt
 import numpy as np
 from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, InverseNormalize, TransformDozerSoil, TransformMetadata, batch_std_mean
-from DozerSoilPropEstNet import DozerSoilPropEstNet, TSTransformerEncoderClassiregressor
+from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 
 
 # define the LightningModule
@@ -27,36 +27,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
         self.metadata_transform, self.data_transform , self.inverse_normalize = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
-        # self. = data.labels_df.shape[1]  # dimensionality of labels
-        # feat_dim = data.X_train.shape[2]  # dimensionality of features
-        # TODO: Remove this later
-        # Override the dataloaders with the MNIST dataset
-        # setup data
-        # self.mnist_dataset = MNIST(os.getcwd(), download=True, transform=ToTensor())
-
         self.model = self._build_model()
-        self.train_loss_fn, self.val_loss_fn = self._build_loss()
+        self.loss = self._build_loss()
 
     def train_dataloader(self):
-        # TODO: Remove this later
-        # Override the dataloaders with the MNIST dataset
-        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(len(self.mnist_dataset))))
         return DataLoader(self.train_data, shuffle=True,
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
     def val_dataloader(self):
-        # TODO: Remove this later
-        # Override the dataloaders with the MNIST dataset
-        #TODO: somehow only use part of dataset because it takes forever...
-        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(1000,2000)),batch_size=4)
         return DataLoader(self.val_data, shuffle=False,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
     def test_dataloader(self):
-        # TODO: Remove this later
-        # Override the dataloaders with the MNIST dataset
-        # return DataLoader(torch.utils.data.Subset(self.mnist_dataset, range(2000,3000)),batch_size=4)
         return DataLoader(self.test_data, shuffle=True,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
@@ -64,74 +47,31 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         # training_step defines the train loop.
         # it is independent of forward
-        # x, y = batch
-        # x = x.view(x.size(0), -1)
-        # z = self.model.encoder(x)
-        # x_hat = self.model.decoder(z)
-        # # TODO: Make this loss function part of the NN class or this class
-        # loss = nn.functional.mse_loss(x_hat, x)
-        # # Logging to TensorBoard (if installed) by default
-        # self.log("train_loss", loss)
         out = self.model.forward(batch)
-        # Use final measured force as the target. Not sure what I should be do though
-        # TODO: instead of doing the extraction here, do it in the self.loss_fn
-        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])*10
+        loss, metrics = self.loss(out, batch)
 
-        self.log("train_loss", loss)
+        self.log("train_loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        for key in metrics:
+            self.log(f"train_{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
     def validation_step(self, batch, batch_idx):
-        # x, y = batch
-        # x = x.view(x.size(0), -1)
-        # x_hat = self.model(x)
-        # loss = nn.functional.mse_loss(x_hat, x)
-        # self.log("val_loss", loss)
-        # # TODO: Possibly return dictionary with multiple losses
-        # return loss
         out = self.model.forward(batch)
-        # Use final measured force as the target. Not sure what I should be do though
-        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])
-        truth = {'cuttingForce': batch['cuttingForce'][:,-1,:]}
-        pred = {'cuttingForce': out}
-        truth = self.inverse_normalize(truth)
-        pred = self.inverse_normalize(pred)
-        loss_N = self.val_loss_fn(pred['cuttingForce'], truth['cuttingForce'])
-        loss_Nx = self.val_loss_fn(pred['cuttingForce'][:,0], truth['cuttingForce'][:,0])
-        loss_Nz = self.val_loss_fn(pred['cuttingForce'][:,1], truth['cuttingForce'][:,1])
-
-        self.log("val_loss", loss)
-        self.log("val_loss_N", loss_N)
-        self.log("val_loss_Nx", loss_Nx)
-        self.log("val_loss_Nz", loss_Nz)
+        loss, metrics = self.loss(out, batch)
+        self.log("val_loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        for key in metrics:
+            self.log(f"val_{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
     
     def test_step(self, batch, batch_idx):
-        # x, y = batch
-        # x = x.view(x.size(0), -1)
-        # x_hat = self.model(x)
-        # loss = nn.functional.mse_loss(x_hat, x)
-        # self.log("test_loss", loss)
-        # # TODO: Possibly return dictionary with multiple losses
-        # return loss
         out = self.model.forward(batch)
-        # Use final measured force as the target. Not sure what I should be do though
-        loss = self.train_loss_fn(out, batch['cuttingForce'][:,-1,:])
-        truth = {'cuttingForce': batch['cuttingForce'][:,-1,:]}
-        pred = {'cuttingForce': out}
-        truth = self.inverse_normalize(truth)
-        pred = self.inverse_normalize(pred)
-        loss_N = self.val_loss_fn(pred['cuttingForce'], truth['cuttingForce'])
-        loss_Nx = self.val_loss_fn(pred['cuttingForce'][:,0], truth['cuttingForce'][:,0])
-        loss_Nz = self.val_loss_fn(pred['cuttingForce'][:,1], truth['cuttingForce'][:,1])
-
-        self.log("test_loss", loss)
-        self.log("test_loss_N", loss_N)
-        self.log("test_loss_Nx", loss_Nx)
-        self.log("test_loss_Nz", loss_Nz)
+        loss, metrics = self.loss(out, batch)
+        self.log("test_loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        for key in metrics:
+            self.log(f"test_{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
-
     # TODO: Determine if we need this method
     # def validation_epoch_end(self, outputs):
     #     avg_loss = torch.stack(
@@ -190,9 +130,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return metadata_transform, data_transform, inverse_normalize
     
     def _build_loss(self):
-        train_loss = nn.MSELoss()
-        val_loss = nn.L1Loss()
-        return train_loss, val_loss
+        # TODO: Determine if we want more metrics if they should be separate classes or added to this class
+        return CuttingForceLoss(self.inverse_normalize)
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -254,6 +193,7 @@ if __name__ == '__main__':
     hparams = hparams = {
         # Required hparams
         "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -279,7 +219,7 @@ if __name__ == '__main__':
         'normalization_layer': 'LayerNorm',
         'freeze': False,
         'feat_keys': ['position', 'velocity', 'action', 'surchargeForce'],
-        'feat_dim': 10,
+        'feat_dim': 10, # Currently needs to be same as dimensionality of all feat_keys concatenated TODO: Fix this in init
         'sample_len': 60,
         't_reduction': 6,
         # Data Parameters
@@ -288,7 +228,7 @@ if __name__ == '__main__':
     # dz = DozerSoilPropEstModel(hparams)
     # dz.fit()
 
-    checkpoint_path = "./lightning_logs/version_12/checkpoints/epoch=7-step=2544.ckpt"
+    checkpoint_path = "./lightning_logs/version_0/checkpoints/epoch=12-step=4134.ckpt"
     dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path)
     dz.test()
 

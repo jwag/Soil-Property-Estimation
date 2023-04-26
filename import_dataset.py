@@ -131,9 +131,12 @@ def batch_std_mean(loader):
     for key in keys:
         correction = cnt[key] / (cnt[key] - 1)
         mean[key], std[key] = fst_moment[key], torch.sqrt((snd_moment[key] - fst_moment[key] ** 2)*correction)
+        # Convert to 32 bit tensors
+        mean[key] = mean[key].to(torch.float32)
+        std[key] = std[key].to(torch.float32)
         # Possibly remove this conversion...
-        mean[key] = mean[key].detach().numpy().astype(np.float32)
-        std[key] = std[key].detach().numpy().astype(np.float32) 
+        # mean[key] = mean[key].detach().numpy().astype(np.float32)
+        # std[key] = std[key].detach().numpy().astype(np.float32) 
     return std, mean
 
 def ceildiv(a, b):
@@ -188,6 +191,13 @@ class NormalizeDozerSoil(object):
         keys = list(sample.keys())
         keys.remove('metadata')
         for key in keys:
+            # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
+            # after training begins I believe that the sample is on the GPU, but not sure
+            if type(sample[key]) is not torch.Tensor:
+                sample[key] = torch.tensor(sample[key])
+            if sample[key].device.type != self.mean[key].device.type:
+                self.mean[key] = self.mean[key].to(sample[key].device)
+                self.std[key] = self.std[key].to(sample[key].device)
             sample[key] = (sample[key] - self.mean[key])/self.std[key]
         return sample
 
@@ -203,10 +213,16 @@ class InverseNormalize(object):
         keys = list(sample.keys())
         # keys.remove('metadata')
         for key in keys:
-            sample[key] = (sample[key].cpu()*self.std[key])+self.mean[key]
+            # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
+            # after training begins I believe that the sample is on the GPU, but not sure
+            if sample[key].device.type != self.mean[key].device.type:
+                self.mean[key] = self.mean[key].to(sample[key].device)
+                self.std[key] = self.std[key].to(sample[key].device)
+            sample[key] = (sample[key]*self.std[key])+self.mean[key]
         return sample
 class DozerSoilDataset(Dataset):
     def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None):
+        # TODO: Consider moving dataset to tensor and put of GPU to speed up training
         self.dataset = self.chunk_data(dataset, sample_len)
         self.metadata_transform = metadata_transform
         self.data_transform = data_transform

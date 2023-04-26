@@ -351,6 +351,48 @@ class DozerSoilPropEstNet(nn.Module):
         # mask = torch.ones(shp[0],shp[1], dtype=torch.bool)
         out = self.transformer(out)
         return out
+    
+#### Loss Functions and Metrics ####
+# Could use torchmetrics library, but it seems less flexible without the reduction='none' option
+class CuttingForceLoss(nn.Module):
+    # TODO: Make loss configurable here with params
+    def __init__(self,inverse_normalize_fn):
+        super(CuttingForceLoss, self).__init__()
+        self.inverse_normalize = inverse_normalize_fn
+        self.mse_loss = nn.MSELoss(reduction='mean')
+        self.l1_loss = nn.L1Loss(reduction='none')
+
+    def forward(self, out, target):
+        # Use final measured force as the target.
+        # TODO: Possibly modify this to use mean instead?
+        key = 'cuttingForce'
+        target_force = target[key][:,-1,:]
+        mse_loss = self.mse_loss(out, target_force)
+        # Build dicts because this is what inverse_normalize expects
+        truth = {key: target_force}
+        pred = {key: out}
+        truth = self.inverse_normalize(truth)
+        pred = self.inverse_normalize(pred)
+        loss_N = self.l1_loss(pred[key], truth[key])
+        # TODO: Add some variance metrics
+        loss_Nx = loss_N[:,0]
+        loss_Nz = loss_N[:,1]
+        # Compute the magnitude and direction of the force error
+        # TODO: Probably need to have the std computed across the entire batch....
+        loss_N_mag = torch.sqrt(loss_Nx**2 + loss_Nz**2)
+        loss_N_mag_percent_std, loss_N_mag_percent_mean = torch.std_mean(loss_N_mag / torch.sqrt(truth[key][:,0]**2 + truth[key][:,1]**2)*100)
+        loss_N_mag_std, loss_N_mag_mean = torch.std_mean(torch.sqrt(loss_Nx**2 + loss_Nz**2))
+        loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
+        loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
+        loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
+        # Return loss and metrics separately. Loss is what should be used for backprop
+        loss = mse_loss
+        metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
+                    'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
+                    'loss_Nx_std': loss_Nx_std, 'loss_Nx_mean': loss_Nx_mean,
+                    'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
+                    'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
+        return loss, metrics
 
 
 if __name__ == "__main__":
