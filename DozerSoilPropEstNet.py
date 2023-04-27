@@ -333,17 +333,12 @@ class DozerSoilPropEstNet(nn.Module):
                                                     norm=norm, freeze=freeze)
 
     def forward(self, input):
-        # Might need to concatenate the features here using feat_keys
-        inp_list = []
-        for feat_key in self.feat_keys:
-            inp_list.append(input[feat_key])
-        inp = torch.cat((inp_list),2)
         # inp = torch.cat((input['position'],input['velocity'], input['action']),2)
         # TODO: Resume Here: Figure out convolution size and decide if we need to permute anything
         # RuntimeError: Given groups=1, weight of size [10, 9, 1], expected input[4, 60, 9] to have 9 channels, but got 60 channels instead
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
-        inp = inp.permute(0, 2, 1)
-        out = self.conv_proj_inp(inp)
+        input = input.permute(0, 2, 1)
+        out = self.conv_proj_inp(input)
         # Flip back to [batch_size, reduced_seq_len, feat_dim]
         out = out.permute(0, 2, 1)
         # # TODO: Get rid of mask
@@ -351,6 +346,15 @@ class DozerSoilPropEstNet(nn.Module):
         # mask = torch.ones(shp[0],shp[1], dtype=torch.bool)
         out = self.transformer(out)
         return out
+    
+    # Pack dict into tensor. Useful for making tensorboard graph logging work
+    def pack(self,input):
+        # Might need to concatenate the features here using feat_keys
+        inp_list = []
+        for feat_key in self.feat_keys:
+            inp_list.append(input[feat_key])
+        inp = torch.cat((inp_list),2)
+        return inp
     
 #### Loss Functions and Metrics ####
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
