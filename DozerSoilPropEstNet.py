@@ -356,6 +356,10 @@ class DozerSoilPropEstNet(nn.Module):
         inp = torch.cat((inp_list),2)
         return inp
     
+    def unpack_output(self, out):
+        # If we have multiple outputs then we need to add different keys for each
+        return {'cuttingForce': out}
+    
 #### Loss Functions and Metrics ####
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):

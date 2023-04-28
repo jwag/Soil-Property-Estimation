@@ -14,61 +14,127 @@ import warnings
 
 # Callback for producing graphs of the predicted models 
 class FigureCallback(pl.Callback):
+
+    def __init__(self):
+        super().__init__()
+        self.state = {'val_vis_seq': [], 'val_epoch': 0, 'val_batch': 0}
+    
     def on_validation_epoch_end(self, trainer, pl_module):
         log_data = self.unchunk_data(pl_module.validation_log_data)
-        # ...log a Matplotlib Figure showing the model's predictions on a
-        # random mini-batch
-        # pl_module.add_figure('predictions vs. actuals',
-        #                 plot_classes_preds(net, inputs, labels),
-        #                 global_step=epoch * len(trainloader) + i)
+        # select sequences from the validation set to visualize the predictions
+        if len(self.state['val_vis_seq']) == 0:
+            self.state['val_vis_seq'] = random.sample(range(len(log_data['input'])), 3)
+        for seq in self.state['val_vis_seq']:
+            # renormalize the data
+            input = pl_module.inverse_normalize(log_data['input'][seq])
+            output = pl_module.inverse_normalize(log_data['output'][seq])
+            fig = self.plot_prediction(input, output, seq)
+            # ...log a Matplotlib Figure showing the model's predictions on a
+            # random mini-batch
+            trainer.logger.experiment.add_figure("Validation/Actual vs Predicted Forces: Sequence {}".format(seq),
+                            fig,
+                            global_step=self.state['val_epoch'] ) #* len(pl_module.train_dataloader())
+
         # free up the memory
         pl_module.validation_log_data.clear()
+        self.state['val_epoch'] += 1
+    
+    def on_val_batch_end(self, trainer, pl_module):
+        self.state['val_batch'] += 1
+
+    def plot_prediction(self, input, output, seq):
+        f = input['cuttingForce'].cpu()
+        f_pred = output['cuttingForce'].cpu()
+        f_pred_step = output['step'].cpu()
+        # s = input['surchargeForce']
+        # simFEE = input['FEEForce']
+        f_fig = plt.figure()
+        f_ax = f_fig.gca()
+        f_ax.plot(f[:,0],'-r', label='X Force')
+        f_ax.plot(f[:,1],'-b', label='Z Force')
+        f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
+        f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
+        # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+        # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
+        # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
+        f_ax.legend()
+        plt.title("Actual vs Predicted Forces: Sequence {}".format(seq))
+        f_fig.set_size_inches(8, 6)
+        return f_fig
+        
     
     # Combine data together that was originally part of the same sequence
     # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
     # although this is not strictly necessary
     def unchunk_data(self, data):
         inputs = data[0]['input']
-        n_batch = len(inputs['position'])
+        outputs = data[0]['output']
         current_seq= inputs['metadata']['filename'][0]
         current_chunk = inputs['metadata']['chunk'][0]-1
-        keys = list(inputs.keys())
-        del keys[keys.index('metadata')]
+        in_keys = list(inputs.keys())
+        out_keys = list(outputs.keys())
+        metadata_keys = list(inputs['metadata'].keys())
+        del in_keys[in_keys.index('metadata')]
         input_new = [{}]
         output_new = [{}]
-        for batch in data:
+
+        # For cleaning up the logic below
+        # will insert a sample from input and output into the new sequence
+        # Modifies input_new and output_new in place
+        def add_sample(input, output, batch_idx):
+            add_seq_len = len(input[in_keys[0]][batch_idx])
+            if input_new[-1] == {}: # This is the first sample in the sequence
+                for key in in_keys:
+                    input_new[-1][key] = input[key][batch_idx]
+                for key in out_keys:
+                    output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
+                output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
+                input_new[-1]['metadata'] = {}
+                for key in metadata_keys:
+                    inp = input['metadata'][key][batch_idx]
+                    if key == 'chunk':
+                        inp = torch.unsqueeze(input['metadata'][key][batch_idx],dim=0)
+                    input_new[-1]['metadata'][key] = inp
+            else:
+                for key in in_keys:
+                    input_new[-1][key] = torch.cat((input_new[-1][key], input[key][batch_idx]))
+                for key in out_keys:
+                    # Output format is (batch, features) not (batch, seq, features) so need to use unsqueeze before cat
+                    output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
+                output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
+                input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][i],dim=0)))
+        
+        for batch in data: # loop through batches
             input = batch['input']
             output = batch['output']
-            for i in range(len(input['position'])):
+            for i in range(len(input['position'])): # loop through samples in batch
                 # This is the next element in the sequence
                 next_chunk = input['metadata']['chunk'][i]
                 next_seq = input['metadata']['filename'][i]
                 # TODO: Resume here. May need to rethink this whole thing, but this is close
                 if next_seq == current_seq and next_chunk == current_chunk+1:
-                    # This is the next chunk in the sequence
+                    # This is the next chunk or first chunk in the sequence
                     # Add the data to the current sequence
-                    # This is the first element in the sequence
-                    if input_new[-1] == {}: # Also could say if current_chunk == 0
-                        for key in keys:
-                            input_new[-1][key] = input[key][i]
-                            output_new[-1][key] = output[key][i]
-                        input_new[-1]['metadata'] = input['metadata'][i]
-                    else:
-                        for key in keys:
-                            input_new[-1][key].append(input[key][i])
-                            output_new[-1][key].append(output[key][i])
+                    pass
                 elif next_chunk > current_chunk+1:
                     warnings.warn('Data is not sampled sequentially! Turn off shuffle in the dataloader')
+                    # Starting new seqeunce for this new chunk enven though it doesn't start at 0
+                    input_new.append({})
+                    output_new.append({})
                 else:
                     # This is a new sequence
                     input_new.append({})
-                    for key in keys:
-                        input_new[-1][key] = input[key][i]
-                        output_new[-1][key] = output[key][i]
-                    input_new[-1]['metadata'] = input['metadata'][i]
+                    output_new.append({})
+                add_sample(input, output, i)
                 current_chunk = next_chunk
                 current_seq = next_seq
         return {'input':input_new, 'output':output_new}
+    
+    def load_state_dict(self, state_dict):
+        self.state.update(state_dict)
+
+    def state_dict(self):
+        return self.state.copy()
 
 
 # define the LightningModule
@@ -128,7 +194,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         out = self.forward(batch, pack=True)
         # Is there a better way to do this that doesn't require logging as much data?
-        log_data = {"input": batch, "output": out}
+        log_data = {"input": batch, "output": self.model.unpack_output(out)}
         self.validation_log_data.append(log_data)
         loss, metrics = self.loss(out, batch)
         self.log("Validation/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
