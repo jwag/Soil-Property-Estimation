@@ -146,9 +146,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
                     f"{data_key} is a required hparam in this model"
                 )
         super(DozerSoilPropEstModel,self).__init__()
+        self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.save_hyperparameters(hparams)
         self.metadata_transform, self.data_transform , self.inverse_normalize = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         self.trainer_params = self._get_trainer_params()
@@ -334,8 +334,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        # "data_dir": './data/record_dataset0',
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
