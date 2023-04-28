@@ -10,6 +10,65 @@ import matplotlib.pyplot as plt
 import numpy as np
 from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, InverseNormalize, TransformDozerSoil, TransformMetadata, batch_std_mean
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
+import warnings
+
+# Callback for producing graphs of the predicted models 
+class FigureCallback(pl.Callback):
+    def on_validation_epoch_end(self, trainer, pl_module):
+        log_data = self.unchunk_data(pl_module.validation_log_data)
+        # ...log a Matplotlib Figure showing the model's predictions on a
+        # random mini-batch
+        # pl_module.add_figure('predictions vs. actuals',
+        #                 plot_classes_preds(net, inputs, labels),
+        #                 global_step=epoch * len(trainloader) + i)
+        # free up the memory
+        pl_module.validation_log_data.clear()
+    
+    # Combine data together that was originally part of the same sequence
+    # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
+    # although this is not strictly necessary
+    def unchunk_data(self, data):
+        inputs = data[0]['input']
+        n_batch = len(inputs['position'])
+        current_seq= inputs['metadata']['filename'][0]
+        current_chunk = inputs['metadata']['chunk'][0]-1
+        keys = list(inputs.keys())
+        del keys[keys.index('metadata')]
+        input_new = [{}]
+        output_new = [{}]
+        for batch in data:
+            input = batch['input']
+            output = batch['output']
+            for i in range(len(input['position'])):
+                # This is the next element in the sequence
+                next_chunk = input['metadata']['chunk'][i]
+                next_seq = input['metadata']['filename'][i]
+                # TODO: Resume here. May need to rethink this whole thing, but this is close
+                if next_seq == current_seq and next_chunk == current_chunk+1:
+                    # This is the next chunk in the sequence
+                    # Add the data to the current sequence
+                    # This is the first element in the sequence
+                    if input_new[-1] == {}: # Also could say if current_chunk == 0
+                        for key in keys:
+                            input_new[-1][key] = input[key][i]
+                            output_new[-1][key] = output[key][i]
+                        input_new[-1]['metadata'] = input['metadata'][i]
+                    else:
+                        for key in keys:
+                            input_new[-1][key].append(input[key][i])
+                            output_new[-1][key].append(output[key][i])
+                elif next_chunk > current_chunk+1:
+                    warnings.warn('Data is not sampled sequentially! Turn off shuffle in the dataloader')
+                else:
+                    # This is a new sequence
+                    input_new.append({})
+                    for key in keys:
+                        input_new[-1][key] = input[key][i]
+                        output_new[-1][key] = output[key][i]
+                    input_new[-1]['metadata'] = input['metadata'][i]
+                current_chunk = next_chunk
+                current_seq = next_seq
+        return {'input':input_new, 'output':output_new}
 
 
 # define the LightningModule
@@ -34,6 +93,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     batch_size=self.hparams.get("batch_size", 4), 
                                     num_workers=self.hparams.get("num_workers", 16))
         self.example_input_array = self.model.pack(next(iter(temp_dataloader)))
+        self.validation_log_data = []
     
     def forward(self, input, pack=False):
         if pack:
@@ -50,7 +110,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
     def test_dataloader(self):
-        return DataLoader(self.test_data, shuffle=True,
+        return DataLoader(self.test_data, shuffle=False,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
 
@@ -67,6 +127,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def validation_step(self, batch, batch_idx):
         out = self.forward(batch, pack=True)
+        # Is there a better way to do this that doesn't require logging as much data?
+        log_data = {"input": batch, "output": out}
+        self.validation_log_data.append(log_data)
         loss, metrics = self.loss(out, batch)
         self.log("Validation/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
@@ -172,9 +235,10 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # device_stats_callback = pl.callbacks.DeviceStatsMonitor()
         # TODO: Add profiler later when optimizing: https://lightning.ai/docs/pytorch/stable/tuning/profiler_basic.html
         tb_logger = pl_loggers.TensorBoardLogger(save_dir="./",log_graph=True)
+        fig_callback = FigureCallback()
 
         trainer_params = {
-            "callbacks": [checkpoint_callback, early_stop_callback, model_summary_callback],
+            "callbacks": [checkpoint_callback, early_stop_callback, model_summary_callback, fig_callback],
             "accumulate_grad_batches": self.hparams.get(
                 "accumulate_grad_batches", 1
             ),

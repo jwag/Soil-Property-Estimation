@@ -28,6 +28,8 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             del keys[keys.index('depth')]
             data_dict = {key: data[key] for key in keys}
             metadata = data_dict['metadata'][()]
+            # Add in original file name for tracking later on
+            metadata['filename'] = x
             # Convert metadata entry to dictionary not object
             data_dict['metadata'] = metadata
             # Hold out all gravel data for testing
@@ -289,7 +291,9 @@ class DozerSoilDataset(Dataset):
                 for j, arr in enumerate(arrs):
                     ind = L+j
                     data_new[ind][key] = arr
-                    data_new[ind]['metadata'] = data[i]['metadata']
+                    metadata = data[i]['metadata'].copy()
+                    metadata['chunk'] = j
+                    data_new[ind]['metadata'] = metadata
         return data_new
 
 if __name__ == '__main__':
