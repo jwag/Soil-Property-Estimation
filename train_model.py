@@ -8,7 +8,10 @@ import lightning.pytorch as pl
 from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, DozerSoilDataset, NormalizeDozerSoil, InverseNormalize, TransformDozerSoil, TransformMetadata, batch_std_mean
+from import_dataset import create_splits, batch_std_mean, DozerSoilDataset,\
+                                        NormalizeDozerSoil, InverseNormalize,\
+                                        TransformDozerSoil, TransformMetadata,\
+                                        MakePositionRelative, MakePositionAbsolute
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 
@@ -261,12 +264,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def _build_transforms(self, data):
         # First compute the mean and std of the training data for normalization
         metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", True))
-        data_transform = TransformDozerSoil()
+        data_transform = transforms.Compose([TransformDozerSoil(), MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         std, mean = batch_std_mean(train_dataloader)
-        data_transform = transforms.Compose([TransformDozerSoil(), NormalizeDozerSoil(mean, std)])
-        inverse_normalize = transforms.Compose([InverseNormalize(mean, std)])
+        data_transform = transforms.Compose([TransformDozerSoil(), MakePositionRelative(), NormalizeDozerSoil(mean, std)])
+        inverse_normalize = transforms.Compose([InverseNormalize(mean, std), MakePositionAbsolute()])
         return metadata_transform, data_transform, inverse_normalize
     
     def _build_loss(self):
@@ -292,7 +295,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                 "early_stop_min_delta", 0.001
             ),
             patience=self.hparams.get(
-                "early_stop_patience", 3
+                "early_stop_patience", 6
             ),
             verbose=self.hparams.get("verbose", True),
         )
@@ -360,12 +363,13 @@ if __name__ == '__main__':
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'feat_keys': ['position', 'velocity', 'action', 'surchargeForce'],
-        'feat_dim': 10, # Currently needs to be same as dimensionality of all feat_keys concatenated TODO: Fix this in init
+        'feat_keys': ['position', 'velocity', 'action'],#, 'surchargeForce'],
+        'feat_dim': 9, # Currently needs to be same as dimensionality of all feat_keys concatenated TODO: Fix this in init
         'sample_len': 60,
         't_reduction': 6,
         # Data Parameters
-        'correct_friction_angles': True
+        'correct_friction_angles': True,
+        'Note': "Trying with relative positions and no surcharge force. increased patience for early stopping to 6"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

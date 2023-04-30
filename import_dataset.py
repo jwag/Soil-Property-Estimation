@@ -226,6 +226,37 @@ class InverseNormalize(object):
                 self.std[key] = self.std[key].to(sample[key].device)
             sample[key] = (sample[key]*self.std[key])+self.mean[key]
         return sample
+    
+class MakePositionRelative(object):
+    """Transform to make the position relative to the first position
+    """
+    def __init__(self):
+        pass
+
+    def __call__(self, sample):
+        # Store starting position in metadata
+        if 'starting_position' in sample['metadata']:
+            warnings.warn('Starting position already in metadata. Overwriting')
+        
+        start_pos = sample['position'][0,:]
+        start_pos[1:3] = 0.0 # only offset x position not z {x, z chassis, z blade}
+        sample['metadata']['starting_position'] = start_pos
+        sample['position'] = sample['position'] - start_pos
+        return sample
+
+class MakePositionAbsolute(object):
+    """Transform to make the position absolute using the starting position stored in the metadata
+    """
+    def __init__(self):
+        pass
+
+    def __call__(self, sample):
+        # Only do anything if position is in the sample
+        if 'posistion' in sample:      
+            sample['position'] = sample['position'] + sample['metadata']['starting_position']
+            # Remove starting position from metadata so that we aren't confused about if the resulting data is relative or absolute
+            del sample['metadata']['starting_position']
+        return sample
 class DozerSoilDataset(Dataset):
     def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None):
         # TODO: Consider moving dataset to tensor and put of GPU to speed up training
