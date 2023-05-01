@@ -152,34 +152,59 @@ class TransformMetadata(object):
 
     def __init__(self, correct_friction_angles=True):
         self.correct_friction_angles = correct_friction_angles
+        # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
+        self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
+                              'rho', 'w', 'Q', 'd']
 
-    def __call__(self, metadata):
+    def __call__(self, data):
+        metadata = data['metadata']
         if self.correct_friction_angles:
             metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
-        metadata['soil_tool_angle'] = (90-metadata['blade_angle_deg'])*math.pi/180
-        metadata['soil_surface_angle'] = 0.0
+
+        # A porition of these params from the metadata will be overwritten by the network estimates
+        metadata['FEE_params'] = [None for _ in range(len(self.metadata_FEE_param_names))]
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('phi')] = metadata['soil_internal_friction_angle']
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('c')] = metadata['soil_cohesion']
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('gamma')] = metadata['soil_moist_unit_weight']
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('delta')] = metadata['soil_tool_friction_angle']
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('c_a')] = metadata['soil_tool_adhesion']
+        alpha = 0.0 # soil_surface_angle
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('alpha')] = alpha # soil_surface_angle
+        rho = (90-metadata['blade_angle_deg'])*math.pi/180 # soil_tool_angle
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('rho')] = rho
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('w')] = metadata['tool_width']
+        # Metadata params that are partially derived from the time series data
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('Q')] = data['surchargeForce'][-1]
+        soil_surface_height = metadata['cut_depth_offset']
+        # if metadata['starting_position'][:,2] != 0:
+        #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
 
         return metadata
     
-class TransformDozerSoil(object):
-    """Compute any other features from the dataset that we don't want to be part of the network itself
-        Compute depth of cut
-    """
+    # Useful for decoding the metadata tensor into the params in the FEE network
+    def get_metadata_FEE_param_names(self):
+        return self.metadata_FEE_param_names
+    
+# class TransformDozerSoil(object):
+#     """Compute any other features from the dataset that we don't want to be part of the network itself
+#         Compute depth of cut
+#     """
 
-    def __init__(self):
-        pass
+#     def __init__(self):
+#         pass
 
-    def __call__(self, sample):
-        # Transforms for computing depth of cut. decide if we want to embed into network or if we want to do it here
-        soil_surface_height = sample['metadata']['cut_depth_offset']
-        alpha = sample['metadata']['soil_surface_angle']
-        rho = sample['metadata']['soil_tool_angle']
-        # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
-        cut_depth = -(sample['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-        sample['cut_depth'] = cut_depth[:, np.newaxis]
+#     def __call__(self, sample):
+#         # Transforms for computing depth of cut. decide if we want to embed into network or if we want to do it here
+#         soil_surface_height = sample['metadata']['cut_depth_offset']
+#         alpha = sample['metadata']['soil_surface_angle']
+#         rho = sample['metadata']['soil_tool_angle']
+#         # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
+#         cut_depth = -(sample['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+#         sample['cut_depth'] = cut_depth[:, np.newaxis]
 
-        return sample
+#         return sample
 
 class NormalizeDozerSoil(object):
     """Normalize the dataset to have zero mean and unit variance
@@ -272,7 +297,7 @@ class DozerSoilDataset(Dataset):
         data = self.dataset[idx].copy()
         # Apply Transforms
         if self.metadata_transform:
-            data['metadata'] = self.metadata_transform(data['metadata'])
+            data['metadata'] = self.metadata_transform(data)
         if self.data_transform:
             data = self.data_transform(data)
         

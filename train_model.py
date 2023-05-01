@@ -29,8 +29,8 @@ class FigureCallback(pl.Callback):
             self.state['val_vis_seq'] = random.sample(range(len(log_data['input'])), 3)
         for seq in self.state['val_vis_seq']:
             # renormalize the data
-            input = pl_module.inverse_normalize(log_data['input'][seq])
-            output = pl_module.inverse_normalize(log_data['output'][seq])
+            input = pl_module.inverse_data_transform(log_data['input'][seq])
+            output = pl_module.inverse_data_transform(log_data['output'][seq])
             fig = self.plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
@@ -143,7 +143,7 @@ class FigureCallback(pl.Callback):
 # define the LightningModule
 class DozerSoilPropEstModel(pl.LightningModule):
     def __init__(self, hparams):
-        for data_key in ["data_dir" ]:
+        for data_key in ["data_dir", "feat_keys"]:
             if data_key not in hparams.keys():
                 raise KeyError(
                     f"{data_key} is a required hparam in this model"
@@ -152,16 +152,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.metadata_transform, self.data_transform , self.inverse_normalize = self._build_transforms(train)
+        self.metadata_transform, self.data_transform, self.inverse_data_transform, self.data_retransform = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         self.trainer_params = self._get_trainer_params()
         self.model = self._build_model()
         self.loss = self._build_loss()
-        # Create example input array. Useful for visualizing the model graph and debugging
-        temp_dataloader = DataLoader(self.train_data,
-                                    batch_size=self.hparams.get("batch_size", 4), 
-                                    num_workers=self.hparams.get("num_workers", 16))
-        self.example_input_array = self.model.pack(next(iter(temp_dataloader)))
+        self.example_input_array, feat_dim = self.model.get_example_input_array()
+        self.hparams["feat_dim"] = feat_dim
+        self.save_hyperparameters(hparams) # Save again to include feat_dim
+        
         self.validation_log_data = []
     
     def forward(self, input, pack=False):
@@ -264,17 +263,20 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def _build_transforms(self, data):
         # First compute the mean and std of the training data for normalization
         metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", True))
-        data_transform = transforms.Compose([TransformDozerSoil(), MakePositionRelative()]) 
+        data_transform = transforms.Compose([MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         std, mean = batch_std_mean(train_dataloader)
-        data_transform = transforms.Compose([TransformDozerSoil(), MakePositionRelative(), NormalizeDozerSoil(mean, std)])
-        inverse_normalize = transforms.Compose([InverseNormalize(mean, std), MakePositionAbsolute()])
-        return metadata_transform, data_transform, inverse_normalize
+        normalize_transform = NormalizeDozerSoil(mean, std)
+        inverse_normalize_transform = InverseNormalize(mean, std)
+        data_retransform = transforms.Compose([MakePositionRelative(), normalize_transform]) # TODO: RESUME here and double check data retransform
+        data_transform = transforms.Compose([data_transform])
+        inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
+        return metadata_transform, data_transform, inverse_data_transform, data_retransform
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.inverse_normalize)
+        return CuttingForceLoss(self.inverse_data_transform)
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -326,19 +328,26 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_model(self):
         # TODO: Consider passing config as a dictionary
-        return DozerSoilPropEstNet(self.hparams['feat_keys'], self.hparams['feat_dim'], self.hparams['sample_len'],
+                # Create example input array. Useful for visualizing the model graph and debugging
+        temp_dataloader = DataLoader(self.train_data,
+                                    batch_size=self.hparams.get("batch_size", 4), 
+                                    num_workers=self.hparams.get("num_workers", 16))
+        metadata_FEE_param_names = self.metadata_transform.get_metadata_FEE_param_names()
+        return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
                         self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
                         self.hparams['num_layers'], self.hparams['dim_feedforward'],
                         dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
-                        freeze=self.hparams['freeze'])
+                        freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
+                        metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
+                        NormalizeTransform=self.data_retransform, InverseNormalizeTransform=self.inverse_data_transform)
 
 if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # "data_dir": './data/record_dataset0',
+        "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -364,9 +373,10 @@ if __name__ == '__main__':
         'normalization_layer': 'LayerNorm',
         'freeze': False,
         'feat_keys': ['position', 'velocity', 'action'],#, 'surchargeForce'],
-        'feat_dim': 9, # Currently needs to be same as dimensionality of all feat_keys concatenated TODO: Fix this in init
         'sample_len': 60,
         't_reduction': 6,
+        'physics_infused': True,
+        'unknown_FEE_params': ['phi', 'delta', 'beta'],
         # Data Parameters
         'correct_friction_angles': True,
         'Note': "Trying with relative positions and no surcharge force. increased patience for early stopping to 6"
