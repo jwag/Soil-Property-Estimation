@@ -8,10 +8,10 @@ import lightning.pytorch as pl
 from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, batch_std_mean, DozerSoilDataset,\
+from import_dataset import create_splits, batch_std_mean, DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
-                                        TransformDozerSoil, TransformMetadata,\
-                                        MakePositionRelative, MakePositionAbsolute
+                                        MakePositionRelative, MakePositionAbsolute, \
+                                        TransformMetadata
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 
@@ -152,12 +152,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.metadata_transform, self.data_transform, self.inverse_data_transform, self.data_retransform = self._build_transforms(train)
+        self.metadata_transform, self.data_transform, self.inverse_data_transform, self.normalize_transform, self.inverse_normalize_transform = self._build_transforms(train)
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         self.trainer_params = self._get_trainer_params()
         self.model = self._build_model()
         self.loss = self._build_loss()
-        self.example_input_array, feat_dim = self.model.get_example_input_array()
+        self.example_input, feat_dim = self.model.get_example_input()
         self.hparams["feat_dim"] = feat_dim
         self.save_hyperparameters(hparams) # Save again to include feat_dim
         
@@ -269,10 +269,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         std, mean = batch_std_mean(train_dataloader)
         normalize_transform = NormalizeDozerSoil(mean, std)
         inverse_normalize_transform = InverseNormalize(mean, std)
-        data_retransform = transforms.Compose([MakePositionRelative(), normalize_transform]) # TODO: RESUME here and double check data retransform
-        data_transform = transforms.Compose([data_transform])
+        data_transform = transforms.Compose([MakePositionRelative(), data_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, data_transform, inverse_data_transform, data_retransform
+        return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
@@ -340,7 +339,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        NormalizeTransform=self.data_retransform, InverseNormalizeTransform=self.inverse_data_transform)
+                        NormalizeTransform=self.normalize_transform)
 
 if __name__ == '__main__':
     # TODO: Load this from file

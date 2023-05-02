@@ -163,7 +163,7 @@ class TransformMetadata(object):
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
 
         # A porition of these params from the metadata will be overwritten by the network estimates
-        metadata['FEE_params'] = [None for _ in range(len(self.metadata_FEE_param_names))]
+        metadata['FEE_params'] = np.zeros(len(self.metadata_FEE_param_names), dtype=np.float32)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('phi')] = metadata['soil_internal_friction_angle']
         metadata['FEE_params'][self.metadata_FEE_param_names.index('c')] = metadata['soil_cohesion']
         metadata['FEE_params'][self.metadata_FEE_param_names.index('gamma')] = metadata['soil_moist_unit_weight']
@@ -175,7 +175,7 @@ class TransformMetadata(object):
         metadata['FEE_params'][self.metadata_FEE_param_names.index('rho')] = rho
         metadata['FEE_params'][self.metadata_FEE_param_names.index('w')] = metadata['tool_width']
         # Metadata params that are partially derived from the time series data
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('Q')] = data['surchargeForce'][-1]
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('Q')] = data['surchargeForce'][-1,0]
         soil_surface_height = metadata['cut_depth_offset']
         # if metadata['starting_position'][:,2] != 0:
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')

@@ -5,6 +5,7 @@ import torch
 from torch import nn, Tensor
 from torch.nn import functional as F
 from torch.nn.modules import MultiheadAttention, Linear, Dropout, BatchNorm1d, TransformerEncoderLayer
+import warnings
 
 ''' 
 Much of this code was taken from the mvts_transformers repository:
@@ -238,14 +239,16 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, NormalizeTransform, InverseNormalizeTransform, unknown_FEE_params, metadata_FEE_param_names):
+    def __init__(self, NormalizeTransform, unknown_FEE_params, metadata_FEE_param_names):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
         super(FEE, self).__init__()
         self.unknown_FEE_params = unknown_FEE_params
+        if 'beta' not in self.unknown_FEE_params:
+            warnings.warn('beta is not provided unknown parameter, but is required for the FEE model. Adding it to the list of unknown parameters.')
+            self.unknown_FEE_params.append('beta')
         self.NormalizeTransform = NormalizeTransform
-        self.InverseNormalizeTransform = InverseNormalizeTransform
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
         # ## Parameters
@@ -267,6 +270,18 @@ class FEE(nn.Module):
         # Q = 10                   # surcharge force per tool width
 
     def forward(self, input, fee_input):
+
+        # Override the metadata FEE parameters (fee_input) with those that we want to the model to 
+        # estimate (unknown_FEE_parameters) contained in (input)
+        # This will error if the unknown_fee_parmams have a different length than the input
+        # Must include beta though as we don't have that as part of the metadata although we could I suppose for fixed params
+        for i,param in enumerate(self.unknown_FEE_params):
+            if param != 'beta':
+                fee_input[:,self.metadata_FEE_param_names.index(param)] = input[:,i]
+            else:
+                # This should be gaurenteed to exist
+                beta = input[:,i]
+
         phi = fee_input[:,self.metadata_FEE_param_names.index('phi')] # soil internal friction angle
         c = fee_input[:,self.metadata_FEE_param_names.index('c')] # soil cohesion
         gamma = fee_input[:,self.metadata_FEE_param_names.index('gamma')] # specific weight of the soil
@@ -278,34 +293,34 @@ class FEE(nn.Module):
         Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force per tool width
         d = fee_input[:,self.metadata_FEE_param_names.index('d')] # tool penetration depth
 
-        # Assign params from input to variables of FEE model that we want to estimate
-        # This will error if the unknown_fee_parmams have a different length than the input
-        # Must include beta though as we don't have that as part of the metadata although we could I suppose for fixed params
-        for i,param in enumerate(self.unknown_FEE_params):
-            # Supposedly this is bad practice, but I don't know how else to do it
-            exec(param + ' = input[:,i]')
+
+        # Clean up the math below
+        def cot(x):
+            return 1/torch.tan(x)
 
         # Weight of soil wedge coeficient
         # TODO: Also resume here to make sure the overriding of the params works and making the below pytorch compatible
-        N_gamma = ( (cot(rho) + cot(beta)) * math.sin(alpha + phi + beta) ) / (2 *  math.sin(delta + rho + phi + beta) )
+        D = torch.sin(delta + rho + phi + beta) # Partial deominator to make the below code faster
+        N_gamma = ( (cot(rho) + cot(beta)) * torch.sin(alpha + phi + beta) ) / (2 *  D )
         # Surcharge force coeficient
-        N_Q = ( math.sin(alpha + phi + beta)) / ( math.sin(delta + rho + phi + beta) )
+        N_Q = ( torch.sin(alpha + phi + beta)) / ( D )
         # Cohesive/Normal forces?
-        N_c = ( math.cos(phi) ) / ( math.sin(beta) * math.sin(delta + rho + phi + beta) )
+        N_c = ( torch.cos(phi) ) / ( torch.sin(beta) * D )
         # Adhesive force coeficient
-        N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(delta + rho + phi + beta) )
+        N_a = ( - torch.cos(rho + phi + beta)) / ( torch.sin(rho) * D )
 
         C_gamma = w * (gamma * pow(d,2) * N_gamma)
         C_c = w * (c * d * N_c)
         C_q = w * (Q * N_Q)
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
-        if d > 0:
-            F = 0
-        else:
-            F_mag_FEE[i] = 0
-        F_FEE[i,0] = math.cos(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
-        F_FEE[i,1] = math.sin(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
+        # Only use FEE model for depths that are positive
+        F = F * (d > 0)
+        ang = torch.pi/2-rho-delta+alpha
+        # TODO: Resume here. concatenate these tensors and get multiplication to work properly
+        #   Also add logic for beta. Look at the optimization code for how to do this
+        #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
+        F = F*torch.tensor([torch.cos(ang), torch.sin(ang)])
         return F
 
 class DozerSoilPropEstNet(nn.Module):
@@ -313,7 +328,7 @@ class DozerSoilPropEstNet(nn.Module):
     # TODO: Add model configuration parameters
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
-                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'], NormalizeTransform=None, InverseNormalizeTransform=None):
+                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'], NormalizeTransform=None):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -336,15 +351,18 @@ class DozerSoilPropEstNet(nn.Module):
         # 4. FEE Physics model
 
         self.feat_keys = feat_keys
-        # Get feat dim from sample loader
-        self.example_input_array = self.pack(next(iter(sample_dataloader)))
-        self.feat_dim = self.example_input_array.shape[2]
-
         self.physics_infused = physics_infused
+        # Get feat dim from sample loader
+        self.example_input = self.pack(next(iter(sample_dataloader)))
+        if self.physics_infused:
+            self.feat_dim = self.example_input[0].shape[2]
+        else:
+            self.feat_dim = self.example_input.shape[2]
+
 
         max_len = math.ceil(sample_len/t_reduction)
         if self.physics_infused:
-            self.FEE = FEE(NormalizeTransform, InverseNormalizeTransform, unknown_FEE_params, metadata_FEE_param_names)
+            self.FEE = FEE(NormalizeTransform, unknown_FEE_params, metadata_FEE_param_names)
             trans_out_d = len(unknown_FEE_params)
         else:
             trans_out_d = 2 # Regressing on 2d force vector
@@ -366,22 +384,23 @@ class DozerSoilPropEstNet(nn.Module):
         if self.physics_infused:
             inp = input[0]
             fee_inp = input[1]
-        inp = input.permute(0, 2, 1)
+        else:
+            inp = input
+        inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
         # Flip back to [batch_size, reduced_seq_len, feat_dim]
         out = out.permute(0, 2, 1)
-        # # TODO: Get rid of mask
-        # shp = out.shape
-        # mask = torch.ones(shp[0],shp[1], dtype=torch.bool)
         out = self.transformer(out)
-        input['est_params'] = out
         # Possibly add a permute again
         if self.physics_infused:
+            est_params = torch.clone(out)
             out = self.FEE(out, fee_inp)
-        return out
+            return out, est_params
+        else:
+            return out
     
-    def get_example_input_array(self):
-        return self.example_input_array, self.feat_dim
+    def get_example_input(self):
+        return self.example_input, self.feat_dim
     
     # Pack dict into tensor. Useful for making tensorboard graph logging work
     def pack(self, input):
