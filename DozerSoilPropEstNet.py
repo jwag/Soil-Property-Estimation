@@ -299,8 +299,8 @@ class FEE(nn.Module):
             return 1/torch.tan(x)
 
         # Weight of soil wedge coeficient
-        # TODO: Also resume here to make sure the overriding of the params works and making the below pytorch compatible
-        D = torch.sin(delta + rho + phi + beta) # Partial deominator to make the below code faster
+        angsum = delta + rho + phi + beta
+        D = torch.sin(angsum) # Partial deominator to make the below code faster
         N_gamma = ( (cot(rho) + cot(beta)) * torch.sin(alpha + phi + beta) ) / (2 *  D )
         # Surcharge force coeficient
         N_Q = ( torch.sin(alpha + phi + beta)) / ( D )
@@ -314,14 +314,25 @@ class FEE(nn.Module):
         C_q = w * (Q * N_Q)
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
+        # Conditions for when the FEE model is valid
         # Only use FEE model for depths that are positive
-        F = F * (d > 0)
+        c1 = (d > 0)
+        # Only use FEE model when beta is between 0 and 90 degrees
+        # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
+        c2 = (beta < math.pi/2) & (beta > 0)
+        # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
+        c3 = (angsum < math.pi) & (angsum > 0)
+        # Possibly add a condition for F > 0 as well
+        valid = c1 & c2 & c3
+        # Mask out invalid values
+        F = F * valid
+
+        # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta+alpha
-        # TODO: Resume here. concatenate these tensors and get multiplication to work properly
-        #   Also add logic for beta. Look at the optimization code for how to do this
+        F = torch.unsqueeze(F,dim=1)*torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
+        # TODO: Resume here.
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
-        F = F*torch.tensor([torch.cos(ang), torch.sin(ang)])
-        return F
+        return F # TODO: Consider returning params here instead of directly from transformer and include limits...
 
 class DozerSoilPropEstNet(nn.Module):
 
@@ -356,8 +367,10 @@ class DozerSoilPropEstNet(nn.Module):
         self.example_input = self.pack(next(iter(sample_dataloader)))
         if self.physics_infused:
             self.feat_dim = self.example_input[0].shape[2]
+            self.output_normalized = False
         else:
             self.feat_dim = self.example_input.shape[2]
+            self.output_normalized = True
 
 
         max_len = math.ceil(sample_len/t_reduction)
@@ -377,9 +390,6 @@ class DozerSoilPropEstNet(nn.Module):
                                                     norm=norm, freeze=freeze)
 
     def forward(self, input):
-        # inp = torch.cat((input['position'],input['velocity'], input['action']),2)
-        # TODO: Resume Here: Figure out convolution size and decide if we need to permute anything
-        # RuntimeError: Given groups=1, weight of size [10, 9, 1], expected input[4, 60, 9] to have 9 channels, but got 60 channels instead
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
         if self.physics_infused:
             inp = input[0]
@@ -416,29 +426,56 @@ class DozerSoilPropEstNet(nn.Module):
     
     def unpack_output(self, out):
         # If we have multiple outputs then we need to add different keys for each
-        return {'cuttingForce': out}
+        if self.physics_infused:
+            out_dict = {'cuttingForce': out[0], 'FEE_params': out[1], 'normalized': self.output_normalized}
+        else:
+            out_dict = {'cuttingForce': out, 'normalized': self.output_normalized}
+
+        return out_dict
     
 #### Loss Functions and Metrics ####
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self,inverse_normalize_fn):
+    def __init__(self,normalize_fn, inverse_normalize_fn):
         super(CuttingForceLoss, self).__init__()
+        self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
         self.mse_loss = nn.MSELoss(reduction='mean')
         self.l1_loss = nn.L1Loss(reduction='none')
 
     def forward(self, out, target):
-        # Use final measured force as the target.
-        # TODO: Possibly modify this to use mean instead?
         key = 'cuttingForce'
+        # Perform the normalization/inverse normalization as needed for the loss(normalized inpts) and metrics (unnormalized inputs)
+        # if out['normalized']:
+        #     out_n = out
+        #     out_un = self.inverse_normalize(self.clone_dict(out))
+        # else:
+        #     out_un = out
+        #     out_n = self.normalize(self.clone_dict(out))
+        if out['normalized']:
+            f_n = out[key]
+            f_un = self.inverse_normalize({key: torch.clone(f_n)})[key]
+        else:
+            f_un = out[key]
+            f_n = self.normalize({key: torch.clone(f_un)})[key]
+        
+        # Use final measured force as the target. This is the last timestep of the sequence
         target_force = target[key][:,-1,:]
-        mse_loss = self.mse_loss(out, target_force)
-        # Build dicts because this is what inverse_normalize expects
-        truth = {key: target_force}
-        pred = {key: out}
-        truth = self.inverse_normalize(truth)
-        pred = self.inverse_normalize(pred)
+        truth_un = self.inverse_normalize({key: target_force}) # target_force is not be modified by this. I think because putting it in a dict makes a copy?
+        mse_loss = self.mse_loss(f_n, target_force)
+        # Modify the output dict to be unnormalized after loss has been computed
+        # Modifying it before would cause the mse_loss to be computed on unnormalized data as it modifies the same memory
+        out[key] = f_un
+        out['normalized'] = False # TOOD: Fix this. We are actually modifying out in place here.... this may be a bad idea
+        metrics = self.compute_metrics(out, truth_un)
+        
+        # Return loss and metrics separately. Loss is what should be used for backprop
+        loss = mse_loss
+        return loss, metrics
+    
+    def compute_metrics(self, pred, truth):
+        key = 'cuttingForce'
         loss_N = self.l1_loss(pred[key], truth[key])
         # TODO: Add some variance metrics
         loss_Nx = loss_N[:,0]
@@ -451,14 +488,20 @@ class CuttingForceLoss(nn.Module):
         loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
         loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
-        # Return loss and metrics separately. Loss is what should be used for backprop
-        loss = mse_loss
+
         metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
-                    'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
-                    'loss_Nx_std': loss_Nx_std, 'loss_Nx_mean': loss_Nx_mean,
-                    'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
-                    'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
-        return loss, metrics
+            'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
+            'loss_Nx_std': loss_Nx_std, 'loss_Nx_mean': loss_Nx_mean,
+            'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
+            'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
+        
+        return metrics
+    
+    # def clone_dict(self, inp):
+    #     out = {}
+    #     for key in inp.keys():
+    #         out[key] = torch.clone(inp[key])
+    #     return out
 
 
 if __name__ == "__main__":

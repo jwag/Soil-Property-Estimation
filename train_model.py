@@ -29,8 +29,12 @@ class FigureCallback(pl.Callback):
             self.state['val_vis_seq'] = random.sample(range(len(log_data['input'])), 3)
         for seq in self.state['val_vis_seq']:
             # renormalize the data
+            # Always renormalize and MakePositionAbsolue for input, but only renormalize output if it is normalized
             input = pl_module.inverse_data_transform(log_data['input'][seq])
-            output = pl_module.inverse_data_transform(log_data['output'][seq])
+            if log_data['output'][seq]['normalized']:
+                output = pl_module.inverse_normalize_transform(log_data['output'][seq])
+            else:
+                output = log_data['output'][seq]
             fig = self.plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
@@ -76,6 +80,7 @@ class FigureCallback(pl.Callback):
         current_chunk = inputs['metadata']['chunk'][0]-1
         in_keys = list(inputs.keys())
         out_keys = list(outputs.keys())
+        del out_keys[out_keys.index('normalized')]
         metadata_keys = list(inputs['metadata'].keys())
         del in_keys[in_keys.index('metadata')]
         input_new = [{}]
@@ -92,6 +97,7 @@ class FigureCallback(pl.Callback):
                 for key in out_keys:
                     output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
                 output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
+                output_new[-1]['normalized'] = output['normalized']
                 input_new[-1]['metadata'] = {}
                 for key in metadata_keys:
                     inp = input['metadata'][key][batch_idx]
@@ -106,6 +112,8 @@ class FigureCallback(pl.Callback):
                     output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
                 output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
                 input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][i],dim=0)))
+                if output['normalized'] != output_new[-1]['normalized']:
+                    raise ValueError('Inconsistent normalization within data chunks')
         
         for batch in data: # loop through batches
             input = batch['input']
@@ -114,7 +122,6 @@ class FigureCallback(pl.Callback):
                 # This is the next element in the sequence
                 next_chunk = input['metadata']['chunk'][i]
                 next_seq = input['metadata']['filename'][i]
-                # TODO: Resume here. May need to rethink this whole thing, but this is close
                 if next_seq == current_seq and next_chunk == current_chunk+1:
                     # This is the next chunk or first chunk in the sequence
                     # Add the data to the current sequence
@@ -186,7 +193,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # training_step defines the train loop.
         # it is independent of forward
         out = self.forward(batch, pack=True)
-        loss, metrics = self.loss(out, batch)
+        out_dict = self.model.unpack_output(out)
+        loss, metrics = self.loss(out_dict, batch)
 
         self.log("Train/loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
@@ -195,10 +203,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def validation_step(self, batch, batch_idx):
         out = self.forward(batch, pack=True)
+        out_dict = self.model.unpack_output(out)
         # Is there a better way to do this that doesn't require logging as much data?
-        log_data = {"input": batch, "output": self.model.unpack_output(out)}
+        log_data = {"input": batch, "output": out_dict}
         self.validation_log_data.append(log_data)
-        loss, metrics = self.loss(out, batch)
+        loss, metrics = self.loss(out_dict, batch)
         self.log("Validation/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
             self.log(f"Validation/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
@@ -207,7 +216,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def test_step(self, batch, batch_idx):
         out = self.forward(batch, pack=True)
-        loss, metrics = self.loss(out, batch)
+        out_dict = self.model.unpack_output(out)
+        loss, metrics = self.loss(out_dict, batch)
         self.log("Test/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
             self.log(f"Test/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
@@ -267,15 +277,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         std, mean = batch_std_mean(train_dataloader)
+        # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std)
         inverse_normalize_transform = InverseNormalize(mean, std)
-        data_transform = transforms.Compose([MakePositionRelative(), data_transform])
+        data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.inverse_data_transform)
+        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform)
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -351,7 +362,7 @@ if __name__ == '__main__':
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 1e-2,
+        "lr": 1e-5,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
@@ -372,13 +383,16 @@ if __name__ == '__main__':
         'normalization_layer': 'LayerNorm',
         'freeze': False,
         'feat_keys': ['position', 'velocity', 'action'],#, 'surchargeForce'],
+        # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'delta', 'beta'],
+        # 'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
+        # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'],
+        'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Trying with relative positions and no surcharge force. increased patience for early stopping to 6"
+        'Note': "Testing with FEE, smaller learning rate, without mask, only beta, sucks, but sometime sruns for more than 3 epoch"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

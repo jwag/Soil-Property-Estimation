@@ -213,11 +213,13 @@ class NormalizeDozerSoil(object):
     def __init__(self, mean, std):
         self.mean = mean
         self.std = std
+        self.keys = list(self.mean.keys())
 
     def __call__(self, sample):
         keys = list(sample.keys())
-        keys.remove('metadata')
         for key in keys:
+            if key not in self.keys:
+                continue
             # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
             # after training begins I believe that the sample is on the GPU, but not sure
             if type(sample[key]) is not torch.Tensor:
