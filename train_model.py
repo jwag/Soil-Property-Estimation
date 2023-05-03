@@ -199,7 +199,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return self.model.forward(input)
 
     def train_dataloader(self):
-        return DataLoader(self.train_data, shuffle=False, #TODO: Change this back!!!!!!!!!!!!!
+        return DataLoader(self.train_data, shuffle=True, #TODO: Change this back!!!!!!!!!!!!!
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
@@ -415,8 +415,8 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': False,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
-        # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'],
+        # 'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
+        'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,

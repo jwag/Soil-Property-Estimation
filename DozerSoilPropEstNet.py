@@ -236,7 +236,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         # Output
         # output = output * padding_masks.unsqueeze(-1)  # zero-out padding embeddings
-        output = output.reshape(output.shape[0], -1)  # (batch_size, seq_length * d_model)
+        # output = output.reshape(output.shape[0], -1)  # (batch_size, seq_length * d_model)
 
         return output
     
