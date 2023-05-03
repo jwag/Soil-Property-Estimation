@@ -20,14 +20,36 @@ class FigureCallback(pl.Callback):
 
     def __init__(self):
         super().__init__()
-        self.state = {'val_vis_seq': [], 'val_epoch': 0, 'val_batch': 0}
+        self.state = {'val_vis_seq': [], 'val_epoch': 0, 'val_batch': 0,
+                    'train_vis_seq': [], 'train_epoch': 0, 'train_batch': 0}
     
     def on_validation_epoch_end(self, trainer, pl_module):
-        log_data = self.unchunk_data(pl_module.validation_log_data)
+        self.generate_plots(trainer, pl_module, pl_module.validation_log_data, dataset_type='Validation')
+
+        # free up the memory
+        pl_module.validation_log_data.clear()
+        self.state['val_epoch'] += 1
+    
+    def on_train_epoch_end(self, trainer, pl_module):
+        self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Training')
+
+        # free up the memory
+        pl_module.train_log_data.clear()
+        self.state['train_epoch'] += 1
+
+    def generate_plots(self, trainer, pl_module, log_data, dataset_type='Validation', n_seq=8):
+        if dataset_type == 'Validation':
+            prefix = 'val'
+        elif dataset_type == 'Training':
+            prefix = 'train'
+        elif dataset_type == 'Test':
+            prefix = 'test'
+        log_data = self.unchunk_data(log_data)
         # select sequences from the validation set to visualize the predictions
-        if len(self.state['val_vis_seq']) == 0:
-            self.state['val_vis_seq'] = random.sample(range(len(log_data['input'])), 3)
-        for seq in self.state['val_vis_seq']:
+        n_seq = min(n_seq, len(log_data['input']))
+        if len(self.state[prefix+'_vis_seq']) == 0:
+            self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
+        for seq in self.state[prefix+'_vis_seq']:
             # renormalize the data
             # Always renormalize and MakePositionAbsolue for input, but only renormalize output if it is normalized
             input = pl_module.inverse_data_transform(log_data['input'][seq])
@@ -38,21 +60,20 @@ class FigureCallback(pl.Callback):
             fig = self.plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
-            trainer.logger.experiment.add_figure("Validation/Actual vs Predicted Forces: Sequence {}".format(seq),
+            trainer.logger.experiment.add_figure(dataset_type+"/Actual vs Predicted Forces: Sequence {}".format(seq),
                             fig,
-                            global_step=self.state['val_epoch'] ) #* len(pl_module.train_dataloader())
-
-        # free up the memory
-        pl_module.validation_log_data.clear()
-        self.state['val_epoch'] += 1
+                            global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
     
     def on_val_batch_end(self, trainer, pl_module):
         self.state['val_batch'] += 1
+    
+    def on_val_batch_end(self, trainer, pl_module):
+        self.state['train_batch'] += 1
 
     def plot_prediction(self, input, output, seq):
-        f = input['cuttingForce'].cpu()
-        f_pred = output['cuttingForce'].cpu()
-        f_pred_step = output['step'].cpu()
+        f = input['cuttingForce'].detach().cpu()
+        f_pred = output['cuttingForce'].detach().cpu()
+        f_pred_step = output['step'].detach().cpu()
         # s = input['surchargeForce']
         # simFEE = input['FEEForce']
         f_fig = plt.figure()
@@ -168,7 +189,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.hparams["feat_dim"] = feat_dim
         self.save_hyperparameters(hparams) # Save again to include feat_dim
         
+        self.train_log_data = []
         self.validation_log_data = []
+        self.test_log_data = []
     
     def forward(self, input, pack=False):
         if pack:
@@ -176,7 +199,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return self.model.forward(input)
 
     def train_dataloader(self):
-        return DataLoader(self.train_data, shuffle=True,
+        return DataLoader(self.train_data, shuffle=False, #TODO: Change this back!!!!!!!!!!!!!
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
@@ -194,6 +217,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # it is independent of forward
         out = self.forward(batch, pack=True)
         out_dict = self.model.unpack_output(out)
+        # Is there a better way to do this that doesn't require logging as much data?
+        log_data = {"input": batch, "output": out_dict}
+        self.train_log_data.append(log_data)
         loss, metrics = self.loss(out_dict, batch)
 
         self.log("Train/loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
@@ -356,8 +382,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        # "data_dir": './data/record_dataset0',
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -369,7 +395,9 @@ if __name__ == '__main__':
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "early_stop_patience": 3,
+        "early_stop_monitor": "Validation/loss",
+        "early_stop_min_delta": 0.001,
+        "early_stop_patience": 50,
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
         # Network Parameters
@@ -386,13 +414,13 @@ if __name__ == '__main__':
         # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
-        'physics_infused': True,
-        # 'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
+        'physics_infused': False,
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'],
-        'unknown_FEE_params': ['beta'],
+        # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Testing with FEE, smaller learning rate, without mask, only beta, sucks, but sometime sruns for more than 3 epoch"
+        'Note': "FEE, more fee params estimated and d, with net to incorporate known FEE params, with clamp on params no mask with new pow func, visualizing train results)"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

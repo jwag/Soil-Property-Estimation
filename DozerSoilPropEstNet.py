@@ -39,6 +39,20 @@ def _get_activation_fn(activation):
         return F.gelu
     raise ValueError("activation should be relu/gelu, not {}".format(activation))
 
+def _get_activation_layer(activation):
+    if activation == "relu":
+        return nn.ReLU
+    elif activation == "gelu":
+        return nn.GELU
+    raise ValueError("activation should be relu/gelu, not {}".format(activation))
+
+def _get_norm_layer(norm):
+    if norm == "BatchNorm":
+        return nn.BatchNorm1d
+    elif norm == "LayerNorm":
+        return nn.LayerNorm
+    raise ValueError("norm should be BatchNorm/LayerNorm, not {}".format(norm))
+
 # From https://github.com/pytorch/examples/blob/master/word_language_model/model.py
 class FixedPositionalEncoding(nn.Module):
     r"""Inject some information about the relative or absolute position of the tokens
@@ -175,7 +189,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
     softmax. Concatenates final layer embeddings and uses 0s to ignore padding embeddings in final output layer.
     """
 
-    def __init__(self, max_len, d_model, n_heads, num_layers, dim_feedforward, num_classes,
+    def __init__(self, max_len, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False):
         super(TSTransformerEncoderClassiregressor, self).__init__()
 
@@ -197,15 +211,6 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         self.dropout1 = nn.Dropout(dropout)
 
-        # self.feat_dim = feat_dim
-        self.num_classes = num_classes
-        self.output_layer = self.build_output_module(d_model, max_len, num_classes)
-
-    def build_output_module(self, d_model, max_len, num_classes):
-        output_layer = nn.Linear(d_model * max_len, num_classes)
-        # no softmax (or log softmax), because CrossEntropyLoss does this internally. If probabilities are needed,
-        # add F.log_softmax and use NLLoss
-        return output_layer
 
     def forward(self, X):#, padding_masks):
         """
@@ -213,7 +218,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
             X: (batch_size, seq_length, feat_dim) torch tensor of masked features (input)
             padding_masks: (batch_size, seq_length) boolean tensor, 1 means keep vector at this position, 0 means padding
         Returns:
-            output: (batch_size, num_classes)
+            output: (batch_size, seq_length * d_model)
         """
 
         # permute because pytorch convention for transformers is [seq_length, batch_size, feat_dim]. padding_masks [batch_size, feat_dim]
@@ -227,12 +232,11 @@ class TSTransformerEncoderClassiregressor(nn.Module):
         output = self.transformer_encoder(inp)#, src_key_padding_mask=~padding_masks)  # (seq_length, batch_size, d_model)
         output = self.act(output)  # the output transformer encoder/decoder embeddings don't include non-linearity
         output = output.permute(1, 0, 2)  # (batch_size, seq_length, d_model)
-        output = self.dropout1(output)
+        output = self.dropout1(output) # TODO: should there be dropout at the output or just before the final layer?
 
         # Output
         # output = output * padding_masks.unsqueeze(-1)  # zero-out padding embeddings
         output = output.reshape(output.shape[0], -1)  # (batch_size, seq_length * d_model)
-        output = self.output_layer(output)  # (batch_size, num_classes)
 
         return output
     
@@ -293,6 +297,23 @@ class FEE(nn.Module):
         Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force per tool width
         d = fee_input[:,self.metadata_FEE_param_names.index('d')] # tool penetration depth
 
+        # Clip the values to be within the range of the model
+        phi = torch.clamp(phi, min=0, max=torch.pi/2)
+        c = torch.clamp(c, min=0)
+        gamma = torch.clamp(gamma, min=0)
+        delta = torch.clamp(delta, min=0, max=torch.pi/2)
+        c_a = torch.clamp(c_a, min=0)
+        alpha = torch.clamp(alpha, min=0, max=torch.pi/2)
+        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+        rho_buffer_deg = 2
+        rho = torch.clamp(rho, min=(0.0+rho_buffer_deg)*torch.pi/180, max=torch.pi/2)
+        w = torch.clamp(w, min=0, max=3.164) # 3.164 is the width of the tool
+        Q = torch.clamp(Q, min=0)
+        d = torch.clamp(d, min=0, max=0.660) # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg
+        # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
+        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+        beta_buffer_deg = 2
+        beta = torch.clamp(beta, min=(0.0+beta_buffer_deg)*torch.pi/180, max=(90-beta_buffer_deg)*torch.pi/180)
 
         # Clean up the math below
         def cot(x):
@@ -309,23 +330,24 @@ class FEE(nn.Module):
         # Adhesive force coeficient
         N_a = ( - torch.cos(rho + phi + beta)) / ( torch.sin(rho) * D )
 
-        C_gamma = w * (gamma * pow(d,2) * N_gamma)
+        C_gamma = w * (gamma * d.pow(2) * N_gamma)
         C_c = w * (c * d * N_c)
         C_q = w * (Q * N_Q)
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
         # Conditions for when the FEE model is valid
         # Only use FEE model for depths that are positive
-        c1 = (d > 0)
+        c1 = (d >= 0) # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
         # Only use FEE model when beta is between 0 and 90 degrees
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
-        c2 = (beta < math.pi/2) & (beta > 0)
+        # c2 = (beta < torch.pi/2) & (beta > 0)
         # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
-        c3 = (angsum < math.pi) & (angsum > 0)
+        c3 = (angsum < torch.pi) & (angsum > 0)
         # Possibly add a condition for F > 0 as well
-        valid = c1 & c2 & c3
+        valid = c1 & c3
+        # valid = c2 & c3
         # Mask out invalid values
-        F = F * valid
+        # F = F * valid
 
         # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta+alpha
@@ -361,53 +383,79 @@ class DozerSoilPropEstNet(nn.Module):
         # 3. Transformer encoder
         # 4. FEE Physics model
 
+        dim_out = 2 # will need to change this if we start estimating uncertainty
+
         self.feat_keys = feat_keys
         self.physics_infused = physics_infused
         # Get feat dim from sample loader
         self.example_input = self.pack(next(iter(sample_dataloader)))
+        self.feat_dim = self.example_input[0].shape[2]
         if self.physics_infused:
-            self.feat_dim = self.example_input[0].shape[2]
             self.output_normalized = False
         else:
-            self.feat_dim = self.example_input.shape[2]
             self.output_normalized = True
 
-
         max_len = math.ceil(sample_len/t_reduction)
+
+        # Providing FEE params to the model if we are doing physics infused or not
+        # This will make the comparison between the two models more fair
+        self.metadata_FEE_param_names = metadata_FEE_param_names
+        self.unknown_FEE_params = unknown_FEE_params
+        self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
+        n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
+        n_unknown_fee = len(self.unknown_FEE_params)
+
         if self.physics_infused:
-            self.FEE = FEE(NormalizeTransform, unknown_FEE_params, metadata_FEE_param_names)
-            trans_out_d = len(unknown_FEE_params)
+            self.FEE = FEE(NormalizeTransform, self.unknown_FEE_params, self.metadata_FEE_param_names)
+            n_out = n_unknown_fee
         else:
-            trans_out_d = 2 # Regressing on 2d force vector
+            n_out = dim_out
 
         self.conv_proj_inp = torch.nn.Conv1d(self.feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
         self.transformer = TSTransformerEncoderClassiregressor(max_len, d_model,
                                                     n_heads,
                                                     num_layers, dim_feedforward,
-                                                    num_classes=trans_out_d,
                                                     dropout=dropout, pos_encoding=pos_encoding,
                                                     activation=activation,
                                                     norm=norm, freeze=freeze)
+        act_layer = _get_activation_layer(activation)
+        norm_layer = _get_norm_layer(norm)
+        
+        self.fc = nn.Sequential(
+            nn.Linear(d_model * max_len + n_known_fee, dim_feedforward),
+            act_layer(),
+            nn.Dropout(dropout*(1.0 - freeze)),
+            norm_layer(dim_feedforward, eps=1e-5),
+            nn.Linear(dim_feedforward, dim_feedforward), # TODO: Using 2 layers here, but maybe should test with how many are needed
+            act_layer(),
+            nn.Dropout(dropout*(1.0 - freeze)),
+            norm_layer(dim_feedforward, eps=1e-5), # TODO: IDK where norm layers should go
+            nn.Linear(dim_feedforward, n_out)) # TODO: Should there be another dropout here or not?
 
     def forward(self, input):
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
-        if self.physics_infused:
-            inp = input[0]
-            fee_inp = input[1]
-        else:
-            inp = input
+        inp = input[0]
+        fee_inp = input[1]
         inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
         # Flip back to [batch_size, reduced_seq_len, feat_dim]
         out = out.permute(0, 2, 1)
         out = self.transformer(out)
-        # Possibly add a permute again
+        # Concatenate the known FEE metadata params to the output of the transformer
+        param_subset = self.get_known_FEE_params(fee_inp)
+        out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
+        out = self.fc(out)
         if self.physics_infused:
             est_params = torch.clone(out)
             out = self.FEE(out, fee_inp)
             return out, est_params
         else:
             return out
+    
+    def get_known_FEE_params(self, params):
+        inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params] # Note that this currently may shuffle the order of the params, shouldn't matter, but could be confusing
+        param_subset = params[:, inds]
+        return param_subset
     
     def get_example_input(self):
         return self.example_input, self.feat_dim
@@ -419,10 +467,8 @@ class DozerSoilPropEstNet(nn.Module):
         for feat_key in self.feat_keys:
             inp_list.append(input[feat_key])
         inp = torch.cat((inp_list),2)
-        if self.physics_infused:
-            inp = (inp, input['metadata']['FEE_params'])
+        return (inp, input['metadata']['FEE_params'])
 
-        return inp
     
     def unpack_output(self, out):
         # If we have multiple outputs then we need to add different keys for each
@@ -483,7 +529,7 @@ class CuttingForceLoss(nn.Module):
         # Compute the magnitude and direction of the force error
         # TODO: Probably need to have the std computed across the entire batch....
         loss_N_mag = torch.sqrt(loss_Nx**2 + loss_Nz**2)
-        loss_N_mag_percent_std, loss_N_mag_percent_mean = torch.std_mean(loss_N_mag / torch.sqrt(truth[key][:,0]**2 + truth[key][:,1]**2)*100)
+        loss_N_mag_percent_std, loss_N_mag_percent_mean = torch.std_mean(loss_N_mag / torch.sqrt(truth[key][:,0]**2 + truth[key][:,1]**2)*100.0)
         loss_N_mag_std, loss_N_mag_mean = torch.std_mean(torch.sqrt(loss_Nx**2 + loss_Nz**2))
         loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
