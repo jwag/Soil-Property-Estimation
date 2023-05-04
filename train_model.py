@@ -420,7 +420,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Trying to replicate end to end force prediction performance from before with new network arch. LR fixed it, now using fcn but without dropout with some fee params"
+        # 'Note': "Trying to improve FEE model performance. Using this test as a baseline to test out improvements to loss with regularizatio of fee params. Using clamps but no masking."
+        'Note': "see if deepcopy has affect on performance of non physics model."
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

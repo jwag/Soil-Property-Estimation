@@ -452,7 +452,7 @@ class DozerSoilPropEstNet(nn.Module):
         if self.physics_infused:
             est_params = torch.clone(out)
             fee_inp = self.inverse_normalize({'metadata*FEE_params': fee_inp})['metadata*FEE_params']
-            out = self.FEE(out, fee_inp)
+            out = self.FEE(out, fee_inp) # Could add normalization of forces here instead of in the loss...
             return out, est_params
         else:
             return out

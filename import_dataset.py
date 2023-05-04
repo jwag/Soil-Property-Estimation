@@ -6,6 +6,7 @@ import numpy as np
 from sklearn.model_selection import train_test_split
 import math
 import warnings
+import copy
 
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Gravel']):
     dataset = np.array([])
@@ -283,7 +284,7 @@ class MakePositionRelative(object):
     def __call__(self, sample):
         # Store starting position in metadata
         if 'starting_position' in sample['metadata']:
-            warnings.warn('Starting position already in metadata. Overwriting')
+            raise Exception('Starting position already in metadata. Cannot make position relative')
         
         start_pos = sample['position'][0,:]
         start_pos[1:3] = 0.0 # only offset x position not z {x, z chassis, z blade}
@@ -299,7 +300,9 @@ class MakePositionAbsolute(object):
 
     def __call__(self, sample):
         # Only do anything if position is in the sample
-        if 'posistion' in sample:      
+        if 'posistion' in sample:
+            if 'starting_position' not in sample['metadata']:
+                raise Exception('Starting position not in metadata. Cannot make position absolute')
             sample['position'] = sample['position'] + sample['metadata']['starting_position']
             # Remove starting position from metadata so that we aren't confused about if the resulting data is relative or absolute
             del sample['metadata']['starting_position']
@@ -316,7 +319,7 @@ class DozerSoilDataset(Dataset):
 
     def __getitem__(self, idx):
 
-        data = self.dataset[idx].copy()
+        data = copy.deepcopy(self.dataset[idx])
         # Apply Transforms
         if self.metadata_transform:
             data['metadata'] = self.metadata_transform(data)
