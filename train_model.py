@@ -414,14 +414,13 @@ if __name__ == '__main__':
         # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
-        'physics_infused': False,
+        'physics_infused': True,
         'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        # 'Note': "Trying to improve FEE model performance. Using this test as a baseline to test out improvements to loss with regularizatio of fee params. Using clamps but no masking."
-        'Note': "see if deepcopy has affect on performance of non physics model."
+        'Note': "Trying to improve FEE model performance. Using this test as a baseline to test out improvements to loss with regularizatio of fee params. Using clamps but and masking. now with deepcopy fixed"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

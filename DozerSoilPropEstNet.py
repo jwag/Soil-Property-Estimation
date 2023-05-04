@@ -347,7 +347,7 @@ class FEE(nn.Module):
         valid = c1 & c3
         # valid = c2 & c3
         # Mask out invalid values
-        # F = F * valid
+        F = F * valid
 
         # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta+alpha
