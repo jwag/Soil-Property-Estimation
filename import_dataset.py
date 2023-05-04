@@ -97,21 +97,30 @@ def batch_std_mean(loader):
 
     for sample in loader:
         keys = list(sample.keys())
-        keys.remove('metadata')
         for key in keys:
-            # Converting to float64 to ensure precision
-            samp = sample[key].to(torch.float64)
-            shp = samp.shape
-            # Regular features, not image
-            if len(shp) == 3:
-                reduce_dims = [0, 1]
-                moment_shp = shp[2]
-            # Else depth image. Normalize over all pixels
-            elif len(shp) == 4:
-                reduce_dims = [0, 1, 2, 3]
-                moment_shp = [1]
+            if key == 'metadata':
+                metadata_fee_key = 'FEE_params'
+                samp = sample[key][metadata_fee_key].to(torch.float64)
+                shp = samp.shape
+                # could possibly rewrite to call this function recursively but I don't need normalization for other metadata elements
+                reduce_dims = [0]
+                moment_shp = shp[1]
+                # Make new key for fee params that will be in the same dictionary as the other features, not nested
+                key = key + '*' + metadata_fee_key
             else:
-                raise ValueError("Invalid shape for sample[{}].shape".format(key, shp))
+                # Converting to float64 to ensure precision
+                samp = sample[key].to(torch.float64)
+                shp = samp.shape
+                # Regular features, not image
+                if len(shp) == 3:
+                    reduce_dims = [0, 1]
+                    moment_shp = shp[2]
+                # Else depth image. Normalize over all pixels
+                elif len(shp) == 4:
+                    reduce_dims = [0, 1, 2, 3]
+                    moment_shp = [1]
+                else:
+                    raise ValueError("Invalid shape for sample[{}].shape".format(key, shp))
             if key not in fst_moment:
                 cnt[key] = 0
                 fst_moment[key] = torch.zeros(moment_shp, dtype=torch.float64)
@@ -130,12 +139,13 @@ def batch_std_mean(loader):
 
     mean = {}
     std = {}
+    keys = list(fst_moment.keys())
     for key in keys:
         correction = cnt[key] / (cnt[key] - 1)
         mean[key], std[key] = fst_moment[key], torch.sqrt((snd_moment[key] - fst_moment[key] ** 2)*correction)
         # Convert to 32 bit tensors
         mean[key] = mean[key].to(torch.float32)
-        std[key] = std[key].to(torch.float32)
+        std[key] = torch.clamp(std[key], min=0.01).to(torch.float32) # Use minimum std of to avoid nans
         # Possibly remove this conversion...
         # mean[key] = mean[key].detach().numpy().astype(np.float32)
         # std[key] = std[key].detach().numpy().astype(np.float32) 
@@ -218,17 +228,27 @@ class NormalizeDozerSoil(object):
     def __call__(self, sample):
         keys = list(sample.keys())
         for key in keys:
-            if key not in self.keys:
+            if key == 'metadata':
+                metadata_fee_key = 'FEE_params'
+                norm_key = key + '*' + metadata_fee_key
+                sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
+            elif key in self.keys:
+                norm_key = key
+                sample[key] = self.apply_normalization(sample[key], norm_key)
+            else:
                 continue
-            # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
-            # after training begins I believe that the sample is on the GPU, but not sure
-            if type(sample[key]) is not torch.Tensor:
-                sample[key] = torch.tensor(sample[key])
-            if sample[key].device.type != self.mean[key].device.type:
-                self.mean[key] = self.mean[key].to(sample[key].device)
-                self.std[key] = self.std[key].to(sample[key].device)
-            sample[key] = (sample[key] - self.mean[key])/self.std[key]
         return sample
+    
+    def apply_normalization(self, samp, norm_key):
+        # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
+        # after training begins I believe that the sample is on the GPU, but not sure
+        if type(samp) is not torch.Tensor:
+            samp = torch.tensor(samp)
+        if samp.device.type != self.mean[norm_key].device.type:
+            self.mean[norm_key] = self.mean[norm_key].to(samp.device)
+            self.std[norm_key] = self.std[norm_key].to(samp.device)
+        samp = (samp - self.mean[norm_key])/self.std[norm_key]
+        return samp
 
 class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units

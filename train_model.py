@@ -376,7 +376,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        NormalizeTransform=self.normalize_transform)
+                        NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform)
 
 if __name__ == '__main__':
     # TODO: Load this from file
@@ -388,7 +388,7 @@ if __name__ == '__main__':
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 1e-5,
+        "lr": 1e-2,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
@@ -415,12 +415,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': False,
-        # 'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
-        'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
+        # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "FEE, more fee params estimated and d, with net to incorporate known FEE params, with clamp on params no mask with new pow func, visualizing train results)"
+        'Note': "Trying to replicate end to end force prediction performance from before with new network arch. LR fixed it, now using fcn but without dropout with some fee params"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

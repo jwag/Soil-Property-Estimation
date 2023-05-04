@@ -361,7 +361,8 @@ class DozerSoilPropEstNet(nn.Module):
     # TODO: Add model configuration parameters
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
-                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'], NormalizeTransform=None):
+                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
+                 NormalizeTransform=None, InvNormalizeTransform=None):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -387,6 +388,7 @@ class DozerSoilPropEstNet(nn.Module):
 
         self.feat_keys = feat_keys
         self.physics_infused = physics_infused
+        self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params
         # Get feat dim from sample loader
         self.example_input = self.pack(next(iter(sample_dataloader)))
         self.feat_dim = self.example_input[0].shape[2]
@@ -424,13 +426,15 @@ class DozerSoilPropEstNet(nn.Module):
         self.fc = nn.Sequential(
             nn.Linear(d_model * max_len + n_known_fee, dim_feedforward),
             act_layer(),
-            nn.Dropout(dropout*(1.0 - freeze)),
+            # nn.Dropout(dropout*(1.0 - freeze)),
             norm_layer(dim_feedforward, eps=1e-5),
             nn.Linear(dim_feedforward, dim_feedforward), # TODO: Using 2 layers here, but maybe should test with how many are needed
             act_layer(),
-            nn.Dropout(dropout*(1.0 - freeze)),
+            # nn.Dropout(dropout*(1.0 - freeze)),
             norm_layer(dim_feedforward, eps=1e-5), # TODO: IDK where norm layers should go
             nn.Linear(dim_feedforward, n_out)) # TODO: Should there be another dropout here or not?
+        
+        # self.fc = nn.Linear(d_model * max_len + n_known_fee, n_out)
 
     def forward(self, input):
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
@@ -447,6 +451,7 @@ class DozerSoilPropEstNet(nn.Module):
         out = self.fc(out)
         if self.physics_infused:
             est_params = torch.clone(out)
+            fee_inp = self.inverse_normalize({'metadata*FEE_params': fee_inp})['metadata*FEE_params']
             out = self.FEE(out, fee_inp)
             return out, est_params
         else:
