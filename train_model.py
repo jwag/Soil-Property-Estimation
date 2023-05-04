@@ -420,7 +420,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Trying to improve FEE model performance. Using this test as a baseline to test out improvements to loss with regularizatio of fee params. Using clamps but and masking. now with deepcopy fixed"
+        'Note': "Trying to improve FEE model performance. Using clamps but and masking. trying x only loss"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
