@@ -31,10 +31,10 @@ class FigureCallback(pl.Callback):
         self.state['val_epoch'] += 1
     
     def on_train_epoch_end(self, trainer, pl_module):
-        self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Training')
+        # self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Training')
 
-        # free up the memory
-        pl_module.train_log_data.clear()
+        # # free up the memory
+        # pl_module.train_log_data.clear()
         self.state['train_epoch'] += 1
 
     def generate_plots(self, trainer, pl_module, log_data, dataset_type='Validation', n_seq=8):
@@ -63,6 +63,10 @@ class FigureCallback(pl.Callback):
             trainer.logger.experiment.add_figure(dataset_type+"/Actual vs Predicted Forces: Sequence {}".format(seq),
                             fig,
                             global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
+            fig = self.plot_FEE_params(pl_module, input, output, seq)
+            trainer.logger.experiment.add_figure(dataset_type+"/Predicted FEE Parameters: Sequence {}".format(seq),
+                            fig,
+                            global_step=self.state[prefix+'_epoch'] )
     
     def on_val_batch_end(self, trainer, pl_module):
         self.state['val_batch'] += 1
@@ -89,6 +93,20 @@ class FigureCallback(pl.Callback):
         plt.title("Actual vs Predicted Forces: Sequence {}".format(seq))
         f_fig.set_size_inches(8, 6)
         return f_fig
+    
+    def plot_FEE_params(self, plmodule, input, output, seq):
+        unknown_FEE_params = plmodule.hparams['unknown_FEE_params']
+        params = output['FEE_params'].detach().cpu()
+        pred_step = output['step'].detach().cpu()
+        # Create figure with subplot for each parameter
+        fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
+        fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
+        for i, param in enumerate(unknown_FEE_params):
+            axs[i].plot(pred_step, params[:,i])
+            axs[i].set_ylabel(param)
+            axs[-1].set_xlabel('Step')
+        fig.set_size_inches(8, 6)
+        return fig
         
     
     # Combine data together that was originally part of the same sequence
@@ -185,7 +203,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.trainer_params = self._get_trainer_params()
         self.model = self._build_model()
         self.loss = self._build_loss()
-        self.example_input, feat_dim = self.model.get_example_input()
+        self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but forward function needs debugged to deal with tuple input and the pack arg
         self.hparams["feat_dim"] = feat_dim
         self.save_hyperparameters(hparams) # Save again to include feat_dim
         
@@ -218,8 +236,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         out = self.forward(batch, pack=True)
         out_dict = self.model.unpack_output(out)
         # Is there a better way to do this that doesn't require logging as much data?
-        log_data = {"input": batch, "output": out_dict}
-        self.train_log_data.append(log_data)
+        # log_data = {"input": batch, "output": out_dict}
+        # self.train_log_data.append(log_data)
         loss, metrics = self.loss(out_dict, batch)
 
         self.log("Train/loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
@@ -420,7 +438,9 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Trying to improve FEE model performance. Using clamps but and masking. trying x only loss"
+        'Note': "Trying with weights [0, 1] and goal is to get z loss to go down first and then observe what the d param ends up converging too.\
+         lowering lr to see if it can keep us from getting in the local minimum we sometimes end up in. Maybe it is less wild than what we are seeing with [1,1].\
+         trying to incrrease batch size to see if that helps"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

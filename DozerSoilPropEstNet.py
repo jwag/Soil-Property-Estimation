@@ -514,7 +514,7 @@ class CuttingForceLoss(nn.Module):
         # Use final measured force as the target. This is the last timestep of the sequence
         target_force = target[key][:,-1,:]
         truth_un = self.inverse_normalize({key: target_force}) # target_force is not be modified by this. I think because putting it in a dict makes a copy?
-        weighted_mse_loss = torch.mean((f_n - target_force).pow(2)*torch.tensor([1, 0]).cuda())
+        weighted_mse_loss = torch.mean((f_n - target_force).pow(2)*torch.tensor([1, 1]).cuda())
         # mse_loss = self.mse_loss(f_n, target_force)
         # Modify the output dict to be unnormalized after loss has been computed
         # Modifying it before would cause the mse_loss to be computed on unnormalized data as it modifies the same memory
