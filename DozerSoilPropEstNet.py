@@ -226,7 +226,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, unknown_FEE_params, metadata_FEE_param_names):
+    def __init__(self, unknown_FEE_params, metadata_FEE_param_names, FEE_bounds):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -237,6 +237,7 @@ class FEE(nn.Module):
             self.unknown_FEE_params.append('beta')
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
+        self.FEE_bounds = FEE_bounds
         # ## Parameters
         # # Soil properties
         # phi = 30/180*math.pi    # soil internal friction angle
@@ -280,22 +281,16 @@ class FEE(nn.Module):
         d = fee_input[:,self.metadata_FEE_param_names.index('d')] # tool penetration depth
 
         # Clip the values to be within the range of the model
-        phi = torch.clamp(phi, min=0, max=torch.pi/2)
-        c = torch.clamp(c, min=0)
-        gamma = torch.clamp(gamma, min=0)
-        delta = torch.clamp(delta, min=0, max=torch.pi/2)
-        c_a = torch.clamp(c_a, min=0)
-        alpha = torch.clamp(alpha, min=0, max=torch.pi/2)
-        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-        rho_buffer_deg = 2
-        rho = torch.clamp(rho, min=(0.0+rho_buffer_deg)*torch.pi/180, max=torch.pi/2)
-        w = torch.clamp(w, min=0, max=3.164) # 3.164 is the width of the tool
-        Q = torch.clamp(Q, min=0)
-        d = torch.clamp(d, min=0, max=0.660) # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg
-        # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
-        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-        beta_buffer_deg = 2
-        beta = torch.clamp(beta, min=(0.0+beta_buffer_deg)*torch.pi/180, max=(90-beta_buffer_deg)*torch.pi/180)
+        phi = torch.clamp(phi, min=self.FEE_bounds['phi'][0], max=self.FEE_bounds['phi'][1])
+        c = torch.clamp(c, min=self.FEE_bounds['c'][0], max=self.FEE_bounds['c'][1])
+        gamma = torch.clamp(gamma, min=self.FEE_bounds['gamma'][0], max=self.FEE_bounds['gamma'][1])
+        delta = torch.clamp(delta, min=self.FEE_bounds['delta'][0], max=self.FEE_bounds['delta'][1])
+        c_a = torch.clamp(c_a, min=self.FEE_bounds['c_a'][0], max=self.FEE_bounds['c_a'][1])
+        alpha = torch.clamp(alpha, min=self.FEE_bounds['alpha'][0], max=self.FEE_bounds['alpha'][1])
+        rho = torch.clamp(rho, min=self.FEE_bounds['rho'][0], max=self.FEE_bounds['rho'][1])
+        w = torch.clamp(w, min=self.FEE_bounds['w'][0], max=self.FEE_bounds['w'][1])
+        Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
+        d = torch.clamp(d, min=self.FEE_bounds['d'][0], max=self.FEE_bounds['d'][1])
 
         # Clean up the math below
         def cot(x):
@@ -317,16 +312,20 @@ class FEE(nn.Module):
         C_q = w * (Q * N_Q)
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
+
+        # TODO: Determine if these values should be different than the bounds
+        # The bounds may be useful for regularization and these could be for when the model is actually valid.
         # Conditions for when the FEE model is valid
         # Only use FEE model for depths that are positive
-        c1 = (d > 0) # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
+        # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
+        c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
         # Only use FEE model when beta is between 0 and 90 degrees
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
-        # c2 = (beta < torch.pi/2) & (beta > 0)
+        c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
         # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
-        c3 = (angsum < torch.pi) & (angsum > 0)
+        c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1])
         # Possibly add a condition for F > 0 as well
-        valid = c1 & c3
+        valid = c1 & c2 & c3
         # valid = c2 & c3
         # Mask out invalid values
         F = F * valid
@@ -344,7 +343,7 @@ class DozerSoilPropEstNet(nn.Module):
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
-                 NormalizeTransform=None, InvNormalizeTransform=None):
+                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -372,6 +371,7 @@ class DozerSoilPropEstNet(nn.Module):
         self.physics_infused = physics_infused
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
+        self.FEE_bounds = FEE_bounds # For limiting values of the params in the network
         # Get feat dim from sample loader
         self.example_input = self.pack(next(iter(sample_dataloader)))
         self.feat_dim = self.example_input[0].shape[2]
@@ -389,7 +389,7 @@ class DozerSoilPropEstNet(nn.Module):
         self.FEE_params_partial.sort()
 
         if self.physics_infused:
-            self.FEE = FEE(self.unknown_FEE_params, self.metadata_FEE_param_names)
+            self.FEE = FEE(self.unknown_FEE_params, self.metadata_FEE_param_names, self.FEE_bounds)
             n_out = n_unknown_fee
         else:
             n_out = dim_out
@@ -485,10 +485,11 @@ class DozerSoilPropEstNet(nn.Module):
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self,normalize_fn, inverse_normalize_fn):
+    def __init__(self,normalize_fn, inverse_normalize_fn, FEE_bounds):
         super(CuttingForceLoss, self).__init__()
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
+        self.FEE_bounds = FEE_bounds
         self.mse_loss = nn.MSELoss(reduction='mean')
         self.l1_loss = nn.L1Loss(reduction='none')
 
@@ -528,6 +529,12 @@ class CuttingForceLoss(nn.Module):
             truth_n = self.normalize(self.clone_dict(truth_un))
         
         weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).cuda())
+        #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
+        # I'm thinking that this will be connected to using these bounds for normalization instead of the ones based on data.
+        # Add flag to existing normalization function to disable normalization of FEE_params
+        # Then chain the new bounds transform together with the existing normalization transform
+        # Then we can choose how we normalize, but use the bounds either way for the loss.
+        # Issue is we need to use the normalized bounds for the loss so we need to compute that for the bounds as well.
         metrics = self.compute_metrics(out_un, truth_un)
         
         # Return loss and metrics separately. Loss is what should be used for backprop

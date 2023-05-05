@@ -161,6 +161,40 @@ def batch_std_mean(loader, metadata_FEE_param_names):
 def ceildiv(a, b):
     return -(a // -b)
 
+class FEEBounds(object):
+    """ Class that will hold bounds for the metadata fee_params that can be used for normalization,
+        clipping, and regularization
+    """
+
+    def __init__(self, metadata_FEE_param_names):
+        self.metadata_FEE_param_names = metadata_FEE_param_names
+        self.bounds = {}
+        # None means no bound
+        # Format [min, max]
+        # TODO: Revisit all of these values
+        self.bounds['phi'] = [0.0, torch.pi/2]
+        self.bounds['c'] = [0.0, None]
+        self.bounds['gamma'] = [0.0, None]
+        self.bounds['delta'] = [0.0, torch.pi/2]
+        self.bounds['c_a'] = [0.0, None]
+        self.bounds['alpha'] = [0.0, torch.pi/2]
+        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+        rho_buffer_deg = 2
+        self.bounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, torch.pi/2]
+        self.bounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+        self.bounds['Q'] = [0.0, None]
+        self.bounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg]
+        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+        beta_buffer_deg = 2
+        self.bounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, torch.pi/2]
+        # angsum = delta + rho + phi + beta
+        self.bounds['angsum'] = [0.0, torch.pi]
+        # Consider adding a normalized bounds here as well
+        # if using these bounds for normalization then that will just be [0,1] or -1,1 depending on the normalization method
+        # if using the gaussian norm then we will need to pass that through the norm function
+
+
+
 class TransformMetadata(object):
     """Apply any fixes to metadata that may be required
         Fix friction angles in metadata so that instead of tan(phi) it is phi

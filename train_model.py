@@ -11,7 +11,7 @@ import numpy as np
 from import_dataset import create_splits, batch_std_mean, DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata
+                                        TransformMetadata, FEEBounds
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 
@@ -409,6 +409,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     batch_size=self.hparams.get("batch_size", 4), 
                                     num_workers=self.hparams.get("num_workers", 16))
         metadata_FEE_param_names = self.metadata_transform.get_metadata_FEE_param_names()
+        FEE_bounds = FEEBounds(metadata_FEE_param_names).bounds # TODO: Determine if we just want this to be an array or a class
         return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
                         self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
                         self.hparams['num_layers'], self.hparams['dim_feedforward'],
@@ -416,14 +417,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform)
+                        NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
+                        FEE_bounds=FEE_bounds)
 
 if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # "data_dir": './data/record_dataset0',
+        "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -460,7 +462,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Clamp and limit with d<0 enabled. trying using d from metadata",
+        'Note': "Debugging using bounds on FEE parameters",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
