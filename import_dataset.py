@@ -265,15 +265,29 @@ class InverseNormalize(object):
         # if 'metadata' in keys:
         #     keys.remove('metadata')
         for key in keys:
-            if key not in self.keys:
+            if key == 'metadata*FEE_params':
+                raise Exception('Should be [metadata][FEE_params]')
+            if key == 'metadata':
+                metadata_fee_key = 'FEE_params'
+                norm_key = key + '*' + metadata_fee_key
+                samp = sample[key][metadata_fee_key]
+                sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key)
+            elif key not in self.keys:
                 continue
-            # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
-            # after training begins I believe that the sample is on the GPU, but not sure
-            if sample[key].device.type != self.mean[key].device.type:
-                self.mean[key] = self.mean[key].to(sample[key].device)
-                self.std[key] = self.std[key].to(sample[key].device)
-            sample[key] = (sample[key]*self.std[key])+self.mean[key]
+            else:
+                norm_key = key
+                samp = sample[key]
+                sample[key] = self.apply_inverse_normalization(samp, norm_key)
         return sample
+    
+    def apply_inverse_normalization(self, samp, norm_key):
+        # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
+        # after training begins I believe that the sample is on the GPU, but not sure
+        if samp.device.type != self.mean[norm_key].device.type:
+            self.mean[norm_key] = self.mean[norm_key].to(samp.device)
+            self.std[norm_key] = self.std[norm_key].to(samp.device)
+        samp = (samp*self.std[norm_key])+self.mean[norm_key]
+        return samp
     
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position

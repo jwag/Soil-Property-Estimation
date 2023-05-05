@@ -95,15 +95,21 @@ class FigureCallback(pl.Callback):
         return f_fig
     
     def plot_FEE_params(self, plmodule, input, output, seq):
+        metadata_FEE_param_names = plmodule.model.metadata_FEE_param_names
+        params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
         unknown_FEE_params = plmodule.hparams['unknown_FEE_params']
-        params = output['FEE_params'].detach().cpu()
+        est_params = output['FEE_params'].detach().cpu()
         pred_step = output['step'].detach().cpu()
         # Create figure with subplot for each parameter
         fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
         fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
-        for i, param in enumerate(unknown_FEE_params):
-            axs[i].plot(pred_step, params[:,i])
-            axs[i].set_ylabel(param)
+        for i, param_name in enumerate(unknown_FEE_params):
+            if param_name in metadata_FEE_param_names:
+                j = metadata_FEE_param_names.index(param_name)
+                # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
+                axs[i].plot(pred_step, params[j].expand((len(pred_step))), label='Psuedo-Truth', color='g')
+            axs[i].plot(pred_step, est_params[:,i], label='Estimated', color='b')
+            axs[i].set_ylabel(param_name)
             axs[-1].set_xlabel('Step')
         fig.set_size_inches(8, 6)
         return fig
@@ -438,9 +444,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Trying with weights [0, 1] and goal is to get z loss to go down first and then observe what the d param ends up converging too.\
-         lowering lr to see if it can keep us from getting in the local minimum we sometimes end up in. Maybe it is less wild than what we are seeing with [1,1].\
-         trying to incrrease batch size to see if that helps"
+        'Note': "Found bug in metadata scaling. Testing out fix with x and z loss enabled"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
