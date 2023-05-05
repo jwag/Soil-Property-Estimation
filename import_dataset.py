@@ -90,7 +90,7 @@ def std_mean(loader):
 
 # For some reason these two functions compute slightly different means and stds when the features get large
 # It is very minor though. I think it has to do with their internal floating point representations
-def batch_std_mean(loader):
+def batch_std_mean(loader, metadata_FEE_param_names):
     
     cnt = {}
     fst_moment = {}
@@ -147,6 +147,12 @@ def batch_std_mean(loader):
         # Convert to 32 bit tensors
         mean[key] = mean[key].to(torch.float32)
         std[key] = torch.clamp(std[key], min=0.01).to(torch.float32) # Use minimum std of to avoid nans
+        # TODO: Move this elsewere and use real limits in the future
+        if key == 'metadata*FEE_params':
+            beta_ind = metadata_FEE_param_names.index('beta')
+            mean[key][beta_ind] = (0.0 - torch.pi/2)/2
+            std[key][beta_ind] = 0.25
+
         # Possibly remove this conversion...
         # mean[key] = mean[key].detach().numpy().astype(np.float32)
         # std[key] = std[key].detach().numpy().astype(np.float32) 
@@ -165,10 +171,13 @@ class TransformMetadata(object):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd']
+                              'rho', 'w', 'Q', 'd', 'beta']
 
     def __call__(self, data):
         metadata = data['metadata']
+        key = 'metadata_processed'
+        if key in metadata:
+            raise Exception("Metadata already processed")
         if self.correct_friction_angles:
             metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
@@ -191,6 +200,10 @@ class TransformMetadata(object):
         # if metadata['starting_position'][:,2] != 0:
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
+
+        # Set metadata_processed to true
+        metadata[key] = True
 
         return metadata
     
@@ -227,9 +240,21 @@ class NormalizeDozerSoil(object):
         self.keys = list(self.mean.keys())
 
     def __call__(self, sample):
+        nkey = 'normalized'
+        # Check if the sample has already been normalized
+        # if the key 'normalized' is in the metadata and any are True
+        # If it isn't in the metadata assume that it is unnormalized
+        if nkey in sample['metadata'] and torch.any(sample['metadata'][nkey]):
+            raise Exception("Sample already normalized")
+        
         keys = list(sample.keys())
         for key in keys:
             if key == 'metadata':
+                if 'FEE_params' not in sample[key]:
+                    continue
+                partial_fee_key = 'FEE_params_partial'
+                if partial_fee_key in sample[key]:
+                    raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
                 metadata_fee_key = 'FEE_params'
                 norm_key = key + '*' + metadata_fee_key
                 sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
@@ -238,6 +263,9 @@ class NormalizeDozerSoil(object):
                 sample[key] = self.apply_normalization(sample[key], norm_key)
             else:
                 continue
+        
+        # Set normalized to true
+        sample['metadata'][nkey] = True
         return sample
     
     def apply_normalization(self, samp, norm_key):
@@ -261,6 +289,11 @@ class InverseNormalize(object):
         self.keys = list(mean.keys())
 
     def __call__(self, sample):
+        nkey = 'normalized'
+        # If any element in the sample is not normalized then raise an exception
+        if torch.any(torch.logical_not(sample['metadata'][nkey])):
+            raise Exception("Sample not normalized")
+        
         keys = list(sample.keys())
         # if 'metadata' in keys:
         #     keys.remove('metadata')
@@ -268,25 +301,39 @@ class InverseNormalize(object):
             if key == 'metadata*FEE_params':
                 raise Exception('Should be [metadata][FEE_params]')
             if key == 'metadata':
+                partial_fee_key = 'FEE_params_partial'
+                if partial_fee_key in sample[key]:
+                    param_inds = sample['metadata'][partial_fee_key]
+                else:
+                    param_inds = None # Use all params
                 metadata_fee_key = 'FEE_params'
                 norm_key = key + '*' + metadata_fee_key
                 samp = sample[key][metadata_fee_key]
-                sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key)
+                sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
             elif key not in self.keys:
                 continue
             else:
                 norm_key = key
                 samp = sample[key]
                 sample[key] = self.apply_inverse_normalization(samp, norm_key)
+        
+        # Set normalized to false
+        sample['metadata'][nkey] = False
         return sample
     
-    def apply_inverse_normalization(self, samp, norm_key):
+    def apply_inverse_normalization(self, samp, norm_key, param_inds=None):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if samp.device.type != self.mean[norm_key].device.type:
             self.mean[norm_key] = self.mean[norm_key].to(samp.device)
             self.std[norm_key] = self.std[norm_key].to(samp.device)
-        samp = (samp*self.std[norm_key])+self.mean[norm_key]
+        if param_inds is None:
+            stds = self.std[norm_key]
+            means = self.mean[norm_key]
+        else:
+            stds = self.std[norm_key][param_inds]
+            means = self.mean[norm_key][param_inds]
+        samp = (samp*stds)+means
         return samp
     
 class MakePositionRelative(object):

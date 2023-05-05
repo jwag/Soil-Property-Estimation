@@ -51,12 +51,15 @@ class FigureCallback(pl.Callback):
             self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
         for seq in self.state[prefix+'_vis_seq']:
             # renormalize the data
-            # Always renormalize and MakePositionAbsolue for input, but only renormalize output if it is normalized
-            input = pl_module.inverse_data_transform(log_data['input'][seq])
-            if log_data['output'][seq]['normalized']:
+            if log_data['input'][seq]['metadata']['normalized']:
+                input = pl_module.inverse_data_transform(log_data['input'][seq])
+            else:
+                input = log_data['input'][seq]
+            if log_data['output'][seq]['metadata']['normalized']:
                 output = pl_module.inverse_normalize_transform(log_data['output'][seq])
             else:
                 output = log_data['output'][seq]
+            
             fig = self.plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
@@ -98,16 +101,16 @@ class FigureCallback(pl.Callback):
         metadata_FEE_param_names = plmodule.model.metadata_FEE_param_names
         params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
         unknown_FEE_params = plmodule.hparams['unknown_FEE_params']
-        est_params = output['FEE_params'].detach().cpu()
+        est_params = output['metadata']['FEE_params'].detach().cpu()
         pred_step = output['step'].detach().cpu()
         # Create figure with subplot for each parameter
         fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
         fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
         for i, param_name in enumerate(unknown_FEE_params):
-            if param_name in metadata_FEE_param_names:
+            if param_name != 'beta': # We don't have an actual ground truth beta
                 j = metadata_FEE_param_names.index(param_name)
                 # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
-                axs[i].plot(pred_step, params[j].expand((len(pred_step))), label='Psuedo-Truth', color='g')
+                axs[i].plot(pred_step, params[:,j], label='Psuedo-Truth', color='g')
             axs[i].plot(pred_step, est_params[:,i], label='Estimated', color='b')
             axs[i].set_ylabel(param_name)
             axs[-1].set_xlabel('Step')
@@ -124,10 +127,11 @@ class FigureCallback(pl.Callback):
         current_seq= inputs['metadata']['filename'][0]
         current_chunk = inputs['metadata']['chunk'][0]-1
         in_keys = list(inputs.keys())
-        out_keys = list(outputs.keys())
-        del out_keys[out_keys.index('normalized')]
-        metadata_keys = list(inputs['metadata'].keys())
         del in_keys[in_keys.index('metadata')]
+        out_keys = list(outputs.keys())
+        del out_keys[out_keys.index('metadata')]
+        in_metadata_keys = list(inputs['metadata'].keys())
+        out_metadata_keys = list(outputs['metadata'].keys())
         input_new = [{}]
         output_new = [{}]
 
@@ -142,13 +146,18 @@ class FigureCallback(pl.Callback):
                 for key in out_keys:
                     output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
                 output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
-                output_new[-1]['normalized'] = output['normalized']
                 input_new[-1]['metadata'] = {}
-                for key in metadata_keys:
+                for key in in_metadata_keys:
                     inp = input['metadata'][key][batch_idx]
-                    if key == 'chunk':
-                        inp = torch.unsqueeze(input['metadata'][key][batch_idx],dim=0)
+                    if key == 'chunk' or key =='FEE_params':
+                        inp = torch.unsqueeze(inp,dim=0)
                     input_new[-1]['metadata'][key] = inp
+                output_new[-1]['metadata'] = {}
+                for key in out_metadata_keys:
+                    out = output['metadata'][key][batch_idx]
+                    if key == 'chunk' or key == 'FEE_params':
+                        out = torch.unsqueeze(out,dim=0)
+                    output_new[-1]['metadata'][key] = out
             else:
                 for key in in_keys:
                     input_new[-1][key] = torch.cat((input_new[-1][key], input[key][batch_idx]))
@@ -156,9 +165,16 @@ class FigureCallback(pl.Callback):
                     # Output format is (batch, features) not (batch, seq, features) so need to use unsqueeze before cat
                     output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
                 output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
-                input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][i],dim=0)))
-                if output['normalized'] != output_new[-1]['normalized']:
-                    raise ValueError('Inconsistent normalization within data chunks')
+                input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][batch_idx],dim=0)))
+                input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
+                output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
+                if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
+                    raise ValueError('Inconsistent normalization within input data chunks')
+                if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
+                    raise ValueError('Inconsistent normalization within output data chunks')
+                
+            # TODO: Also give output chunk here. Maybe need to add this in the pack function and in the concatenation above
+            # output_new[-1]['metadata']['chunk'] = input_new[-1]['metadata']['chunk']
         
         for batch in data: # loop through batches
             input = batch['input']
@@ -326,7 +342,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         data_transform = transforms.Compose([MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
-        std, mean = batch_std_mean(train_dataloader)
+        std, mean = batch_std_mean(train_dataloader, metadata_transform.get_metadata_FEE_param_names())
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std)
         inverse_normalize_transform = InverseNormalize(mean, std)
@@ -439,12 +455,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Found bug in metadata scaling. Testing out fix with x and z loss enabled"
+        'Note': "Clamp and limit with d<0 enabled. trying using d from metadata",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

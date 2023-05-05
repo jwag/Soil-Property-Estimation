@@ -8,30 +8,13 @@ from torch.nn.modules import MultiheadAttention, Linear, Dropout, BatchNorm1d, T
 import warnings
 
 ''' 
-Much of this code was taken from the mvts_transformers repository:
+Much of this code was copied from the mvts_transformers repository and modified:
 https://github.com/gzerveas/mvts_transformer
 which is based on the paper:
 George Zerveas et al. A Transformer-based Framework for Multivariate Time Series Representation Learning,
 in Proceedings of the 27th ACM SIGKDD Conference on Knowledge Discovery and Data Mining (KDD '21),
 August 14-18, 2021. ArXiV version: https://arxiv.org/abs/2010.02803
 '''
-class MNISTTest(nn.Module):
-
-    # TODO: Add model configuration parameters
-    def __init__(self):
-        # this is the place where you instantiate all your modules
-        # you can later access them using the same names you've given them in
-        # here
-        super(MNISTTest, self).__init__()
-        self.encoder = nn.Sequential(nn.Linear(28 * 28, 64), nn.ReLU(), nn.Linear(64, 3))
-        self.decoder = nn.Sequential(nn.Linear(3, 64), nn.ReLU(), nn.Linear(64, 28 * 28))
-
-    def forward(self, input):
-        z = self.encoder(input)
-        x_hat = self.decoder(z)
-
-        return x_hat
-
 def _get_activation_fn(activation):
     if activation == "relu":
         return F.relu
@@ -243,7 +226,7 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, NormalizeTransform, unknown_FEE_params, metadata_FEE_param_names):
+    def __init__(self, unknown_FEE_params, metadata_FEE_param_names):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -252,7 +235,6 @@ class FEE(nn.Module):
         if 'beta' not in self.unknown_FEE_params:
             warnings.warn('beta is not provided unknown parameter, but is required for the FEE model. Adding it to the list of unknown parameters.')
             self.unknown_FEE_params.append('beta')
-        self.NormalizeTransform = NormalizeTransform
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
         # ## Parameters
@@ -337,7 +319,7 @@ class FEE(nn.Module):
         F = C_gamma + C_q + C_c + C_a
         # Conditions for when the FEE model is valid
         # Only use FEE model for depths that are positive
-        c1 = (d >= 0) # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
+        c1 = (d > 0) # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
         # Only use FEE model when beta is between 0 and 90 degrees
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
         # c2 = (beta < torch.pi/2) & (beta > 0)
@@ -388,14 +370,11 @@ class DozerSoilPropEstNet(nn.Module):
 
         self.feat_keys = feat_keys
         self.physics_infused = physics_infused
-        self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params
+        self.normalize = NormalizeTransform # For rescaling output forces
+        self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         # Get feat dim from sample loader
         self.example_input = self.pack(next(iter(sample_dataloader)))
         self.feat_dim = self.example_input[0].shape[2]
-        if self.physics_infused:
-            self.output_normalized = False
-        else:
-            self.output_normalized = True
 
         max_len = math.ceil(sample_len/t_reduction)
 
@@ -406,9 +385,11 @@ class DozerSoilPropEstNet(nn.Module):
         self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
         n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
         n_unknown_fee = len(self.unknown_FEE_params)
+        self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
+        self.FEE_params_partial.sort()
 
         if self.physics_infused:
-            self.FEE = FEE(NormalizeTransform, self.unknown_FEE_params, self.metadata_FEE_param_names)
+            self.FEE = FEE(self.unknown_FEE_params, self.metadata_FEE_param_names)
             n_out = n_unknown_fee
         else:
             n_out = dim_out
@@ -432,33 +413,46 @@ class DozerSoilPropEstNet(nn.Module):
             act_layer(),
             # nn.Dropout(dropout*(1.0 - freeze)),
             norm_layer(dim_feedforward, eps=1e-5), # TODO: IDK where norm layers should go
-            nn.Linear(dim_feedforward, n_out)) # TODO: Should there be another dropout here or not?
+            nn.Linear(dim_feedforward, n_out))
+        
         
         # self.fc = nn.Linear(d_model * max_len + n_known_fee, n_out)
 
     def forward(self, input):
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
         inp = input[0]
-        fee_inp = input[1]
+        fee_inp_n = input[1]
         inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
         # Flip back to [batch_size, reduced_seq_len, feat_dim]
         out = out.permute(0, 2, 1)
         out = self.transformer(out)
         # Concatenate the known FEE metadata params to the output of the transformer
-        param_subset = self.get_known_FEE_params(fee_inp)
+        param_subset = self.get_known_FEE_params(torch.clone(fee_inp_n))
         out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
         out = self.fc(out)
+        # TODO: Consider moving all of this normalization logic into the FEE model
         if self.physics_infused:
-            est_params = torch.clone(out)
-            fee_inp = self.inverse_normalize({'metadata': {'FEE_params': fee_inp}})['metadata']['FEE_params']
-            out = self.FEE(out, fee_inp) # Could add normalization of forces here instead of in the loss...
-            return out, est_params
+            # Making est_params out of fc net be normalized param values.
+            # This may make learning the params a little easier as the scale is already correct
+            est_params_n = torch.clone(out)
+            # Can't normalize beta as we don't have a measurement of it in the metadata
+            est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(est_params_n.shape[0], dtype=torch.bool, device=est_params_n.device)}}
+            est_params_un = self.inverse_normalize(est_param_dict)['metadata']['FEE_params']
+            fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
+            fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
+            est_params_n = out # TODO: Double check that this is not modifed after the next line. Verified!
+            f_un = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+            # Normalize the output forces
+            f_dict = {'cuttingForce': f_un, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
+            f_n = self.normalize(f_dict)['cuttingForce']
+            return f_n, est_params_n
         else:
-            return out
+            return out # which is f_n
     
     def get_known_FEE_params(self, params):
-        inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params] # Note that this currently may shuffle the order of the params, shouldn't matter, but could be confusing
+        inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params]
+        inds.sort()
         param_subset = params[:, inds]
         return param_subset
     
@@ -475,12 +469,15 @@ class DozerSoilPropEstNet(nn.Module):
         return (inp, input['metadata']['FEE_params'])
 
     
+    # All of this packing and unpacking was to get tensorboard graphy logging to work, but this may just be complicating things
+    # especially given that it isn't even working right now
+    # TODO: Consider removing all pack and unpack code to clean it up
     def unpack_output(self, out):
         # If we have multiple outputs then we need to add different keys for each
+        out_dict = {'cuttingForce': out[0], 'metadata': {'normalized': torch.ones(out[0].shape[0], dtype=torch.bool, device=out[0].device)}}
         if self.physics_infused:
-            out_dict = {'cuttingForce': out[0], 'FEE_params': out[1], 'normalized': self.output_normalized}
-        else:
-            out_dict = {'cuttingForce': out, 'normalized': self.output_normalized}
+            out_dict['metadata']['FEE_params'] =  out[1]
+            out_dict['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([out[0].shape[0], -1])
 
         return out_dict
     
@@ -504,27 +501,53 @@ class CuttingForceLoss(nn.Module):
         # else:
         #     out_un = out
         #     out_n = self.normalize(self.clone_dict(out))
-        if out['normalized']:
-            f_n = out[key]
-            f_un = self.inverse_normalize({key: torch.clone(f_n)})[key]
+        all_normalized = torch.all(out['metadata']['normalized'])
+        some_unnormalized = torch.any(torch.logical_not(out['metadata']['normalized']))
+        if not all_normalized and some_unnormalized:
+            raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
+        elif all_normalized:
+            out_n = out
+            out_un = self.inverse_normalize(self.clone_dict(out_n))
         else:
-            f_un = out[key]
-            f_n = self.normalize({key: torch.clone(f_un)})[key]
+            out_un = out
+            out_n = self.normalize(self.clone_dict(out_un))
         
         # Use final measured force as the target. This is the last timestep of the sequence
+        # TODO: Could make this into a function as part of the normalize/inverse normalize functions then we only have to have one function
+        # and don't have to check if the data is normalized or not each time
         target_force = target[key][:,-1,:]
-        truth_un = self.inverse_normalize({key: target_force}) # target_force is not be modified by this. I think because putting it in a dict makes a copy?
-        weighted_mse_loss = torch.mean((f_n - target_force).pow(2)*torch.tensor([1, 1]).cuda())
-        # mse_loss = self.mse_loss(f_n, target_force)
-        # Modify the output dict to be unnormalized after loss has been computed
-        # Modifying it before would cause the mse_loss to be computed on unnormalized data as it modifies the same memory
-        out[key] = f_un
-        out['normalized'] = False # TOOD: Fix this. We are actually modifying out in place here.... this may be a bad idea
-        metrics = self.compute_metrics(out, truth_un)
+        all_normalized = torch.all(target['metadata']['normalized'])
+        some_unnormalized = torch.any(torch.logical_not(target['metadata']['normalized']))
+        if not all_normalized and some_unnormalized:
+            raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
+        elif all_normalized:
+            truth_n = {key: target_force, 'metadata': target['metadata']}
+            truth_un = self.inverse_normalize(self.clone_dict(truth_n))
+        else:
+            truth_un = {key: target_force, 'metadata': target['metadata']}
+            truth_n = self.normalize(self.clone_dict(truth_un))
+        
+        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).cuda())
+        metrics = self.compute_metrics(out_un, truth_un)
         
         # Return loss and metrics separately. Loss is what should be used for backprop
         loss = weighted_mse_loss
         return loss, metrics
+    
+    def clone_dict(self, dict):
+        new_dict = {}
+        for key in dict.keys():
+                if type(dict[key]) == type({}):
+                    # Warning: This is a recursive call. Can't make this into one line or it overwrites new_dict
+                    recursive_result = self.clone_dict(dict[key])
+                    new_dict[key] = recursive_result
+                else:
+                    if type(dict[key]) != type(torch.tensor([0])):
+                        # Should only be here for metadata strings...
+                        new_dict[key] = dict[key].copy()
+                    else:
+                        new_dict[key] = torch.clone(dict[key])
+        return new_dict
     
     def compute_metrics(self, pred, truth):
         key = 'cuttingForce'
