@@ -291,6 +291,7 @@ class FEE(nn.Module):
         w = torch.clamp(w, min=self.FEE_bounds['w'][0], max=self.FEE_bounds['w'][1])
         Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
         d = torch.clamp(d, min=self.FEE_bounds['d'][0], max=self.FEE_bounds['d'][1])
+        beta = torch.clamp(beta, min=self.FEE_bounds['beta'][0], max=self.FEE_bounds['beta'][1])
 
         # Clean up the math below
         def cot(x):
@@ -319,13 +320,14 @@ class FEE(nn.Module):
         # Only use FEE model for depths that are positive
         # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
         c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
-        # Only use FEE model when beta is between 0 and 90 degrees
+        # Only use FEE model when beta is in bounds
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
-        c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
+        # c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
         # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
-        c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1])
+        c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1]) # Might get rid of this and just leave as regularization
         # Possibly add a condition for F > 0 as well
-        valid = c1 & c2 & c3
+        # valid = c1 & c2 & c3
+        valid = c1 & c3
         # valid = c2 & c3
         # Mask out invalid values
         F = F * valid
@@ -438,6 +440,8 @@ class DozerSoilPropEstNet(nn.Module):
             est_params_n = torch.clone(out)
             # Can't normalize beta as we don't have a measurement of it in the metadata
             est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(est_params_n.shape[0], dtype=torch.bool, device=est_params_n.device)}}
+            # Instead of making this dict might just be able to call this function directly
+            # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
             est_params_un = self.inverse_normalize(est_param_dict)['metadata']['FEE_params']
             fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
@@ -528,7 +532,7 @@ class CuttingForceLoss(nn.Module):
             truth_un = {key: target_force, 'metadata': target['metadata']}
             truth_n = self.normalize(self.clone_dict(truth_un))
         
-        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).cuda())
+        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).to(out_n[key].device))
         #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
         # I'm thinking that this will be connected to using these bounds for normalization instead of the ones based on data.
         # Add flag to existing normalization function to disable normalization of FEE_params

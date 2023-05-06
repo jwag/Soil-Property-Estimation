@@ -8,10 +8,11 @@ import lightning.pytorch as pl
 from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, batch_std_mean, DozerSoilDataset, \
+from import_dataset import create_splits, batch_std_mean, build_FEELimits, \
+                                        DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata, FEEBounds
+                                        TransformMetadata
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 
@@ -220,7 +221,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'))
-        self.metadata_transform, self.data_transform, self.inverse_data_transform, self.normalize_transform, self.inverse_normalize_transform = self._build_transforms(train)
+        
+        # Annoying long number of return args. IDK if this is the best way to make this clean
+        transforms = self._build_transforms(train)
+        self.metadata_transform = transforms[0]
+        self.data_transform = transforms[1]
+        self.inverse_data_transform = transforms[2]
+        self.normalize_transform = transforms[3]
+        self.inverse_normalize_transform = transforms[4]
+        self.FEEBounds = transforms[5]
+
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         self.trainer_params = self._get_trainer_params()
         self.model = self._build_model()
@@ -239,7 +249,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return self.model.forward(input)
 
     def train_dataloader(self):
-        return DataLoader(self.train_data, shuffle=True, #TODO: Change this back!!!!!!!!!!!!!
+        return DataLoader(self.train_data, shuffle=True,
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
@@ -342,17 +352,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
         data_transform = transforms.Compose([MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
-        std, mean = batch_std_mean(train_dataloader, metadata_transform.get_metadata_FEE_param_names())
+        metadata_FEE_param_names = metadata_transform.get_metadata_FEE_param_names()
+        std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
+        FEEBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std)
-        inverse_normalize_transform = InverseNormalize(mean, std)
+        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method`", "range"))
+        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method`", "range"))
         data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
+        return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEBounds
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform)
+        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform, FEE_bounds=self.FEEBounds)
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -409,7 +421,6 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     batch_size=self.hparams.get("batch_size", 4), 
                                     num_workers=self.hparams.get("num_workers", 16))
         metadata_FEE_param_names = self.metadata_transform.get_metadata_FEE_param_names()
-        FEE_bounds = FEEBounds(metadata_FEE_param_names).bounds # TODO: Determine if we just want this to be an array or a class
         return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
                         self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
                         self.hparams['num_layers'], self.hparams['dim_feedforward'],
@@ -418,14 +429,14 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
-                        FEE_bounds=FEE_bounds)
+                        FEE_bounds=self.FEEBounds)
 
 if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        # "data_dir": './data/record_dataset0',
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -462,7 +473,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'Note': "Debugging using bounds on FEE parameters",
+        'metadata_norm_method': 'range',
+        'Note': "Working about as good as before switching from range to gaussian normalization.",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

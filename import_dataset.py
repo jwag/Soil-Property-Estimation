@@ -161,7 +161,7 @@ def batch_std_mean(loader, metadata_FEE_param_names):
 def ceildiv(a, b):
     return -(a // -b)
 
-def build_FEELimits():
+def build_FEELimits( metadata_FEE_param_names):
     # Dict that hold bounds for the metadata fee_params that is used for clipping, and regularization
     # These values should be chosen to ensure that the params to the FEE model are within a reasonable range
     # such that the model is valid. Specifically we want to avoid issues where the model becomes invalid due to singularities.
@@ -219,36 +219,19 @@ def build_FEELimits():
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [0.0, torch.pi] # No idea what range should be here, but singularity at pi and 0
 
+    # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
+    key = 'metadata*FEE_params'
+    FEERanges[key] = np.zeros((2, len(metadata_FEE_param_names)))
+    for i, param_name in enumerate(metadata_FEE_param_names):
+        FEERanges[key][:,i] = FEERanges[param_name]
+
+    # Convert to tensors
+    # for key in FEEBounds.keys():
+    #     FEEBounds[key] = torch.tensor(FEEBounds[key], dtype=torch.float32)
+    for key in FEERanges.keys():
+        FEERanges[key] = torch.tensor(FEERanges[key], dtype=torch.float32)
+
     return FEEBounds, FEERanges
-
-class NormalizeFEEParams(object):
-    """Normalize the FEE Params using ranges instead of mean and std from dataset
-    """
-    def __init__(self, ranges, metadata_FEE_param_names):
-        self.ranges = ranges # Ranges dictionary
-        self.metadata_FEE_param_names = metadata_FEE_param_names
-
-    def __call__(self, sample):
-        metadata = sample['metadata']
-        if 'metadata_processed' not in metadata:
-            raise Exception("Metadata has not been processed yet")
-        if 'FEE_params_partial' in metadata:
-            raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
-        samp = metadata['FEE_params']
-        if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp)
-        # Normalize the FEE params to lie between -1 and 1
-        for i, param_name in enumerate(self.metadata_FEE_param_names):
-            samp[i] = self.apply_normalization(samp[i], param_name)
-        
-        sample['metadata']['FEE_params'] = samp
-    
-    # Can be called independently of the __call__ method for normalizaiong of individual parameters
-    # This could include params that are not part of metadata_FEE_param_names
-    def apply_normalization(self, samp, param_name):
-        bound = self.ranges_un.ranges[param_name]
-        samp = (samp - bound[0]) / (bound[1] - bound[0])
-        return samp
 
 
 class TransformMetadata(object):
@@ -324,10 +307,12 @@ class NormalizeDozerSoil(object):
     """Normalize the dataset to have zero mean and unit variance
     """
 
-    def __init__(self, mean, std):
+    def __init__(self, mean, std, ranges, FEE_metadata_norm_method):
         self.mean = mean
         self.std = std
         self.keys = list(self.mean.keys())
+        self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
+        self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
 
     def __call__(self, sample):
         nkey = 'normalized'
@@ -342,15 +327,17 @@ class NormalizeDozerSoil(object):
             if key == 'metadata':
                 if 'FEE_params' not in sample[key]:
                     continue
+                elif 'metadata_processed' not in sample[key]:
+                    raise Exception("Metadata has not been processed yet")
                 partial_fee_key = 'FEE_params_partial'
                 if partial_fee_key in sample[key]:
                     raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
                 metadata_fee_key = 'FEE_params'
                 norm_key = key + '*' + metadata_fee_key
-                sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
+                sample[key][metadata_fee_key] = self.apply_range_normalization(sample[key][metadata_fee_key], norm_key)
             elif key in self.keys:
                 norm_key = key
-                sample[key] = self.apply_normalization(sample[key], norm_key)
+                sample[key] = self.apply_gaussian_normalization(sample[key], norm_key)
             else:
                 continue
         
@@ -358,7 +345,7 @@ class NormalizeDozerSoil(object):
         sample['metadata'][nkey] = True
         return sample
     
-    def apply_normalization(self, samp, norm_key):
+    def apply_gaussian_normalization(self, samp, norm_key):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
@@ -368,15 +355,40 @@ class NormalizeDozerSoil(object):
             self.std[norm_key] = self.std[norm_key].to(samp.device)
         samp = (samp - self.mean[norm_key])/self.std[norm_key]
         return samp
+    
+    # Can be called independently of the __call__ method for normalizaiong of individual parameters
+    # This could include params that are not part of metadata_FEE_param_names
+    # Normalize the FEE Params to be within the range [-1,1] instead of mean and std from dataset
+    def apply_range_normalization(self, samp, norm_key):
+        if type(samp) is not torch.Tensor:
+            samp = torch.tensor(samp)
+        if samp.device.type != self.ranges[norm_key].device.type:
+            self.ranges[norm_key] = self.ranges[norm_key].to(samp.device)
+        range = self.ranges[norm_key]
+        samp = (samp - range[0]) / (range[1] - range[0]) * 2 - 1
+        return samp
+    
+    def apply_normalization(self, samp, norm_key):
+        if norm_key == 'metadata*FEE_params':
+            if self.FEE_metadata_norm_method == 'range':
+                return self.apply_range_normalization(samp, norm_key)
+            elif norm_key == 'gaussian':
+                return self.apply_gaussian_normalization(samp, norm_key)
+            else:
+                raise Exception("Invalid metadata normalization method")
+        else:
+            return self.apply_gaussian_normalization(samp, norm_key)
 
 class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
     """
 
-    def __init__(self, mean, std):
+    def __init__(self, mean, std, ranges, FEE_metadata_norm_method):
         self.mean = mean
         self.std = std
         self.keys = list(mean.keys())
+        self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
+        self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
 
     def __call__(self, sample):
         nkey = 'normalized'
@@ -411,7 +423,7 @@ class InverseNormalize(object):
         sample['metadata'][nkey] = False
         return sample
     
-    def apply_inverse_normalization(self, samp, norm_key, param_inds=None):
+    def apply_inverse_gaussian_normalization(self, samp, norm_key, param_inds=None):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if samp.device.type != self.mean[norm_key].device.type:
@@ -425,6 +437,32 @@ class InverseNormalize(object):
             means = self.mean[norm_key][param_inds]
         samp = (samp*stds)+means
         return samp
+    
+    # Can be called independently of the __call__ method for normalizaiong of individual parameters
+    # This could include params that are not part of metadata_FEE_param_names
+    # Inverse Normalize the FEE Params using ranges instead of mean and std from dataset
+    def apply_inverse_range_normalization(self, samp, norm_key, param_inds=None):
+        if type(samp) is not torch.Tensor:
+            samp = torch.tensor(samp)
+        if samp.device.type != self.ranges[norm_key].device.type:
+            self.ranges[norm_key] = self.ranges[norm_key].to(samp.device)
+        if param_inds is None:
+            range = self.ranges[norm_key]
+        else:
+            range = self.ranges[norm_key][:,param_inds]
+        samp = ((samp +1)*(range[1] - range[0])/2) + range[0]
+        return samp
+    
+    def apply_inverse_normalization(self, samp, norm_key, param_inds=None):
+        if norm_key == 'metadata*FEE_params':
+            if self.FEE_metadata_norm_method == 'range':
+                return self.apply_inverse_range_normalization(samp, norm_key, param_inds)
+            elif norm_key == 'gaussian':
+                return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds)
+            else:
+                raise Exception("Invalid metadata normalization method")
+        else:
+            return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds)
     
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position
