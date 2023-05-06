@@ -161,38 +161,94 @@ def batch_std_mean(loader, metadata_FEE_param_names):
 def ceildiv(a, b):
     return -(a // -b)
 
-class FEEBounds(object):
-    """ Class that will hold bounds for the metadata fee_params that can be used for normalization,
-        clipping, and regularization
+def build_FEELimits():
+    # Dict that hold bounds for the metadata fee_params that is used for clipping, and regularization
+    # These values should be chosen to ensure that the params to the FEE model are within a reasonable range
+    # such that the model is valid. Specifically we want to avoid issues where the model becomes invalid due to singularities.
+    # However, these values can be restricted a bit further, e.g. beta > 2 deg instead of beta > 0 deg if desired.
+    FEEBounds = {}
+    # None means no bound
+    # Format [min, max]
+    # TODO: Revisit all of these values
+    FEEBounds['phi'] = [0.0, torch.pi/2]
+    FEEBounds['c'] = [0.0, None]
+    FEEBounds['gamma'] = [0.0, None]
+    FEEBounds['delta'] = [0.0, torch.pi/2]
+    FEEBounds['c_a'] = [0.0, None]
+    alpha_deg_maxmin = 30
+    FEEBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+    rho_buffer_deg = 2
+    FEEBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (90 + alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
+    FEEBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEEBounds['Q'] = [0.0, None]
+    FEEBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg]
+    # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+    beta_buffer_deg = 2
+    FEEBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # angsum = delta + rho + phi + beta
+    FEEBounds['angsum'] = [0.0, torch.pi] # Singularity at pi and 0
+    # Consider adding a normalized bounds here as well
+    # if using these bounds for normalization then that will just be [0,1] or -1,1 depending on the normalization method
+    # if using the gaussian norm then we will need to pass that through the norm function
+
+    # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params
+    # prior to feeding to the integration network to help training stability. Many of these values are the same as the FEEBounds,
+    # but there can not be any None values in this dict. Select reasonable values for the ranges, but even if they don't encompass
+    # the entire range of the fee params found in the dataset, the model should still be able to learn to predict the full range.
+    # WARNING: Changing these values will affect model the weight of the regularization using the FEEBounds
+    FEERanges = {}
+    # Format [min, max]
+    # TODO: Revisit all of these values and check out references from Soil-Adaptive Excavation Using Reinforcement Learning paper
+    FEERanges['phi'] = [17*torch.pi/180, 45*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction
+    FEERanges['c'] = [0.0, 100e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa...
+    FEERanges['gamma'] = [14e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, 
+    FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/
+    FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
+    alpha_deg_maxmin = 10 # alpha is 0 for all of our tests, but normalizing to allow for 10 deg of variation
+    FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    FEERanges['rho'] = [0.0, torch.pi/2] # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
+    FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
+    FEERanges['d'] = [-0.3, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
+    # The 2 degree buffer is arbitrary
+    beta_buffer_deg = 2
+    # Not fed to the integration network, but these values will affect the regularization weighting.
+    # TODO: May need to lower range if having issues with beta being too large
+    FEERanges['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # angsum = delta + rho + phi + beta
+    FEERanges['angsum'] = [0.0, torch.pi] # No idea what range should be here, but singularity at pi and 0
+
+    return FEEBounds, FEERanges
+
+class NormalizeFEEParams(object):
+    """Normalize the FEE Params using ranges instead of mean and std from dataset
     """
-
-    def __init__(self, metadata_FEE_param_names):
+    def __init__(self, ranges, metadata_FEE_param_names):
+        self.ranges = ranges # Ranges dictionary
         self.metadata_FEE_param_names = metadata_FEE_param_names
-        self.bounds = {}
-        # None means no bound
-        # Format [min, max]
-        # TODO: Revisit all of these values
-        self.bounds['phi'] = [0.0, torch.pi/2]
-        self.bounds['c'] = [0.0, None]
-        self.bounds['gamma'] = [0.0, None]
-        self.bounds['delta'] = [0.0, torch.pi/2]
-        self.bounds['c_a'] = [0.0, None]
-        self.bounds['alpha'] = [0.0, torch.pi/2]
-        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-        rho_buffer_deg = 2
-        self.bounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, torch.pi/2]
-        self.bounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
-        self.bounds['Q'] = [0.0, None]
-        self.bounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg]
-        # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-        beta_buffer_deg = 2
-        self.bounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, torch.pi/2]
-        # angsum = delta + rho + phi + beta
-        self.bounds['angsum'] = [0.0, torch.pi]
-        # Consider adding a normalized bounds here as well
-        # if using these bounds for normalization then that will just be [0,1] or -1,1 depending on the normalization method
-        # if using the gaussian norm then we will need to pass that through the norm function
 
+    def __call__(self, sample):
+        metadata = sample['metadata']
+        if 'metadata_processed' not in metadata:
+            raise Exception("Metadata has not been processed yet")
+        if 'FEE_params_partial' in metadata:
+            raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
+        samp = metadata['FEE_params']
+        if type(samp) is not torch.Tensor:
+            samp = torch.tensor(samp)
+        # Normalize the FEE params to lie between -1 and 1
+        for i, param_name in enumerate(self.metadata_FEE_param_names):
+            samp[i] = self.apply_normalization(samp[i], param_name)
+        
+        sample['metadata']['FEE_params'] = samp
+    
+    # Can be called independently of the __call__ method for normalizaiong of individual parameters
+    # This could include params that are not part of metadata_FEE_param_names
+    def apply_normalization(self, samp, param_name):
+        bound = self.ranges_un.ranges[param_name]
+        samp = (samp - bound[0]) / (bound[1] - bound[0])
+        return samp
 
 
 class TransformMetadata(object):
