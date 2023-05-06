@@ -372,7 +372,7 @@ class NormalizeDozerSoil(object):
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_range_normalization(samp, norm_key)
-            elif norm_key == 'gaussian':
+            elif self.FEE_metadata_norm_method == 'gaussian':
                 return self.apply_gaussian_normalization(samp, norm_key)
             else:
                 raise Exception("Invalid metadata normalization method")
@@ -457,7 +457,7 @@ class InverseNormalize(object):
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_inverse_range_normalization(samp, norm_key, param_inds)
-            elif norm_key == 'gaussian':
+            elif self.FEE_metadata_norm_method == 'gaussian':
                 return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds)
             else:
                 raise Exception("Invalid metadata normalization method")

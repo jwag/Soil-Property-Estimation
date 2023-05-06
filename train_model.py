@@ -356,8 +356,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
         FEEBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method`", "range"))
-        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method`", "range"))
+        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
+        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
         data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEBounds
@@ -473,8 +473,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'metadata_norm_method': 'range',
-        'Note': "Working about as good as before switching from range to gaussian normalization.",
+        'metadata_norm_method': 'gaussian',
+        'Note': "Debugging norm trying with bugfix. Working about as good as before switching from range to gaussian normalization. trying gaussain again",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
