@@ -226,15 +226,17 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, unknown_FEE_params, metadata_FEE_param_names, FEE_bounds):
+    def __init__(self, FEE_params_partial, metadata_FEE_param_names, FEE_bounds):
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
         super(FEE, self).__init__()
-        self.unknown_FEE_params = unknown_FEE_params
-        if 'beta' not in self.unknown_FEE_params:
-            warnings.warn('beta is not provided unknown parameter, but is required for the FEE model. Adding it to the list of unknown parameters.')
-            self.unknown_FEE_params.append('beta')
+        # Using this here isntead of passing unknown_FEE_params becaue the order may be different
+        # Just doing this to avoid the possiblity of a bug (like I already had)
+        unknown_FEE_params = [metadata_FEE_param_names[i] for i in FEE_params_partial]
+        self.FEE_params_partial = FEE_params_partial
+        if 'beta' not in unknown_FEE_params:
+            raise Exception('Beta is not a provided unknown parameter, but is required for the FEE model.')
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
         self.FEE_bounds = FEE_bounds
@@ -262,9 +264,11 @@ class FEE(nn.Module):
         # estimate (unknown_FEE_parameters) contained in (input)
         # This will error if the unknown_fee_parmams have a different length than the input
         # Must include beta though as we don't have that as part of the metadata although we could I suppose for fixed params
-        for i,param in enumerate(self.unknown_FEE_params):
+        # TODO: This is confusing and ugly. Need to fix by using dicitonaries instead
+        for i, param_ind in enumerate(self.FEE_params_partial):
+            param = self.metadata_FEE_param_names[param_ind]
             if param != 'beta':
-                fee_input[:,self.metadata_FEE_param_names.index(param)] = input[:,i]
+                fee_input[:,param_ind] = input[:,i]
             else:
                 # This should be gaurenteed to exist
                 beta = input[:,i]
@@ -388,10 +392,10 @@ class DozerSoilPropEstNet(nn.Module):
         n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
         n_unknown_fee = len(self.unknown_FEE_params)
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
-        self.FEE_params_partial.sort()
+        self.FEE_params_partial.sort() # May need to remove this so that we preserver the order that the partial params are accessed in
 
         if self.physics_infused:
-            self.FEE = FEE(self.unknown_FEE_params, self.metadata_FEE_param_names, self.FEE_bounds)
+            self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
             n_out = n_unknown_fee
         else:
             n_out = dim_out
@@ -584,15 +588,17 @@ class CuttingForceLoss(nn.Module):
         # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
         reg_loss = {}
         reg_loss_sum = 0
-        for i, param in enumerate(self.unknown_FEE_params):
-            j = self.metadata_FEE_param_names.index(param)
-            if torch.any(j != out_n['metadata']['FEE_params_partial'][:,i]):
-                raise Exception('I think something is messed up but I can\'t wrap my head around it right now')
+
+        # TODO: Make this into a function so that we don't have to do this every time and risk making a mistake
+        for i, param_ind in enumerate(out_n['metadata']['FEE_params_partial'][0]):
+            if torch.any(param_ind != out_n['metadata']['FEE_params_partial'][:,i]):
+                raise Exception('Inconsistent Partial FEE Param ordering in batch')
+            param = self.metadata_FEE_param_names[param_ind]
             reg_loss_fn =  self.FEE_regularization_losses[param]
             reg_loss[param] = torch.mean(reg_loss_fn(out_n['metadata']['FEE_params'][:,i]))
             reg_loss_sum += reg_loss[param]
         # Add the angsum regularization loss
-        angsum = 0
+        angsum_un = 0
         
         if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
             raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
@@ -600,13 +606,21 @@ class CuttingForceLoss(nn.Module):
             # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
             # Determine whether to pull FEE param from unknown or known
             if param in self.unknown_FEE_params:
-                i = self.unknown_FEE_params.index(param)
-                angsum += out_un['metadata']['FEE_params'][:,i]
+                # TODO: This is dumb and confusing. Really need to clean up
+                j = self.metadata_FEE_param_names.index(param) # The index of the param in the metadata list
+                # Want to do this i = out_un['metadata']['FEE_params_partial'][0].index(j)
+                # But pytorch tensor doesn't have an index function so I'm looping to keep the operations differentiable
+                for i in range(out_un['metadata']['FEE_params_partial'].shape[1]):
+                    if out_un['metadata']['FEE_params_partial'][0,i] == j:
+                        break
+                angsum_un += out_un['metadata']['FEE_params'][:,i]
             else:
                 i = self.metadata_FEE_param_names.index(param)
-                angsum += truth_un['metadata']['FEE_params'][:,i]
+                angsum_un += truth_un['metadata']['FEE_params'][:,i]
+        # Normalize the sum before regularization
+        angsum_n = self.normalize.apply_range_normalization(angsum_un, 'angsum')
         reg_loss_fn =  self.FEE_regularization_losses['angsum']
-        reg_loss['angsum'] = torch.mean(reg_loss_fn(angsum))
+        reg_loss['angsum'] = torch.mean(reg_loss_fn(angsum_n))
 
         #HEREREREERRERERERRERER
         #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
@@ -616,9 +630,11 @@ class CuttingForceLoss(nn.Module):
         # Then we can choose how we normalize, but use the bounds either way for the loss.
         # Issue is we need to use the normalized bounds for the loss so we need to compute that for the bounds as well.
         metrics = self.compute_metrics(out_un, truth_un)
+        # ADD the regularization loss to the metrics for logging
+        metrics.update(reg_loss)
         
         # Return loss and metrics separately. Loss is what should be used for backprop
-        loss = weighted_mse_loss
+        loss = weighted_mse_loss + reg_loss_sum
         return loss, metrics
     
     def clone_dict(self, dict):

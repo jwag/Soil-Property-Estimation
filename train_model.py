@@ -476,7 +476,7 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Testing Range normalization and parameter regularization",
+        'Note': "Fixed angsum normalziatin, Ugly fix of fEE_params_partial. Testing Range normalization and parameter regularization. Actually added reg loss to output. NO d again",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
