@@ -334,10 +334,10 @@ class NormalizeDozerSoil(object):
                     raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
                 metadata_fee_key = 'FEE_params'
                 norm_key = key + '*' + metadata_fee_key
-                sample[key][metadata_fee_key] = self.apply_range_normalization(sample[key][metadata_fee_key], norm_key)
+                sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
             elif key in self.keys:
                 norm_key = key
-                sample[key] = self.apply_gaussian_normalization(sample[key], norm_key)
+                sample[key] = self.apply_normalization(sample[key], norm_key)
             else:
                 continue
         
@@ -369,6 +369,8 @@ class NormalizeDozerSoil(object):
         return samp
     
     def apply_normalization(self, samp, norm_key):
+        # if type(samp) is not torch.Tensor:
+        #     samp = torch.tensor(samp)
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_range_normalization(samp, norm_key)
@@ -426,6 +428,8 @@ class InverseNormalize(object):
     def apply_inverse_gaussian_normalization(self, samp, norm_key, param_inds=None):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
+        if type(samp) is not torch.Tensor:
+            samp = torch.tensor(samp)
         if samp.device.type != self.mean[norm_key].device.type:
             self.mean[norm_key] = self.mean[norm_key].to(samp.device)
             self.std[norm_key] = self.std[norm_key].to(samp.device)
@@ -454,6 +458,8 @@ class InverseNormalize(object):
         return samp
     
     def apply_inverse_normalization(self, samp, norm_key, param_inds=None):
+        # if type(samp) is not torch.Tensor:
+        #     samp = torch.tensor(samp)
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_inverse_range_normalization(samp, norm_key, param_inds)

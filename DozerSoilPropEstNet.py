@@ -486,15 +486,62 @@ class DozerSoilPropEstNet(nn.Module):
         return out_dict
     
 #### Loss Functions and Metrics ####
+class ReLU_bound(nn.Module):
+    def __init__(self, lower_bound, upper_bound, weight=1.0):
+        super(ReLU_bound, self).__init__()
+        self.lower_bound = lower_bound
+        self.upper_bound = upper_bound
+        self.weight = weight
+        self.relu = nn.ReLU()
+    
+    def forward(self, x):
+        l = torch.zeros(x.shape, device=x.device)
+        if self.lower_bound is not None:
+            l += self.relu(self.lower_bound - x)*self.weight
+        if self.upper_bound is not None:
+            l += self.relu(x - self.upper_bound)*self.weight
+        return l
+
+
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self,normalize_fn, inverse_normalize_fn, FEE_bounds):
+    def __init__(self,normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
         super(CuttingForceLoss, self).__init__()
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
-        self.FEE_bounds = FEE_bounds
-        self.mse_loss = nn.MSELoss(reduction='mean')
+        self.FEE_bounds_un = FEE_bounds
+        self.metadata_FEE_param_names = metadata_FEE_param_names
+        self.unknown_FEE_params = unknown_FEE_params
+        # Get the normalized bounds for the FEE params
+        # We want to use the normalized bounds for regularization to figure out
+        # the weights fore each regularization term
+        self.FEE_bounds_n = {}
+        for param in self.FEE_bounds_un.keys():
+            p_un_min = self.FEE_bounds_un[param][0]
+            p_un_max = self.FEE_bounds_un[param][1]
+            # Can't have a tensor with None
+            if p_un_min != None:
+                # TODO: Figure out how to make this work for gaussian normalization too. This will break if gaussian normalization is used
+                p_n_min = self.normalize.apply_range_normalization(p_un_min, param)
+            else:
+                p_n_min = None
+            if p_un_max != None:
+                p_n_max = self.normalize.apply_range_normalization(p_un_max, param)
+            else:
+                p_n_max = None
+            self.FEE_bounds_n[param] = [p_n_min, p_n_max]
+
+        self.FEE_regularization_losses = {}
+        for param in self.unknown_FEE_params:
+            self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=1.0)
+        # Also add loss for angsum
+        # TODO: make angsum computed as part of output so we don't have to do it here
+        self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
+        key = 'angsum'
+        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=1.0)
+
+        self.mse_loss = nn.MSELoss(reduction='mean') # TODO: Consider switching to smooth l1 loss
         self.l1_loss = nn.L1Loss(reduction='none')
 
     def forward(self, out, target):
@@ -533,6 +580,35 @@ class CuttingForceLoss(nn.Module):
             truth_n = self.normalize(self.clone_dict(truth_un))
         
         weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).to(out_n[key].device))
+        # Compute the regularization loss for each FEE param
+        # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
+        reg_loss = {}
+        reg_loss_sum = 0
+        for i, param in enumerate(self.unknown_FEE_params):
+            j = self.metadata_FEE_param_names.index(param)
+            if torch.any(j != out_n['metadata']['FEE_params_partial'][:,i]):
+                raise Exception('I think something is messed up but I can\'t wrap my head around it right now')
+            reg_loss_fn =  self.FEE_regularization_losses[param]
+            reg_loss[param] = torch.mean(reg_loss_fn(out_n['metadata']['FEE_params'][:,i]))
+            reg_loss_sum += reg_loss[param]
+        # Add the angsum regularization loss
+        angsum = 0
+        
+        if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
+            raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
+        for param in self.angsum_keys:
+            # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
+            # Determine whether to pull FEE param from unknown or known
+            if param in self.unknown_FEE_params:
+                i = self.unknown_FEE_params.index(param)
+                angsum += out_un['metadata']['FEE_params'][:,i]
+            else:
+                i = self.metadata_FEE_param_names.index(param)
+                angsum += truth_un['metadata']['FEE_params'][:,i]
+        reg_loss_fn =  self.FEE_regularization_losses['angsum']
+        reg_loss['angsum'] = torch.mean(reg_loss_fn(angsum))
+
+        #HEREREREERRERERERRERER
         #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
         # I'm thinking that this will be connected to using these bounds for normalization instead of the ones based on data.
         # Add flag to existing normalization function to disable normalization of FEE_params

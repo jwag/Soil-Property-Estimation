@@ -364,7 +364,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform, FEE_bounds=self.FEEBounds)
+        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform,
+                                self.FEEBounds, self.metadata_transform.get_metadata_FEE_param_names(),
+                                self.hparams["unknown_FEE_params"])
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -473,8 +475,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
-        'metadata_norm_method': 'gaussian',
-        'Note': "Debugging norm trying with bugfix. Working about as good as before switching from range to gaussian normalization. trying gaussain again",
+        'metadata_norm_method': 'range',
+        'Note': "Testing Range normalization and parameter regularization",
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
