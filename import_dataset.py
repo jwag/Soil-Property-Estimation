@@ -210,7 +210,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['rho'] = [0.0, torch.pi/2] # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
-    FEERanges['d'] = [-0.3, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
+    FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
     # The 2 degree buffer is arbitrary
     beta_buffer_deg = 2
     # Not fed to the integration network, but these values will affect the regularization weighting.

@@ -324,6 +324,7 @@ class FEE(nn.Module):
         # Only use FEE model for depths that are positive
         # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
         c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
+        # TODO: Possibly add rho bound here and remove d bound.... rho could cause singularity
         # Only use FEE model when beta is in bounds
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
         # c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
@@ -543,7 +544,7 @@ class CuttingForceLoss(nn.Module):
         # TODO: make angsum computed as part of output so we don't have to do it here
         self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
         key = 'angsum'
-        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=1.0)
+        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=10.0)
 
         self.mse_loss = nn.MSELoss(reduction='mean') # TODO: Consider switching to smooth l1 loss
         self.l1_loss = nn.L1Loss(reduction='none')
@@ -583,7 +584,7 @@ class CuttingForceLoss(nn.Module):
             truth_un = {key: target_force, 'metadata': target['metadata']}
             truth_n = self.normalize(self.clone_dict(truth_un))
         
-        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 1]).to(out_n[key].device))
+        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 0.1]).to(out_n[key].device))
         # Compute the regularization loss for each FEE param
         # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
         reg_loss = {}
