@@ -179,15 +179,17 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     rho_buffer_deg = 2
-    FEEBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (90 + alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
+    FEEBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
     FEEBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEEBounds['Q'] = [0.0, None]
-    FEEBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg]
+    FEEBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     beta_buffer_deg = 2
     FEEBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+    angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
-    FEEBounds['angsum'] = [0.0, torch.pi] # Singularity at pi and 0
+    FEEBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
     # Consider adding a normalized bounds here as well
     # if using these bounds for normalization then that will just be [0,1] or -1,1 depending on the normalization method
     # if using the gaussian norm then we will need to pass that through the norm function
@@ -207,7 +209,10 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
     alpha_deg_maxmin = 10 # alpha is 0 for all of our tests, but normalizing to allow for 10 deg of variation
     FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
-    FEERanges['rho'] = [0.0, torch.pi/2] # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
+    # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+    rho_buffer_deg = 2
+    # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
+    FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
@@ -216,8 +221,9 @@ def build_FEELimits( metadata_FEE_param_names):
     # Not fed to the integration network, but these values will affect the regularization weighting.
     # TODO: May need to lower range if having issues with beta being too large
     FEERanges['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
-    FEERanges['angsum'] = [0.0, torch.pi] # No idea what range should be here, but singularity at pi and 0
+    FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'

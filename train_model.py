@@ -470,13 +470,14 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'd'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Trying weighting angsum more. adding d. trying with smaller d norm range. setting z weight to 0.1 to see if the model is able to find parameters that work for the x force."
+        'Note': "Fixed angsum reg not being added to loss. Fixed not invalidating mse for angsum. removing d from unknown, Working on limits and dealing with singularities. tightened angsum bounds, added angsum clipping in fEE, \
+        removed force predictions from loss computaiton for violations of angsum, beta, rho bounds. Set angsum weight to 10. x z loss = [1,.1]"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

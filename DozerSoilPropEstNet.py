@@ -283,6 +283,25 @@ class FEE(nn.Module):
         w = fee_input[:,self.metadata_FEE_param_names.index('w')] # tool width
         Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force per tool width
         d = fee_input[:,self.metadata_FEE_param_names.index('d')] # tool penetration depth
+        angsum = delta + rho + phi + beta
+
+        # TODO: Determine if these values should be different than the bounds
+        # The bounds may be useful for regularization and these could be for when the model is actually valid.
+        # Conditions for when the FEE model is valid
+        # Only use FEE model for depths that are positive
+        # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
+        # c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
+        # TODO: Possibly add rho bound here and remove d bound.... rho could cause singularity
+        # Only use FEE model when beta is in bounds
+        # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
+        # c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
+        # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
+        # c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1]) # Might get rid of this and just leave as regularization
+        # Possibly add a condition for F > 0 as well
+        # valid = c1 & c2 & c3
+        # valid = c1 & c3
+        # valid = c2 & c3
+        # TODO: Add back in after we get the loss working properly
 
         # Clip the values to be within the range of the model
         phi = torch.clamp(phi, min=self.FEE_bounds['phi'][0], max=self.FEE_bounds['phi'][1])
@@ -296,14 +315,14 @@ class FEE(nn.Module):
         Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
         d = torch.clamp(d, min=self.FEE_bounds['d'][0], max=self.FEE_bounds['d'][1])
         beta = torch.clamp(beta, min=self.FEE_bounds['beta'][0], max=self.FEE_bounds['beta'][1])
+        angsum = torch.clamp(angsum, min=self.FEE_bounds['angsum'][0], max=self.FEE_bounds['angsum'][1])
 
         # Clean up the math below
         def cot(x):
             return 1/torch.tan(x)
 
-        # Weight of soil wedge coeficient
-        angsum = delta + rho + phi + beta
         D = torch.sin(angsum) # Partial deominator to make the below code faster
+        # Weight of soil wedge coeficient
         N_gamma = ( (cot(rho) + cot(beta)) * torch.sin(alpha + phi + beta) ) / (2 *  D )
         # Surcharge force coeficient
         N_Q = ( torch.sin(alpha + phi + beta)) / ( D )
@@ -323,19 +342,19 @@ class FEE(nn.Module):
         # Conditions for when the FEE model is valid
         # Only use FEE model for depths that are positive
         # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
-        c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
+        # c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
         # TODO: Possibly add rho bound here and remove d bound.... rho could cause singularity
         # Only use FEE model when beta is in bounds
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
         # c2 = (beta > self.FEE_bounds['beta'][0]) & (beta < self.FEE_bounds['beta'][1])
         # Only use FEE model when the sum of the angles is between 0 and 180 degrees (avoids singularity in denominator)
-        c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1]) # Might get rid of this and just leave as regularization
+        # c3 = (angsum > self.FEE_bounds['angsum'][0]) & (angsum < self.FEE_bounds['angsum'][1]) # Might get rid of this and just leave as regularization
         # Possibly add a condition for F > 0 as well
         # valid = c1 & c2 & c3
-        valid = c1 & c3
+        # valid = c1 & c3
         # valid = c2 & c3
         # Mask out invalid values
-        F = F * valid
+        # F = F * valid
 
         # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta+alpha
@@ -505,7 +524,8 @@ class ReLU_bound(nn.Module):
             l += self.relu(self.lower_bound - x)*self.weight
         if self.upper_bound is not None:
             l += self.relu(x - self.upper_bound)*self.weight
-        return l
+        valid = (l == 0)
+        return l, valid
 
 
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
@@ -518,6 +538,12 @@ class CuttingForceLoss(nn.Module):
         self.FEE_bounds_un = FEE_bounds
         self.metadata_FEE_param_names = metadata_FEE_param_names
         self.unknown_FEE_params = unknown_FEE_params
+        # These are the parameters for which we want to invalidate the MSE Loss if their bounds are voilated
+        # This is because if these bounds are violated then that means that we are approaching a singularity of the FEE model
+        # and this singularity will break gradient descent.
+        unk_param = self.unknown_FEE_params.copy()
+        unk_param.append('angsum') # Add angsum to the list of params to invalidate if it is violated
+        self.invalidate_mse_params = list(set(unk_param).intersection(set(['angsum', 'beta', 'rho'])))
         # Get the normalized bounds for the FEE params
         # We want to use the normalized bounds for regularization to figure out
         # the weights fore each regularization term
@@ -544,13 +570,13 @@ class CuttingForceLoss(nn.Module):
         # TODO: make angsum computed as part of output so we don't have to do it here
         self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
         key = 'angsum'
-        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=10.0)
+        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=1.0)
 
         self.mse_loss = nn.MSELoss(reduction='mean') # TODO: Consider switching to smooth l1 loss
         self.l1_loss = nn.L1Loss(reduction='none')
 
     def forward(self, out, target):
-        key = 'cuttingForce'
+        loss_key = 'cuttingForce'
         # Perform the normalization/inverse normalization as needed for the loss(normalized inpts) and metrics (unnormalized inputs)
         # if out['normalized']:
         #     out_n = out
@@ -572,35 +598,38 @@ class CuttingForceLoss(nn.Module):
         # Use final measured force as the target. This is the last timestep of the sequence
         # TODO: Could make this into a function as part of the normalize/inverse normalize functions then we only have to have one function
         # and don't have to check if the data is normalized or not each time
-        target_force = target[key][:,-1,:]
+        target_force = target[loss_key][:,-1,:]
         all_normalized = torch.all(target['metadata']['normalized'])
         some_unnormalized = torch.any(torch.logical_not(target['metadata']['normalized']))
         if not all_normalized and some_unnormalized:
             raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
         elif all_normalized:
-            truth_n = {key: target_force, 'metadata': target['metadata']}
+            truth_n = {loss_key: target_force, 'metadata': target['metadata']}
             truth_un = self.inverse_normalize(self.clone_dict(truth_n))
         else:
-            truth_un = {key: target_force, 'metadata': target['metadata']}
+            truth_un = {loss_key: target_force, 'metadata': target['metadata']}
             truth_n = self.normalize(self.clone_dict(truth_un))
         
-        weighted_mse_loss = torch.mean((out_n[key] - truth_n[key]).pow(2)*torch.tensor([1, 0.1]).to(out_n[key].device))
         # Compute the regularization loss for each FEE param
         # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
         reg_loss = {}
         reg_loss_sum = 0
 
+        valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
         # TODO: Make this into a function so that we don't have to do this every time and risk making a mistake
         for i, param_ind in enumerate(out_n['metadata']['FEE_params_partial'][0]):
             if torch.any(param_ind != out_n['metadata']['FEE_params_partial'][:,i]):
                 raise Exception('Inconsistent Partial FEE Param ordering in batch')
             param = self.metadata_FEE_param_names[param_ind]
             reg_loss_fn =  self.FEE_regularization_losses[param]
-            reg_loss[param] = torch.mean(reg_loss_fn(out_n['metadata']['FEE_params'][:,i]))
+            reg_l, v = reg_loss_fn(out_n['metadata']['FEE_params'][:,i])
+            if param in self.invalidate_mse_params:
+                valid = torch.logical_and(valid, v)
+            reg_loss[param] = torch.mean(reg_l)
             reg_loss_sum += reg_loss[param]
+        
         # Add the angsum regularization loss
         angsum_un = 0
-        
         if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
             raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
         for param in self.angsum_keys:
@@ -619,9 +648,22 @@ class CuttingForceLoss(nn.Module):
                 i = self.metadata_FEE_param_names.index(param)
                 angsum_un += truth_un['metadata']['FEE_params'][:,i]
         # Normalize the sum before regularization
-        angsum_n = self.normalize.apply_range_normalization(angsum_un, 'angsum')
-        reg_loss_fn =  self.FEE_regularization_losses['angsum']
-        reg_loss['angsum'] = torch.mean(reg_loss_fn(angsum_n))
+        param = 'angsum'
+        angsum_n = self.normalize.apply_range_normalization(angsum_un, param)
+        reg_loss_fn =  self.FEE_regularization_losses[param]
+        reg_l, v = reg_loss_fn(angsum_n)
+        if param in self.invalidate_mse_params:
+                valid = torch.logical_and(valid, v)
+        valid = torch.logical_and(valid, v)
+        reg_loss[param] = torch.mean(reg_l)
+        reg_loss_sum += reg_loss[param]
+
+        valid_frac = torch.mean(valid.float())
+        if valid_frac == 0:
+            weighted_mse_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
+        else:
+            weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
+
 
         #HEREREREERRERERERRERER
         #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
@@ -631,8 +673,10 @@ class CuttingForceLoss(nn.Module):
         # Then we can choose how we normalize, but use the bounds either way for the loss.
         # Issue is we need to use the normalized bounds for the loss so we need to compute that for the bounds as well.
         metrics = self.compute_metrics(out_un, truth_un)
-        # ADD the regularization loss to the metrics for logging
+        # ADD the regularization loss and mse loss to the metrics for logging
         metrics.update(reg_loss)
+        metrics['weighted_mse_loss'] = weighted_mse_loss
+        metrics['valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop
         loss = weighted_mse_loss + reg_loss_sum
@@ -654,15 +698,15 @@ class CuttingForceLoss(nn.Module):
         return new_dict
     
     def compute_metrics(self, pred, truth):
-        key = 'cuttingForce'
-        loss_N = self.l1_loss(pred[key], truth[key])
+        loss_key = 'cuttingForce'
+        loss_N = self.l1_loss(pred[loss_key], truth[loss_key])
         # TODO: Add some variance metrics
         loss_Nx = loss_N[:,0]
         loss_Nz = loss_N[:,1]
         # Compute the magnitude and direction of the force error
         # TODO: Probably need to have the std computed across the entire batch....
         loss_N_mag = torch.sqrt(loss_Nx**2 + loss_Nz**2)
-        loss_N_mag_percent_std, loss_N_mag_percent_mean = torch.std_mean(loss_N_mag / torch.sqrt(truth[key][:,0]**2 + truth[key][:,1]**2)*100.0)
+        loss_N_mag_percent_std, loss_N_mag_percent_mean = torch.std_mean(loss_N_mag / torch.sqrt(truth[loss_key][:,0]**2 + truth[loss_key][:,1]**2)*100.0)
         loss_N_mag_std, loss_N_mag_mean = torch.std_mean(torch.sqrt(loss_Nx**2 + loss_Nz**2))
         loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
@@ -675,12 +719,6 @@ class CuttingForceLoss(nn.Module):
             'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
         
         return metrics
-    
-    # def clone_dict(self, inp):
-    #     out = {}
-    #     for key in inp.keys():
-    #         out[key] = torch.clone(inp[key])
-    #     return out
 
 
 if __name__ == "__main__":
