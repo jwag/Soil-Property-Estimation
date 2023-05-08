@@ -32,7 +32,7 @@ class FigureCallback(pl.Callback):
         self.state['val_epoch'] += 1
     
     def on_train_epoch_end(self, trainer, pl_module):
-        # self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Training')
+        # self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Train')
 
         # # free up the memory
         # pl_module.train_log_data.clear()
@@ -41,7 +41,7 @@ class FigureCallback(pl.Callback):
     def generate_plots(self, trainer, pl_module, log_data, dataset_type='Validation', n_seq=8):
         if dataset_type == 'Validation':
             prefix = 'val'
-        elif dataset_type == 'Training':
+        elif dataset_type == 'Train':
             prefix = 'train'
         elif dataset_type == 'Test':
             prefix = 'test'
@@ -64,13 +64,14 @@ class FigureCallback(pl.Callback):
             fig = self.plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
-            trainer.logger.experiment.add_figure(dataset_type+"/Actual vs Predicted Forces: Sequence {}".format(seq),
+            trainer.logger.experiment.add_figure(dataset_type+"/ForceFigs/Actual vs Predicted Forces: Sequence {}".format(seq),
                             fig,
                             global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
-            fig = self.plot_FEE_params(pl_module, input, output, seq)
-            trainer.logger.experiment.add_figure(dataset_type+"/Predicted FEE Parameters: Sequence {}".format(seq),
-                            fig,
-                            global_step=self.state[prefix+'_epoch'] )
+            if pl_module.hparams['physics_infused']:
+                fig = self.plot_FEE_params(pl_module, input, output, seq)
+                trainer.logger.experiment.add_figure(dataset_type+"/FEEFigs/Predicted FEE Parameters: Sequence {}".format(seq),
+                                fig,
+                                global_step=self.state[prefix+'_epoch'] )
     
     def on_val_batch_end(self, trainer, pl_module):
         self.state['val_batch'] += 1
@@ -167,8 +168,10 @@ class FigureCallback(pl.Callback):
                     output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
                 output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
                 input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][batch_idx],dim=0)))
-                input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
-                output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
+                if 'FEE_params' in in_metadata_keys:
+                    input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
+                if 'FEE_params' in out_metadata_keys:
+                    output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
                 if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
                     raise ValueError('Inconsistent normalization within input data chunks')
                 if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
@@ -272,9 +275,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # self.train_log_data.append(log_data)
         loss, metrics = self.loss(out_dict, batch)
 
-        self.log("Train/loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        self.log("Train/Loss/loss", loss,on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
-            self.log(f"Train/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
+            self.log(f"Train/Loss/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
     def validation_step(self, batch, batch_idx):
@@ -284,9 +287,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         log_data = {"input": batch, "output": out_dict}
         self.validation_log_data.append(log_data)
         loss, metrics = self.loss(out_dict, batch)
-        self.log("Validation/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        self.log("Validation/Loss/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
-            self.log(f"Validation/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
+            self.log(f"Validation/Loss/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
     
@@ -294,9 +297,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         out = self.forward(batch, pack=True)
         out_dict = self.model.unpack_output(out)
         loss, metrics = self.loss(out_dict, batch)
-        self.log("Test/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        self.log("Test/Loss/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
-            self.log(f"Test/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
+            self.log(f"Test/Loss/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
     # TODO: Determine if we need this method
@@ -364,14 +367,14 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.normalize_transform, self.inverse_data_transform,
+        return CuttingForceLoss(self.hparams['physics_infused'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEEBounds, self.metadata_transform.get_metadata_FEE_param_names(),
                                 self.hparams["unknown_FEE_params"])
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
             monitor=self.hparams.get(
-                "checkpoint_monitor", "Train/loss" # TODO: Review this
+                "checkpoint_monitor", "Train/Loss/loss" # TODO: Review this
             ),
             mode=self.hparams.get(
                 "checkpoint_monitor_mode", "min"
@@ -381,7 +384,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
 
         early_stop_callback = pl.callbacks.EarlyStopping(
             monitor=self.hparams.get(
-                "early_stop_monitor", "Validation/loss" # TODO: Revisit this
+                "early_stop_monitor", "Validation/Loss/loss" # TODO: Revisit this
             ),
             min_delta=self.hparams.get(
                 "early_stop_min_delta", 0.001
@@ -437,8 +440,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # "data_dir": './data/record_dataset0',
+        "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -450,9 +453,11 @@ if __name__ == '__main__':
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "early_stop_monitor": "Validation/loss",
+        "checkpoint_monitor": "Train/Loss/loss",
+        "checkpoint_monitor_mode": "min",
+        "early_stop_monitor": "Validation/Loss/loss",
         "early_stop_min_delta": 0.001,
-        "early_stop_patience": 50,
+        "early_stop_patience": 5,
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
         # Network Parameters
@@ -476,8 +481,7 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Fixed angsum reg not being added to loss. Fixed not invalidating mse for angsum. removing d from unknown, Working on limits and dealing with singularities. tightened angsum bounds, added angsum clipping in fEE, \
-        removed force predictions from loss computaiton for violations of angsum, beta, rho bounds. Set angsum weight to 10. x z loss = [1,.1]"
+        'Note': "Debug: Cleaning up logging"
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

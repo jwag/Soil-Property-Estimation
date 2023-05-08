@@ -417,6 +417,8 @@ class InverseNormalize(object):
                 else:
                     param_inds = None # Use all params
                 metadata_fee_key = 'FEE_params'
+                if metadata_fee_key not in sample[key]:
+                    continue
                 norm_key = key + '*' + metadata_fee_key
                 samp = sample[key][metadata_fee_key]
                 sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)

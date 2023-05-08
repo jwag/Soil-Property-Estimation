@@ -502,10 +502,12 @@ class DozerSoilPropEstNet(nn.Module):
     # TODO: Consider removing all pack and unpack code to clean it up
     def unpack_output(self, out):
         # If we have multiple outputs then we need to add different keys for each
-        out_dict = {'cuttingForce': out[0], 'metadata': {'normalized': torch.ones(out[0].shape[0], dtype=torch.bool, device=out[0].device)}}
         if self.physics_infused:
+            out_dict = {'cuttingForce': out[0], 'metadata': {'normalized': torch.ones(out[0].shape[0], dtype=torch.bool, device=out[0].device)}}
             out_dict['metadata']['FEE_params'] =  out[1]
             out_dict['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([out[0].shape[0], -1])
+        else:
+            out_dict = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(out.shape[0], dtype=torch.bool, device=out[0].device)}}
 
         return out_dict
     
@@ -531,59 +533,55 @@ class ReLU_bound(nn.Module):
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self,normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
+    def __init__(self, physics_infused, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
         super(CuttingForceLoss, self).__init__()
+        self.physics_infused = physics_infused
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
-        self.FEE_bounds_un = FEE_bounds
-        self.metadata_FEE_param_names = metadata_FEE_param_names
-        self.unknown_FEE_params = unknown_FEE_params
-        # These are the parameters for which we want to invalidate the MSE Loss if their bounds are voilated
-        # This is because if these bounds are violated then that means that we are approaching a singularity of the FEE model
-        # and this singularity will break gradient descent.
-        unk_param = self.unknown_FEE_params.copy()
-        unk_param.append('angsum') # Add angsum to the list of params to invalidate if it is violated
-        self.invalidate_mse_params = list(set(unk_param).intersection(set(['angsum', 'beta', 'rho'])))
-        # Get the normalized bounds for the FEE params
-        # We want to use the normalized bounds for regularization to figure out
-        # the weights fore each regularization term
-        self.FEE_bounds_n = {}
-        for param in self.FEE_bounds_un.keys():
-            p_un_min = self.FEE_bounds_un[param][0]
-            p_un_max = self.FEE_bounds_un[param][1]
-            # Can't have a tensor with None
-            if p_un_min != None:
-                # TODO: Figure out how to make this work for gaussian normalization too. This will break if gaussian normalization is used
-                p_n_min = self.normalize.apply_range_normalization(p_un_min, param)
-            else:
-                p_n_min = None
-            if p_un_max != None:
-                p_n_max = self.normalize.apply_range_normalization(p_un_max, param)
-            else:
-                p_n_max = None
-            self.FEE_bounds_n[param] = [p_n_min, p_n_max]
-
-        self.FEE_regularization_losses = {}
-        for param in self.unknown_FEE_params:
-            self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=1.0)
-        # Also add loss for angsum
-        # TODO: make angsum computed as part of output so we don't have to do it here
-        self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
-        key = 'angsum'
-        self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=1.0)
-
-        self.mse_loss = nn.MSELoss(reduction='mean') # TODO: Consider switching to smooth l1 loss
         self.l1_loss = nn.L1Loss(reduction='none')
+
+        # Build regularization terms for FEE
+        if self.physics_infused:
+            self.FEE_bounds_un = FEE_bounds
+            self.metadata_FEE_param_names = metadata_FEE_param_names
+            self.unknown_FEE_params = unknown_FEE_params
+            # These are the parameters for which we want to invalidate the MSE Loss if their bounds are voilated
+            # This is because if these bounds are violated then that means that we are approaching a singularity of the FEE model
+            # and this singularity will break gradient descent.
+            unk_param = self.unknown_FEE_params.copy()
+            unk_param.append('angsum') # Add angsum to the list of params to invalidate if it is violated
+            self.invalidate_mse_params = list(set(unk_param).intersection(set(['angsum', 'beta', 'rho'])))
+            # Get the normalized bounds for the FEE params
+            # We want to use the normalized bounds for regularization to figure out
+            # the weights fore each regularization term
+            self.FEE_bounds_n = {}
+            for param in self.FEE_bounds_un.keys():
+                p_un_min = self.FEE_bounds_un[param][0]
+                p_un_max = self.FEE_bounds_un[param][1]
+                # Can't have a tensor with None
+                if p_un_min != None:
+                    # TODO: Figure out how to make this work for gaussian normalization too. This will break if gaussian normalization is used
+                    p_n_min = self.normalize.apply_range_normalization(p_un_min, param)
+                else:
+                    p_n_min = None
+                if p_un_max != None:
+                    p_n_max = self.normalize.apply_range_normalization(p_un_max, param)
+                else:
+                    p_n_max = None
+                self.FEE_bounds_n[param] = [p_n_min, p_n_max]
+
+            self.FEE_regularization_losses = {}
+            for param in self.unknown_FEE_params:
+                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=1.0)
+            # Also add loss for angsum
+            # TODO: make angsum computed as part of output so we don't have to do it here
+            self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
+            key = 'angsum'
+            self.FEE_regularization_losses[key] = ReLU_bound(self.FEE_bounds_n[key][0], self.FEE_bounds_n[key][1], weight=1.0)
 
     def forward(self, out, target):
         loss_key = 'cuttingForce'
-        # Perform the normalization/inverse normalization as needed for the loss(normalized inpts) and metrics (unnormalized inputs)
-        # if out['normalized']:
-        #     out_n = out
-        #     out_un = self.inverse_normalize(self.clone_dict(out))
-        # else:
-        #     out_un = out
-        #     out_n = self.normalize(self.clone_dict(out))
+        # Perform the normalization/inverse normalization as needed
         all_normalized = torch.all(out['metadata']['normalized'])
         some_unnormalized = torch.any(torch.logical_not(out['metadata']['normalized']))
         if not all_normalized and some_unnormalized:
@@ -609,54 +607,59 @@ class CuttingForceLoss(nn.Module):
         else:
             truth_un = {loss_key: target_force, 'metadata': target['metadata']}
             truth_n = self.normalize(self.clone_dict(truth_un))
-        
-        # Compute the regularization loss for each FEE param
-        # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
-        reg_loss = {}
-        reg_loss_sum = 0
 
+        metrics = self.compute_metrics(out_un, truth_un)
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
-        # TODO: Make this into a function so that we don't have to do this every time and risk making a mistake
-        for i, param_ind in enumerate(out_n['metadata']['FEE_params_partial'][0]):
-            if torch.any(param_ind != out_n['metadata']['FEE_params_partial'][:,i]):
-                raise Exception('Inconsistent Partial FEE Param ordering in batch')
-            param = self.metadata_FEE_param_names[param_ind]
+        reg_loss_sum = 0
+        if self.physics_infused:
+            # Compute the regularization loss for each FEE param
+            # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
+            reg_loss = {}
+
+            # TODO: Make this into a function so that we don't have to do this every time and risk making a mistake
+            for i, param_ind in enumerate(out_n['metadata']['FEE_params_partial'][0]):
+                if torch.any(param_ind != out_n['metadata']['FEE_params_partial'][:,i]):
+                    raise Exception('Inconsistent Partial FEE Param ordering in batch')
+                param = self.metadata_FEE_param_names[param_ind]
+                reg_loss_fn =  self.FEE_regularization_losses[param]
+                reg_l, v = reg_loss_fn(out_n['metadata']['FEE_params'][:,i])
+                if param in self.invalidate_mse_params:
+                    valid = torch.logical_and(valid, v)
+                reg_loss['FEE/'+param] = torch.mean(reg_l)
+                reg_loss_sum += reg_loss['FEE/'+param]
+            
+            # Add the angsum regularization loss
+            angsum_un = 0
+            if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
+                raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
+            for param in self.angsum_keys:
+                # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
+                # Determine whether to pull FEE param from unknown or known
+                if param in self.unknown_FEE_params:
+                    # TODO: This is dumb and confusing. Really need to clean up
+                    j = self.metadata_FEE_param_names.index(param) # The index of the param in the metadata list
+                    # Want to do this i = out_un['metadata']['FEE_params_partial'][0].index(j)
+                    # But pytorch tensor doesn't have an index function so I'm looping to keep the operations differentiable
+                    for i in range(out_un['metadata']['FEE_params_partial'].shape[1]):
+                        if out_un['metadata']['FEE_params_partial'][0,i] == j:
+                            break
+                    angsum_un += out_un['metadata']['FEE_params'][:,i]
+                else:
+                    i = self.metadata_FEE_param_names.index(param)
+                    angsum_un += truth_un['metadata']['FEE_params'][:,i]
+            # Normalize the sum before regularization
+            param = 'angsum'
+            angsum_n = self.normalize.apply_range_normalization(angsum_un, param)
             reg_loss_fn =  self.FEE_regularization_losses[param]
-            reg_l, v = reg_loss_fn(out_n['metadata']['FEE_params'][:,i])
+            reg_l, v = reg_loss_fn(angsum_n)
             if param in self.invalidate_mse_params:
-                valid = torch.logical_and(valid, v)
-            reg_loss[param] = torch.mean(reg_l)
-            reg_loss_sum += reg_loss[param]
-        
-        # Add the angsum regularization loss
-        angsum_un = 0
-        if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
-            raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
-        for param in self.angsum_keys:
-            # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
-            # Determine whether to pull FEE param from unknown or known
-            if param in self.unknown_FEE_params:
-                # TODO: This is dumb and confusing. Really need to clean up
-                j = self.metadata_FEE_param_names.index(param) # The index of the param in the metadata list
-                # Want to do this i = out_un['metadata']['FEE_params_partial'][0].index(j)
-                # But pytorch tensor doesn't have an index function so I'm looping to keep the operations differentiable
-                for i in range(out_un['metadata']['FEE_params_partial'].shape[1]):
-                    if out_un['metadata']['FEE_params_partial'][0,i] == j:
-                        break
-                angsum_un += out_un['metadata']['FEE_params'][:,i]
-            else:
-                i = self.metadata_FEE_param_names.index(param)
-                angsum_un += truth_un['metadata']['FEE_params'][:,i]
-        # Normalize the sum before regularization
-        param = 'angsum'
-        angsum_n = self.normalize.apply_range_normalization(angsum_un, param)
-        reg_loss_fn =  self.FEE_regularization_losses[param]
-        reg_l, v = reg_loss_fn(angsum_n)
-        if param in self.invalidate_mse_params:
-                valid = torch.logical_and(valid, v)
-        valid = torch.logical_and(valid, v)
-        reg_loss[param] = torch.mean(reg_l)
-        reg_loss_sum += reg_loss[param]
+                    valid = torch.logical_and(valid, v)
+            valid = torch.logical_and(valid, v)
+            reg_loss['FEE/'+param] = torch.mean(reg_l)
+            reg_loss_sum += reg_loss['FEE/'+param]
+
+            # ADD the regularization loss and mse loss to the metrics for logging
+            metrics.update(reg_loss)
 
         valid_frac = torch.mean(valid.float())
         if valid_frac == 0:
@@ -664,19 +667,8 @@ class CuttingForceLoss(nn.Module):
         else:
             weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
 
-
-        #HEREREREERRERERERRERER
-        #TODO: Resume here! Need to add the fEE param loss. Will have to modify bounds to also have normalized bounds
-        # I'm thinking that this will be connected to using these bounds for normalization instead of the ones based on data.
-        # Add flag to existing normalization function to disable normalization of FEE_params
-        # Then chain the new bounds transform together with the existing normalization transform
-        # Then we can choose how we normalize, but use the bounds either way for the loss.
-        # Issue is we need to use the normalized bounds for the loss so we need to compute that for the bounds as well.
-        metrics = self.compute_metrics(out_un, truth_un)
-        # ADD the regularization loss and mse loss to the metrics for logging
-        metrics.update(reg_loss)
-        metrics['weighted_mse_loss'] = weighted_mse_loss
-        metrics['valid_frac'] = valid_frac
+        metrics['FEE/weighted_mse'] = weighted_mse_loss
+        metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop
         loss = weighted_mse_loss + reg_loss_sum
@@ -712,11 +704,17 @@ class CuttingForceLoss(nn.Module):
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
         loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
 
-        metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
-            'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
-            'loss_Nx_std': loss_Nx_std, 'loss_Nx_mean': loss_Nx_mean,
-            'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
-            'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
+        # metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
+        #     'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
+        #     'loss_Nx_std': loss_Nx_std, 'loss_Nx_mean': loss_Nx_mean,
+        #     'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
+        #     'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
+
+        metrics =  {'N_mag_mean': loss_N_mag_mean,
+            'N_dir_mean': loss_N_dir_mean,
+            'Nx_mean': loss_Nx_mean,
+            'Nz_mean': loss_Nz_mean,
+            'N_mag_percent_mean': loss_N_mag_percent_mean}
         
         return metrics
 
