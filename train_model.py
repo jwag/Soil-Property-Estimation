@@ -490,7 +490,7 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Debug diff_d. Running again with physics enabled. Getting some baselines."
+        'Note': "diff_d relu reg only (no mse). Also increasing reg weight for all invalidate mse params. Hope is to get params to be valid more quickly. Running again with physics enabled. Getting some baselines."
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()
