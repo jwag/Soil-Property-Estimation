@@ -152,6 +152,9 @@ def batch_std_mean(loader, metadata_FEE_param_names):
             beta_ind = metadata_FEE_param_names.index('beta')
             mean[key][beta_ind] = (0.0 - torch.pi/2)/2
             std[key][beta_ind] = 0.25
+            diff_d_ind = metadata_FEE_param_names.index('diff_d')
+            mean[key][diff_d_ind] = 0.0
+            std[key][diff_d_ind] = 0.05
 
         # Possibly remove this conversion...
         # mean[key] = mean[key].detach().numpy().astype(np.float32)
@@ -190,9 +193,8 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEEBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
-    # Consider adding a normalized bounds here as well
-    # if using these bounds for normalization then that will just be [0,1] or -1,1 depending on the normalization method
-    # if using the gaussian norm then we will need to pass that through the norm function
+    allowed_diff_d_ = 0.1 # 10 cm
+    FEEBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
     # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params
     # prior to feeding to the integration network to help training stability. Many of these values are the same as the FEEBounds,
@@ -224,6 +226,8 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
+    allowed_diff_d_ = 0.1 # 10 cm
+    FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'
@@ -250,7 +254,7 @@ class TransformMetadata(object):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd', 'beta']
+                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d']
 
     def __call__(self, data):
         metadata = data['metadata']
@@ -280,6 +284,8 @@ class TransformMetadata(object):
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = None
+
 
         # Set metadata_processed to true
         metadata[key] = True

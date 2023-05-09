@@ -110,11 +110,20 @@ class FigureCallback(pl.Callback):
         fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
         for i, param_name in enumerate(unknown_FEE_params):
             if param_name != 'beta': # We don't have an actual ground truth beta
-                j = metadata_FEE_param_names.index(param_name)
+                if param_name == 'diff_d':
+                    j = metadata_FEE_param_names.index('d')
+                else:
+                    j = metadata_FEE_param_names.index(param_name)
                 # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
                 axs[i].plot(pred_step, params[:,j], label='Psuedo-Truth', color='g')
-            axs[i].plot(pred_step, est_params[:,i], label='Estimated', color='b')
-            axs[i].set_ylabel(param_name)
+            if param_name == 'diff_d':
+                est_val = est_params[:,i] + params[:,metadata_FEE_param_names.index('d')]
+                ylabel = 'd'
+            else:
+                est_val = est_params[:,i]
+                ylabel = param_name
+            axs[i].plot(pred_step, est_val, label='Estimated', color='b')
+            axs[i].set_ylabel(ylabel)
             axs[-1].set_xlabel('Step')
         fig.set_size_inches(8, 6)
         return fig
@@ -440,8 +449,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        # "data_dir": './data/record_dataset0',
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -457,7 +466,7 @@ if __name__ == '__main__':
         "checkpoint_monitor_mode": "min",
         "early_stop_monitor": "Validation/Loss/loss",
         "early_stop_min_delta": 0.001,
-        "early_stop_patience": 5,
+        "early_stop_patience": 50,
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
         # Network Parameters
@@ -475,13 +484,13 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Debug: Cleaning up logging"
+        'Note': "Debug diff_d. Running again with physics enabled. Getting some baselines."
     }
     dz = DozerSoilPropEstModel(hparams)
     dz.fit()

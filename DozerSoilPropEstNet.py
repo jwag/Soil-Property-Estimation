@@ -282,7 +282,8 @@ class FEE(nn.Module):
         rho = fee_input[:,self.metadata_FEE_param_names.index('rho')] # tool/soil angle
         w = fee_input[:,self.metadata_FEE_param_names.index('w')] # tool width
         Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force per tool width
-        d = fee_input[:,self.metadata_FEE_param_names.index('d')] # tool penetration depth
+        diff_d = fee_input[:,self.metadata_FEE_param_names.index('diff_d')] # tool penetration depth
+        d = fee_input[:,self.metadata_FEE_param_names.index('d')] + diff_d # tool penetration depth
         angsum = delta + rho + phi + beta
 
         # TODO: Determine if these values should be different than the bounds
@@ -313,6 +314,8 @@ class FEE(nn.Module):
         rho = torch.clamp(rho, min=self.FEE_bounds['rho'][0], max=self.FEE_bounds['rho'][1])
         w = torch.clamp(w, min=self.FEE_bounds['w'][0], max=self.FEE_bounds['w'][1])
         Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
+        # Don't clamp diff_d just clamp d
+        # diff_d = torch.clamp(diff_d, min=self.FEE_bounds['diff_d'][0], max=self.FEE_bounds['diff_d'][1])
         d = torch.clamp(d, min=self.FEE_bounds['d'][0], max=self.FEE_bounds['d'][1])
         beta = torch.clamp(beta, min=self.FEE_bounds['beta'][0], max=self.FEE_bounds['beta'][1])
         angsum = torch.clamp(angsum, min=self.FEE_bounds['angsum'][0], max=self.FEE_bounds['angsum'][1])
@@ -542,6 +545,8 @@ class CuttingForceLoss(nn.Module):
 
         # Build regularization terms for FEE
         if self.physics_infused:
+            if 'd' in unknown_FEE_params and 'diff_d' in unknown_FEE_params:
+                raise Exception('Both d and diff_d are provided as unknown parameters, but only one can be used.')
             self.FEE_bounds_un = FEE_bounds
             self.metadata_FEE_param_names = metadata_FEE_param_names
             self.unknown_FEE_params = unknown_FEE_params
@@ -573,6 +578,10 @@ class CuttingForceLoss(nn.Module):
             self.FEE_regularization_losses = {}
             for param in self.unknown_FEE_params:
                 self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=1.0)
+                # If we are estimating diff_d we want to add regularization for d as well
+                if param == 'diff_d':
+                    self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=1.0)
+
             # Also add loss for angsum
             # TODO: make angsum computed as part of output so we don't have to do it here
             self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
@@ -627,6 +636,18 @@ class CuttingForceLoss(nn.Module):
                     valid = torch.logical_and(valid, v)
                 reg_loss['FEE/'+param] = torch.mean(reg_l)
                 reg_loss_sum += reg_loss['FEE/'+param]
+                # Add in d regularization if we are estimating diff_d
+                if param == 'diff_d':
+                    reg_loss_fn =  self.FEE_regularization_losses['d']
+                    j = self.metadata_FEE_param_names.index('d')
+                    # Add in normalized space then normalize using d's normalization
+                    d_un = out_un['metadata']['FEE_params'][:,i] + truth_un['metadata']['FEE_params'][:,j]
+                    d_n = self.normalize.apply_range_normalization(d_un, 'd')
+                    reg_l, v = reg_loss_fn(d_n)
+                    if 'd' in self.invalidate_mse_params:
+                        valid = torch.logical_and(valid, v)
+                    reg_loss['FEE/d'] = torch.mean(reg_l)
+                    reg_loss_sum += reg_loss['FEE/d']
             
             # Add the angsum regularization loss
             angsum_un = 0
