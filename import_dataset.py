@@ -59,6 +59,99 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
 
     return train_dataset, val_dataset, test_dataset
 
+# Combine data together that was originally part of the same sequence
+# This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
+# although this is not strictly necessary
+def unchunk_data(data):
+    inputs = data[0]['input']
+    outputs = data[0]['output']
+    current_seq= inputs['metadata']['filename'][0]
+    current_chunk = inputs['metadata']['chunk'][0]-1
+    in_keys = list(inputs.keys())
+    del in_keys[in_keys.index('metadata')]
+    out_keys = list(outputs.keys())
+    del out_keys[out_keys.index('metadata')]
+    in_metadata_keys = list(inputs['metadata'].keys())
+    out_metadata_keys = list(outputs['metadata'].keys())
+    input_new = [{}]
+    output_new = [{}]
+
+    # For cleaning up the logic below
+    # will insert a sample from input and output into the new sequence
+    # Modifies input_new and output_new in place
+    def add_sample(input, output, batch_idx):
+        add_seq_len = len(input[in_keys[0]][batch_idx])
+        if input_new[-1] == {}: # This is the first sample in the sequence
+            for key in in_keys:
+                input_new[-1][key] = input[key][batch_idx]
+            for key in out_keys:
+                output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
+            output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
+            input_new[-1]['metadata'] = {}
+            for key in in_metadata_keys:
+                inp = input['metadata'][key][batch_idx]
+                if key == 'chunk' or key =='FEE_params':
+                    inp = torch.unsqueeze(inp,dim=0)
+                input_new[-1]['metadata'][key] = inp
+            output_new[-1]['metadata'] = {}
+            for key in out_metadata_keys:
+                out = output['metadata'][key][batch_idx]
+                if key == 'chunk' or key == 'FEE_params':
+                    out = torch.unsqueeze(out,dim=0)
+                output_new[-1]['metadata'][key] = out
+        else:
+            for key in in_keys:
+                input_new[-1][key] = torch.cat((input_new[-1][key], input[key][batch_idx]))
+            for key in out_keys:
+                # Output format is (batch, features) not (batch, seq, features) so need to use unsqueeze before cat
+                output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
+            output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
+            input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][batch_idx],dim=0)))
+            if 'FEE_params' in in_metadata_keys:
+                input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
+            if 'FEE_params' in out_metadata_keys:
+                output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
+            if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
+                raise ValueError('Inconsistent normalization within input data chunks')
+            if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
+                raise ValueError('Inconsistent normalization within output data chunks')
+            
+        # TODO: Also give output chunk here. Maybe need to add this in the pack function and in the concatenation above
+        # output_new[-1]['metadata']['chunk'] = input_new[-1]['metadata']['chunk']
+    
+
+    print_update = 0.0
+    N_batch = len(data)
+    for b, batch in enumerate(data): # loop through batches
+        input = batch['input']
+        output = batch['output']
+        completion_percent = b/N_batch
+        if completion_percent >= print_update:
+            print_update += 0.1
+            print("Unchunked Batch: {}/{} = {}%".format(b, N_batch, completion_percent*100))
+        N = len(input['position'])
+        for i in range(N): # loop through samples in batch
+            # This is the next element in the sequence
+            next_chunk = input['metadata']['chunk'][i]
+            next_seq = input['metadata']['filename'][i]
+            if next_seq == current_seq and next_chunk == current_chunk+1:
+                # This is the next chunk or first chunk in the sequence
+                # Add the data to the current sequence
+                pass
+            elif next_chunk > current_chunk+1:
+                warnings.warn('Data is not sampled sequentially! Turn off shuffle in the dataloader')
+                # Starting new seqeunce for this new chunk enven though it doesn't start at 0
+                input_new.append({})
+                output_new.append({})
+            else:
+                # This is a new sequence
+                input_new.append({})
+                output_new.append({})
+            add_sample(input, output, i)
+            current_chunk = next_chunk
+            current_seq = next_seq
+    return {'input':input_new, 'output':output_new}
+
 def std_mean(loader):
     data = next(iter(loader))
     # Data is a dictionary of numpy arrays

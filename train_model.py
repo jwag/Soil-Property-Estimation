@@ -8,13 +8,63 @@ import lightning.pytorch as pl
 from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 import numpy as np
-from import_dataset import create_splits, batch_std_mean, build_FEELimits, \
+from import_dataset import create_splits, unchunk_data, batch_std_mean, build_FEELimits, \
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
                                         TransformMetadata
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
+
+def plot_prediction(input, output, seq):
+    f = input['cuttingForce'].detach().cpu()
+    f_pred = output['cuttingForce'].detach().cpu()
+    f_pred_step = output['step'].detach().cpu()
+    # s = input['surchargeForce']
+    # simFEE = input['FEEForce']
+    f_fig = plt.figure()
+    f_ax = f_fig.gca()
+    f_ax.plot(f[:,0],'-r', label='X Force')
+    f_ax.plot(f[:,1],'-b', label='Z Force')
+    f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
+    f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
+    # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+    # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
+    # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
+    f_ax.legend()
+    plt.title("Actual vs Predicted Forces: Sequence {}".format(seq))
+    f_fig.set_size_inches(8, 6)
+    return f_fig
+
+def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params):
+    params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
+    est_params = output['metadata']['FEE_params'].detach().cpu()
+    pred_step = output['step'].detach().cpu()
+    # Create figure with subplot for each parameter
+    fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
+    fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
+    for i, param_name in enumerate(unknown_FEE_params):
+        if param_name != 'beta': # We don't have an actual ground truth beta
+            if param_name == 'diff_d':
+                j = metadata_FEE_param_names.index('d')
+            else:
+                j = metadata_FEE_param_names.index(param_name)
+            # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
+            axs[i].plot(pred_step, params[:,j], label='Psuedo-Truth', color='g')
+        if param_name == 'diff_d':
+            est_val = est_params[:,i] + params[:,metadata_FEE_param_names.index('d')]
+            ylabel = 'd'
+        else:
+            est_val = est_params[:,i]
+            ylabel = param_name
+        axs[i].plot(pred_step, est_val, label='Estimated', color='b')
+        axs[i].set_ylabel(ylabel)
+        axs[-1].set_xlabel('Step')
+    fig.set_size_inches(8, 6)
+    return fig
+
+
+
 
 # Callback for producing graphs of the predicted models 
 class FigureCallback(pl.Callback):
@@ -61,14 +111,14 @@ class FigureCallback(pl.Callback):
             else:
                 output = log_data['output'][seq]
             
-            fig = self.plot_prediction(input, output, seq)
+            fig = plot_prediction(input, output, seq)
             # ...log a Matplotlib Figure showing the model's predictions on a
             # random mini-batch
             trainer.logger.experiment.add_figure(dataset_type+"/ForceFigs/Actual vs Predicted Forces: Sequence {}".format(seq),
                             fig,
                             global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
             if pl_module.hparams['physics_infused']:
-                fig = self.plot_FEE_params(pl_module, input, output, seq)
+                fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'])
                 trainer.logger.experiment.add_figure(dataset_type+"/FEEFigs/Predicted FEE Parameters: Sequence {}".format(seq),
                                 fig,
                                 global_step=self.state[prefix+'_epoch'] )
@@ -78,141 +128,6 @@ class FigureCallback(pl.Callback):
     
     def on_val_batch_end(self, trainer, pl_module):
         self.state['train_batch'] += 1
-
-    def plot_prediction(self, input, output, seq):
-        f = input['cuttingForce'].detach().cpu()
-        f_pred = output['cuttingForce'].detach().cpu()
-        f_pred_step = output['step'].detach().cpu()
-        # s = input['surchargeForce']
-        # simFEE = input['FEEForce']
-        f_fig = plt.figure()
-        f_ax = f_fig.gca()
-        f_ax.plot(f[:,0],'-r', label='X Force')
-        f_ax.plot(f[:,1],'-b', label='Z Force')
-        f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
-        f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
-        # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
-        # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
-        # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
-        f_ax.legend()
-        plt.title("Actual vs Predicted Forces: Sequence {}".format(seq))
-        f_fig.set_size_inches(8, 6)
-        return f_fig
-    
-    def plot_FEE_params(self, plmodule, input, output, seq):
-        metadata_FEE_param_names = plmodule.model.metadata_FEE_param_names
-        params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
-        unknown_FEE_params = plmodule.hparams['unknown_FEE_params']
-        est_params = output['metadata']['FEE_params'].detach().cpu()
-        pred_step = output['step'].detach().cpu()
-        # Create figure with subplot for each parameter
-        fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
-        fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
-        for i, param_name in enumerate(unknown_FEE_params):
-            if param_name != 'beta': # We don't have an actual ground truth beta
-                if param_name == 'diff_d':
-                    j = metadata_FEE_param_names.index('d')
-                else:
-                    j = metadata_FEE_param_names.index(param_name)
-                # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
-                axs[i].plot(pred_step, params[:,j], label='Psuedo-Truth', color='g')
-            if param_name == 'diff_d':
-                est_val = est_params[:,i] + params[:,metadata_FEE_param_names.index('d')]
-                ylabel = 'd'
-            else:
-                est_val = est_params[:,i]
-                ylabel = param_name
-            axs[i].plot(pred_step, est_val, label='Estimated', color='b')
-            axs[i].set_ylabel(ylabel)
-            axs[-1].set_xlabel('Step')
-        fig.set_size_inches(8, 6)
-        return fig
-        
-    
-    # Combine data together that was originally part of the same sequence
-    # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
-    # although this is not strictly necessary
-    def unchunk_data(self, data):
-        inputs = data[0]['input']
-        outputs = data[0]['output']
-        current_seq= inputs['metadata']['filename'][0]
-        current_chunk = inputs['metadata']['chunk'][0]-1
-        in_keys = list(inputs.keys())
-        del in_keys[in_keys.index('metadata')]
-        out_keys = list(outputs.keys())
-        del out_keys[out_keys.index('metadata')]
-        in_metadata_keys = list(inputs['metadata'].keys())
-        out_metadata_keys = list(outputs['metadata'].keys())
-        input_new = [{}]
-        output_new = [{}]
-
-        # For cleaning up the logic below
-        # will insert a sample from input and output into the new sequence
-        # Modifies input_new and output_new in place
-        def add_sample(input, output, batch_idx):
-            add_seq_len = len(input[in_keys[0]][batch_idx])
-            if input_new[-1] == {}: # This is the first sample in the sequence
-                for key in in_keys:
-                    input_new[-1][key] = input[key][batch_idx]
-                for key in out_keys:
-                    output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
-                output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
-                input_new[-1]['metadata'] = {}
-                for key in in_metadata_keys:
-                    inp = input['metadata'][key][batch_idx]
-                    if key == 'chunk' or key =='FEE_params':
-                        inp = torch.unsqueeze(inp,dim=0)
-                    input_new[-1]['metadata'][key] = inp
-                output_new[-1]['metadata'] = {}
-                for key in out_metadata_keys:
-                    out = output['metadata'][key][batch_idx]
-                    if key == 'chunk' or key == 'FEE_params':
-                        out = torch.unsqueeze(out,dim=0)
-                    output_new[-1]['metadata'][key] = out
-            else:
-                for key in in_keys:
-                    input_new[-1][key] = torch.cat((input_new[-1][key], input[key][batch_idx]))
-                for key in out_keys:
-                    # Output format is (batch, features) not (batch, seq, features) so need to use unsqueeze before cat
-                    output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
-                output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
-                input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][batch_idx],dim=0)))
-                if 'FEE_params' in in_metadata_keys:
-                    input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
-                if 'FEE_params' in out_metadata_keys:
-                    output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
-                if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
-                    raise ValueError('Inconsistent normalization within input data chunks')
-                if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
-                    raise ValueError('Inconsistent normalization within output data chunks')
-                
-            # TODO: Also give output chunk here. Maybe need to add this in the pack function and in the concatenation above
-            # output_new[-1]['metadata']['chunk'] = input_new[-1]['metadata']['chunk']
-        
-        for batch in data: # loop through batches
-            input = batch['input']
-            output = batch['output']
-            for i in range(len(input['position'])): # loop through samples in batch
-                # This is the next element in the sequence
-                next_chunk = input['metadata']['chunk'][i]
-                next_seq = input['metadata']['filename'][i]
-                if next_seq == current_seq and next_chunk == current_chunk+1:
-                    # This is the next chunk or first chunk in the sequence
-                    # Add the data to the current sequence
-                    pass
-                elif next_chunk > current_chunk+1:
-                    warnings.warn('Data is not sampled sequentially! Turn off shuffle in the dataloader')
-                    # Starting new seqeunce for this new chunk enven though it doesn't start at 0
-                    input_new.append({})
-                    output_new.append({})
-                else:
-                    # This is a new sequence
-                    input_new.append({})
-                    output_new.append({})
-                add_sample(input, output, i)
-                current_chunk = next_chunk
-                current_seq = next_seq
-        return {'input':input_new, 'output':output_new}
     
     def load_state_dict(self, state_dict):
         self.state.update(state_dict)
@@ -223,12 +138,13 @@ class FigureCallback(pl.Callback):
 
 # define the LightningModule
 class DozerSoilPropEstModel(pl.LightningModule):
-    def __init__(self, hparams):
+    def __init__(self, hparams, **kwargs):
+        for override_hparam in kwargs.keys():
+            hparams[override_hparam] = kwargs[override_hparam]
         for data_key in ["data_dir", "feat_keys"]:
             if data_key not in hparams.keys():
-                raise KeyError(
-                    f"{data_key} is a required hparam in this model"
-                )
+                raise KeyError(f"{data_key} is a required hparam in this model" )
+        
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
@@ -244,7 +160,6 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.FEEBounds = transforms[5]
 
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
-        self.trainer_params = self._get_trainer_params()
         self.model = self._build_model()
         self.loss = self._build_loss()
         self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but forward function needs debugged to deal with tuple input and the pack arg
@@ -260,8 +175,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
             input = self.model.pack(input)
         return self.model.forward(input)
 
-    def train_dataloader(self):
-        return DataLoader(self.train_data, shuffle=True,
+    def train_dataloader(self, shuffle=True):
+        return DataLoader(self.train_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
@@ -311,6 +226,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
             self.log(f"Test/Loss/{key}", metrics[key], on_step=True, on_epoch=True, prog_bar=False, logger=True)
         return loss
     
+    def predict_step(self, batch, batch_idx):
+        out = self.forward(batch, pack=True)
+        out_dict = self.model.unpack_output(out)
+        pred = {"input": batch, "output": out_dict}
+        return pred
+    
     # TODO: Determine if we need this method
     # def validation_epoch_end(self, outputs):
     #     avg_loss = torch.stack(
@@ -332,17 +253,13 @@ class DozerSoilPropEstModel(pl.LightningModule):
     ## Convenience Methods ##
     def fit(self):
         self._set_seed(self.hparams.get("random_state", 42))
-        self.trainer = pl.Trainer(**self.trainer_params)
+        self._build_trainer()
         # self.logger.log_graph(self)
         self.trainer.fit(self)
 
     def test(self):
         self._set_seed(self.hparams.get("random_state", 42))
-        # Try catch block to determine if the trainer is already defined
-        try:
-            hasattr(self, 'trainer')
-        except:
-            self.trainer = pl.Trainer(**self.trainer_params)
+        self._build_trainer()
         self.trainer.test(self)
 
     def _set_seed(self, seed):
@@ -379,6 +296,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return CuttingForceLoss(self.hparams['physics_infused'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEEBounds, self.metadata_transform.get_metadata_FEE_param_names(),
                                 self.hparams["unknown_FEE_params"])
+
+    def _build_trainer(self):
+        # Try catch block to determine if the trainer is already defined
+        try:
+            hasattr(self, 'trainer')
+        except:
+            self.trainer_params = self._get_trainer_params()
+            self.trainer = pl.Trainer(**self.trainer_params)
+        
     
     def _get_trainer_params(self):
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
@@ -407,15 +333,21 @@ class DozerSoilPropEstModel(pl.LightningModule):
         model_summary_callback = pl.callbacks.ModelSummary(max_depth=-1)
         # device_stats_callback = pl.callbacks.DeviceStatsMonitor()
         # TODO: Add profiler later when optimizing: https://lightning.ai/docs/pytorch/stable/tuning/profiler_basic.html
-        tb_logger = pl_loggers.TensorBoardLogger(save_dir="./",log_graph=True)
         fig_callback = FigureCallback()
+        if not self.hparams.get("disable_logging", False):
+            logger = pl_loggers.TensorBoardLogger(save_dir="./",log_graph=True)
+            callbacks = [checkpoint_callback, early_stop_callback, model_summary_callback, fig_callback]
+        else:
+            logger = False
+            callbacks = [model_summary_callback]
+
 
         trainer_params = {
-            "callbacks": [checkpoint_callback, early_stop_callback, model_summary_callback, fig_callback],
+            "callbacks": callbacks,
             "accumulate_grad_batches": self.hparams.get(
                 "accumulate_grad_batches", 1
             ),
-            "logger": tb_logger,
+            "logger": logger,
             "log_every_n_steps": self.hparams.get("log_every_n_steps", 50),
             "devices": self.hparams.get("devices", "auto"),
             "accelerator": self.hparams.get("accelerator", "auto"),
@@ -449,8 +381,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # "data_dir": './data/record_dataset0',
+        "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -462,6 +394,8 @@ if __name__ == '__main__':
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
+        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss
+        "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/loss",
         "checkpoint_monitor_mode": "min",
         "early_stop_monitor": "Validation/Loss/loss",
@@ -492,10 +426,65 @@ if __name__ == '__main__':
         'metadata_norm_method': 'range',
         'Note': "diff_d relu reg only (no mse). Also increasing reg weight for all invalidate mse params. Hope is to get params to be valid more quickly. Running again with physics enabled. Getting some baselines."
     }
-    dz = DozerSoilPropEstModel(hparams)
-    dz.fit()
 
-    # checkpoint_path = "./lightning_logs/version_0/checkpoints/epoch=12-step=4134.ckpt"
+    task = ['eval'] # ['train', 'test', 'eval']
+    checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt"
+
+    dz = None
+
+    if 'train' in task:
+        dz = DozerSoilPropEstModel(hparams)
+        dz.fit()
+        # For restoring full training....
+        # model = LitModel()
+        # trainer = Trainer()
+
+        # # automatically restores model, epoch, step, LR schedulers, etc...
+        # trainer.fit(model, ckpt_path="some/path/to/my_checkpoint.ckpt")
+    
+    if 'test' in task:
+        if dz is None:
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path)
+        with torch.no_grad():
+            dz.test()
+
+    if 'eval' in task:
+        if dz is None:
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=hparams['data_dir'], disable_logging=False) # Loading data_dir instead for debugging
+        dz.eval() # Turns off dropout and layer norm I think...
+        # dz._build_trainer()
+        # trainer = dz.trainer
+        trainer = pl.Trainer(logger=False)
+        train_dataloader = dz.train_dataloader(shuffle=False)
+        with torch.no_grad():
+            train_preds = trainer.predict(dz, train_dataloader)
+            # chunk_len = 0
+            # for batch in train_preds:
+            #     chunk_len += len(batch['input']['position'])
+            # print("N batches: {}".format(len(train_preds)))
+            # print("chunked length: {}".format(chunk_len))
+            train_preds = unchunk_data(train_preds)
+            # print("unchunked length: {}".format(len(train_preds['input'])))
+            # print("debug")
+            for seq in range(len(train_preds['input'])):
+                # renormalize the data
+                if train_preds['input'][seq]['metadata']['normalized']:
+                    input = dz.inverse_data_transform(train_preds['input'][seq])
+                else:
+                    input = train_preds['input'][seq]
+                if train_preds['output'][seq]['metadata']['normalized']:
+                    output = dz.inverse_normalize_transform(train_preds['output'][seq])
+                else:
+                    output = train_preds['output'][seq]
+
+                plot_prediction(input, output, seq)
+                plot_FEE_params(input, output, seq, dz.model.metadata_FEE_param_names, dz.hparams['unknown_FEE_params'])
+                plt.show()
+                print("debug")
+
+        
+
+
     # dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path)
     # test = 1
     # dz.test()
