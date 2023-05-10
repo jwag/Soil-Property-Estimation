@@ -13,7 +13,7 @@ from import_dataset import create_splits, unchunk_data, batch_std_mean, build_FE
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
                                         TransformMetadata
-from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
+from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
 import warnings
 
 def plot_prediction(input, output, seq):
@@ -153,11 +153,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Annoying long number of return args. IDK if this is the best way to make this clean
         transforms = self._build_transforms(train)
         self.metadata_transform = transforms[0]
-        self.data_transform = transforms[1]
-        self.inverse_data_transform = transforms[2]
-        self.normalize_transform = transforms[3]
-        self.inverse_normalize_transform = transforms[4]
-        self.FEEBounds = transforms[5]
+        self.metadata_FEE_param_names = transforms[1]
+        self.data_transform = transforms[2]
+        self.inverse_data_transform = transforms[3]
+        self.normalize_transform = transforms[4]
+        self.inverse_normalize_transform = transforms[5]
+        self.FEEBounds = transforms[6]
 
         self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
         self.model = self._build_model()
@@ -289,7 +290,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
         data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEBounds
+        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEBounds
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
@@ -458,29 +459,84 @@ if __name__ == '__main__':
         train_dataloader = dz.train_dataloader(shuffle=False)
         with torch.no_grad():
             train_preds = trainer.predict(dz, train_dataloader)
-            # chunk_len = 0
-            # for batch in train_preds:
-            #     chunk_len += len(batch['input']['position'])
-            # print("N batches: {}".format(len(train_preds)))
-            # print("chunked length: {}".format(chunk_len))
-            train_preds = unchunk_data(train_preds)
-            # print("unchunked length: {}".format(len(train_preds['input'])))
-            # print("debug")
-            for seq in range(len(train_preds['input'])):
-                # renormalize the data
-                if train_preds['input'][seq]['metadata']['normalized']:
-                    input = dz.inverse_data_transform(train_preds['input'][seq])
-                else:
-                    input = train_preds['input'][seq]
-                if train_preds['output'][seq]['metadata']['normalized']:
-                    output = dz.inverse_normalize_transform(train_preds['output'][seq])
-                else:
-                    output = train_preds['output'][seq]
+        # chunk_len = 0
+        # for batch in train_preds:
+        #     chunk_len += len(batch['input']['position'])
+        # print("N batches: {}".format(len(train_preds)))
+        # print("chunked length: {}".format(chunk_len))
+        train_preds = unchunk_data(train_preds)
+        # print("unchunked length: {}".format(len(train_preds['input'])))
+        # print("debug")
+        est_FEE_params_dict = {}
+        vx_FEE_params_dict = {}
+        unknown_FEE_params = hparams['unknown_FEE_params']
+        for seq in range(len(train_preds['input'])):
+            # renormalize the data
+            if train_preds['input'][seq]['metadata']['normalized']:
+                input = dz.inverse_data_transform(train_preds['input'][seq])
+            else:
+                input = train_preds['input'][seq]
+            if train_preds['output'][seq]['metadata']['normalized']:
+                output = dz.inverse_normalize_transform(train_preds['output'][seq])
+            else:
+                output = train_preds['output'][seq]
 
-                plot_prediction(input, output, seq)
-                plot_FEE_params(input, output, seq, dz.model.metadata_FEE_param_names, dz.hparams['unknown_FEE_params'])
+            soil_key = input['metadata']['soil_type']
+            print("Soil type: {}".format(soil_key))
+            rd = input['metadata']['relative_density'].unsqueeze(0)
+            FEE_params_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
+            FEE_params_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
+            pred_step = output['step'].detach().cpu()
+            if soil_key not in est_FEE_params_dict:
+                est_FEE_params_dict[soil_key] = {}
+                vx_FEE_params_dict[soil_key] = {}
+            if 'relative_density' not in est_FEE_params_dict[soil_key]:
+                est_FEE_params_dict[soil_key]['relative_density'] = rd
+                vx_FEE_params_dict[soil_key]['relative_density'] = rd
+            else:
+                est_FEE_params_dict[soil_key]['relative_density'] = torch.cat((est_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
+                vx_FEE_params_dict[soil_key]['relative_density'] = torch.cat((vx_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
+            # Loop through params for this sequence
+            for i, param_name in enumerate(unknown_FEE_params):
+                if param_name == 'diff_d':
+                    est_val = FEE_params_vx['d'] + FEE_params_pred['diff_d']
+                    vx_val = FEE_params_vx['d']
+                else:
+                    est_val = FEE_params_pred[param_name]
+                    vx_val = FEE_params_vx[param_name]
+                # if param_name != 'beta': # We don't have an actual ground truth beta
+                est_val = est_val.unsqueeze(0)
+                vx_val = vx_val.unsqueeze(0)
+                if param_name not in est_FEE_params_dict[soil_key]:
+                    est_FEE_params_dict[soil_key][param_name] = est_val
+                    vx_FEE_params_dict[soil_key][param_name] = vx_val
+                else:
+                    est_FEE_params_dict[soil_key][param_name] = torch.cat((est_FEE_params_dict[soil_key][param_name], est_val), dim=0)
+                    vx_FEE_params_dict[soil_key][param_name] = torch.cat((vx_FEE_params_dict[soil_key][param_name], vx_val), dim=0)
+
+
+        for soil_key in est_FEE_params_dict.keys():
+            for param_name in est_FEE_params_dict[soil_key].keys():
+                est_FEE_params_dict[soil_key][param_name] = est_FEE_params_dict[soil_key][param_name].detach().cpu().numpy()
+                vx_FEE_params_dict[soil_key][param_name] = vx_FEE_params_dict[soil_key][param_name].detach().cpu().numpy()
+        
+        # Make some plot showing the each of the FEE Params vs the relative density
+        #TODO: need to combine the data for the same soil type and relative density before graphing and calculating stats
+        # RESUME HERE
+        for soil_key in est_FEE_params_dict.keys():
+            for param_name in est_FEE_params_dict[soil_key]:
+                plt.figure()
+                plt.scatter(est_FEE_params_dict[soil_key]['relative_density'], est_FEE_params_dict[soil_key][param_name], label='est')
+                plt.scatter(vx_FEE_params_dict[soil_key]['relative_density'], vx_FEE_params_dict[soil_key][param_name], label='vx')
+                plt.xlabel('Relative Density')
+                plt.ylabel(param_name)
+                plt.title(soil_key)
+                plt.legend()
                 plt.show()
-                print("debug")
+    plot_prediction(input, output, seq)
+    plot_FEE_params(input, output, seq, dz.model.metadata_FEE_param_names, dz.hparams['unknown_FEE_params'])
+    plt.show()
+    print("debug")
 
         
 

@@ -223,6 +223,53 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         return output
     
+# TODO: These should both be member functions that are at a convenient locaiton...
+def extract_FEE_params(metadata, metadata_FEE_param_names):
+    params = {}
+    partial_fee_key = 'FEE_params_partial'
+    if partial_fee_key in metadata:
+        FEE_params_partial = metadata[partial_fee_key]
+        if len(FEE_params_partial.shape) == 1:
+            FEE_params_partial = FEE_params_partial.unsqueeze(0)
+        for i, param_ind in enumerate(FEE_params_partial[0]):
+            if torch.any(param_ind != FEE_params_partial[:,i]):
+                        raise Exception('Inconsistent Partial FEE Param ordering in batch')
+            param = metadata_FEE_param_names[param_ind]
+            params[param] = metadata['FEE_params'][:,i]
+    else:
+        for i, param in enumerate(metadata_FEE_param_names):
+            params[param] = metadata['FEE_params'][:,i]
+    return params
+
+def clone_dict(dict):
+    new_dict = {}
+    for key in dict.keys():
+            if type(dict[key]) == type({}):
+                # Warning: This is a recursive call. Can't make this into one line or it overwrites new_dict
+                recursive_result = clone_dict(dict[key])
+                new_dict[key] = recursive_result
+            else:
+                if type(dict[key]) != type(torch.tensor([0])):
+                    # Should only be here for metadata strings...
+                    new_dict[key] = dict[key].copy()
+                else:
+                    new_dict[key] = torch.clone(dict[key])
+    return new_dict
+
+def get_norm_unnorm(out, normalize_fn, inverse_normalize_fn):
+    # Perform the normalization/inverse normalization as needed
+    all_normalized = torch.all(out['metadata']['normalized'])
+    some_unnormalized = torch.any(torch.logical_not(out['metadata']['normalized']))
+    if not all_normalized and some_unnormalized:
+        raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
+    elif all_normalized:
+        out_n = out
+        out_un = inverse_normalize_fn(clone_dict(out_n))
+    else:
+        out_un = out
+        out_n = normalize_fn(clone_dict(out_un))
+    return out_n, out_un
+    
 class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
@@ -606,31 +653,14 @@ class CuttingForceLoss(nn.Module):
     def forward(self, out, target):
         loss_key = 'cuttingForce'
         # Perform the normalization/inverse normalization as needed
-        all_normalized = torch.all(out['metadata']['normalized'])
-        some_unnormalized = torch.any(torch.logical_not(out['metadata']['normalized']))
-        if not all_normalized and some_unnormalized:
-            raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
-        elif all_normalized:
-            out_n = out
-            out_un = self.inverse_normalize(self.clone_dict(out_n))
-        else:
-            out_un = out
-            out_n = self.normalize(self.clone_dict(out_un))
+        out_n, out_un = get_norm_unnorm(out, self.normalize_fn, self.inverse_normalize_fn)
         
         # Use final measured force as the target. This is the last timestep of the sequence
         # TODO: Could make this into a function as part of the normalize/inverse normalize functions then we only have to have one function
         # and don't have to check if the data is normalized or not each time
         target_force = target[loss_key][:,-1,:]
-        all_normalized = torch.all(target['metadata']['normalized'])
-        some_unnormalized = torch.any(torch.logical_not(target['metadata']['normalized']))
-        if not all_normalized and some_unnormalized:
-            raise ValueError('Cannot have a mix of normalized and unnormalized data in the same batch')
-        elif all_normalized:
-            truth_n = {loss_key: target_force, 'metadata': target['metadata']}
-            truth_un = self.inverse_normalize(self.clone_dict(truth_n))
-        else:
-            truth_un = {loss_key: target_force, 'metadata': target['metadata']}
-            truth_n = self.normalize(self.clone_dict(truth_un))
+        truth = {loss_key: target_force, 'metadata': target['metadata']}
+        truth_n, truth_un = get_norm_unnorm(truth, self.normalize_fn, self.inverse_normalize_fn)
 
         metrics = self.compute_metrics(out_un, truth_un)
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
@@ -640,13 +670,14 @@ class CuttingForceLoss(nn.Module):
             # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
             reg_loss = {}
 
-            # TODO: Make this into a function so that we don't have to do this every time and risk making a mistake
-            for i, param_ind in enumerate(out_n['metadata']['FEE_params_partial'][0]):
-                if torch.any(param_ind != out_n['metadata']['FEE_params_partial'][:,i]):
-                    raise Exception('Inconsistent Partial FEE Param ordering in batch')
-                param = self.metadata_FEE_param_names[param_ind]
+            out_fee_params_n = extract_FEE_params(out_n['metadata'], self.metadata_FEE_param_names)
+            out_fee_params_un = extract_FEE_params(out_un['metadata'], self.metadata_FEE_param_names)
+            truth_fee_params_n = extract_FEE_params(truth_n['metadata'], self.metadata_FEE_param_names)
+            truth_fee_params_un = extract_FEE_params(truth_un['metadata'], self.metadata_FEE_param_names)
+
+            for param in out_fee_params_n.keys():
                 reg_loss_fn =  self.FEE_regularization_losses[param]
-                reg_l, v = reg_loss_fn(out_n['metadata']['FEE_params'][:,i])
+                reg_l, v = reg_loss_fn(out_fee_params_n[param])
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
                 reg_loss['FEE/'+param] = torch.mean(reg_l)
@@ -654,9 +685,8 @@ class CuttingForceLoss(nn.Module):
                 # Add in d regularization if we are estimating diff_d
                 if param == 'diff_d':
                     reg_loss_fn =  self.FEE_regularization_losses['d']
-                    j = self.metadata_FEE_param_names.index('d')
                     # Add in normalized space then normalize using d's normalization
-                    d_un = out_un['metadata']['FEE_params'][:,i] + truth_un['metadata']['FEE_params'][:,j]
+                    d_un = out_fee_params_un[param] + truth_fee_params_un['d']
                     d_n = self.normalize.apply_range_normalization(d_un, 'd')
                     reg_l, v = reg_loss_fn(d_n)
                     if 'd' in self.invalidate_mse_params:
@@ -676,17 +706,9 @@ class CuttingForceLoss(nn.Module):
                 # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
                 # Determine whether to pull FEE param from unknown or known
                 if param in self.unknown_FEE_params:
-                    # TODO: This is dumb and confusing. Really need to clean up
-                    j = self.metadata_FEE_param_names.index(param) # The index of the param in the metadata list
-                    # Want to do this i = out_un['metadata']['FEE_params_partial'][0].index(j)
-                    # But pytorch tensor doesn't have an index function so I'm looping to keep the operations differentiable
-                    for i in range(out_un['metadata']['FEE_params_partial'].shape[1]):
-                        if out_un['metadata']['FEE_params_partial'][0,i] == j:
-                            break
-                    angsum_un += out_un['metadata']['FEE_params'][:,i]
+                    angsum_un += out_fee_params_un[param]
                 else:
-                    i = self.metadata_FEE_param_names.index(param)
-                    angsum_un += truth_un['metadata']['FEE_params'][:,i]
+                    angsum_un += truth_fee_params_un[param]
             # Normalize the sum before regularization
             param = 'angsum'
             angsum_n = self.normalize.apply_range_normalization(angsum_un, param)
@@ -713,21 +735,6 @@ class CuttingForceLoss(nn.Module):
         # Return loss and metrics separately. Loss is what should be used for backprop
         loss = weighted_mse_loss + reg_loss_sum
         return loss, metrics
-    
-    def clone_dict(self, dict):
-        new_dict = {}
-        for key in dict.keys():
-                if type(dict[key]) == type({}):
-                    # Warning: This is a recursive call. Can't make this into one line or it overwrites new_dict
-                    recursive_result = self.clone_dict(dict[key])
-                    new_dict[key] = recursive_result
-                else:
-                    if type(dict[key]) != type(torch.tensor([0])):
-                        # Should only be here for metadata strings...
-                        new_dict[key] = dict[key].copy()
-                    else:
-                        new_dict[key] = torch.clone(dict[key])
-        return new_dict
     
     def compute_metrics(self, pred, truth):
         loss_key = 'cuttingForce'
