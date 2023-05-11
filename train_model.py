@@ -16,6 +16,7 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch
                                         TransformMetadata
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
 import warnings
+from FEE import FEE
 
 def plot_prediction(input, output, seq):
     f = input['cuttingForce'].detach().cpu()
@@ -69,6 +70,29 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
     return fig
 
 
+def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
+    # est_vals = torch.tensor([])
+    param_stats = {}
+    rd_stats = torch.tensor([])
+    for rd in FEE_params_dict[soil_key]['relative_density']:
+        rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+        param_vals = FEE_params_dict[soil_key][param_name][rd_key]
+        rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
+        rd = rd.repeat(param_vals.shape[0])
+        est_vals_std, est_vals_mean = torch.std_mean(param_vals)
+        est_vals_std = est_vals_std.unsqueeze(0)
+        est_vals_mean = est_vals_mean.unsqueeze(0)
+        if 'mean' not in param_stats:
+            param_stats['mean'] = est_vals_mean
+            param_stats['std'] = est_vals_std
+        else:
+            param_stats['mean'] = torch.cat((param_stats['mean'], est_vals_mean), dim=0)
+            param_stats['std'] = torch.cat((param_stats['std'], est_vals_std), dim=0)
+        # est_vals = torch.cat((est_vals, est_val), dim=0)
+    
+    return param_stats, rd_stats
+
+
 def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
     # Make some plot showing the each of the FEE Params vs the relative density
     for soil_key in est_FEE_params_dict.keys():
@@ -76,41 +100,8 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
         del param_names[param_names.index('relative_density')]
         fig, axs = plt.subplots(len(param_names), 1)
         for i, param_name in enumerate(param_names):
-            # est_pl_handles = []
-            # vx_pl_handles = []
-            est_vals = torch.tensor([])
-            est_vals_stats = {}
-            vx_vals = torch.tensor([])
-            vx_vals_stats = {}
-            rd_stats = torch.tensor([])
-            for rd in est_FEE_params_dict[soil_key]['relative_density']:
-                rd_key = 'relative_density_{:0.2f}'.format(rd.item())
-                est_val = est_FEE_params_dict[soil_key][param_name][rd_key]
-                vx_val = vx_FEE_params_dict[soil_key][param_name][rd_key]
-                rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
-                rd = rd.repeat(est_val.shape[0])
-                est_vals_std, est_vals_mean = torch.std_mean(est_val)
-                est_vals_std = est_vals_std.unsqueeze(0)
-                est_vals_mean = est_vals_mean.unsqueeze(0)
-                if param_name != 'beta':
-                    vx_vals_std, vx_vals_mean = torch.std_mean(vx_val)
-                    vx_vals_std = vx_vals_std.unsqueeze(0)
-                    vx_vals_mean = vx_vals_mean.unsqueeze(0)
-                if 'mean' not in est_vals_stats:
-                    est_vals_stats['mean'] = est_vals_mean
-                    est_vals_stats['std'] = est_vals_std
-                    if param_name != 'beta':
-                        vx_vals_stats['mean'] = vx_vals_mean
-                        vx_vals_stats['std'] = vx_vals_std
-                else:
-                    est_vals_stats['mean'] = torch.cat((est_vals_stats['mean'], est_vals_mean), dim=0)
-                    est_vals_stats['std'] = torch.cat((est_vals_stats['std'], est_vals_std), dim=0)
-                    if param_name != 'beta':
-                        vx_vals_stats['mean'] = torch.cat((vx_vals_stats['mean'], vx_vals_mean), dim=0)
-                        vx_vals_stats['std'] = torch.cat((vx_vals_stats['std'], vx_vals_std), dim=0)
-                
-                est_vals = torch.cat((est_vals, est_val), dim=0)
-                vx_vals = torch.cat((vx_vals, vx_val), dim=0)
+            est_vals_stats, rd_stats = compute_FEE_param_stats(est_FEE_params_dict, soil_key, param_name)
+            vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
             
             # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
             axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='Estimated')
@@ -125,6 +116,80 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
         fig.suptitle(soil_key)
         axs[0].legend()
         axs[-1].set_xlabel('Relative Density')
+            # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
+
+def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
+    # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
+    for soil_key in est_FEE_params_dict.keys():
+        est_param_names = list(est_FEE_params_dict[soil_key].keys())
+        vx_param_names = list(vx_FEE_params_dict[soil_key].keys())
+        del est_param_names[est_param_names.index('relative_density')]
+        del vx_param_names[vx_param_names.index('relative_density')]
+        # Remove beta from the list of params as we want the FEE to find it using optimization of N_gamma
+        del est_param_names[est_param_names.index('beta')]
+        del vx_param_names[vx_param_names.index('beta')]
+
+        est_stats = {}
+        vx_stats = {}
+        for param_name in est_param_names:
+            est_vals_stats, rd_stats = compute_FEE_param_stats(est_FEE_params_dict, soil_key, param_name)
+            est_stats[param_name] = est_vals_stats
+            if 'relative_density' not in est_stats:
+                est_stats['relative_density'] = rd_stats
+        for param_name in vx_param_names:
+            vx_vals_stats, rd_stats = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
+            vx_stats[param_name] = vx_vals_stats
+            if 'relative_density' not in vx_stats:
+                vx_stats['relative_density'] = rd_stats
+
+        print("debug")
+        # Now compute FEE for both est and vx at each rd
+        est_F = np.zeros(est_stats['relative_density'].shape)
+        vx_F = np.zeros(vx_stats['relative_density'].shape)
+        for i, rd in enumerate(vx_stats['relative_density']):
+            est_params = {}
+            vx_params = {}
+            # Initialize est_params with the vx_params and then overwite the remaining params with est_stats
+            for param_name in vx_param_names:
+                vx_params[param_name] = vx_stats[param_name]['mean'][i].item()
+                est_params[param_name] = vx_stats[param_name]['mean'][i].item()
+            for param_name in est_param_names:
+                est_params[param_name] = est_stats[param_name]['mean'][i].item()
+            # Now set Q and d to the fixed values
+            est_params['Q'] = Q
+            est_params['d'] = d
+            vx_params['Q'] = Q
+            vx_params['d'] = d
+            est_F[i], est_beta = FEE(**est_params, minimizer='accurate')
+            vx_F[i], vx_beta = FEE(**vx_params, minimizer='accurate')
+            print("debug")
+        
+        # Sort the results by relative density to nice line plot
+        rds, inds = vx_stats['relative_density'].sort()
+        vx_F = vx_F[inds]
+        est_F = est_F[inds]
+        # Now plot the results
+        fig, axs = plt.subplots(1, 1)
+        est_pl = axs.plot(rds, est_F, marker='o', c='b', label='Estimated')
+        vx_pl = axs.plot(rds, vx_F, marker='o', c='g', label='Vortex')
+        axs.set_xlabel('Relative Density')
+        axs.set_ylabel('Force')
+        fig.suptitle(soil_key)
+
+
+        # fig, ax1 = plt.subplots(1, 1)
+        # # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
+        # ax1.plot()
+        # # est_pl_handles.append(est_pl)
+        # if param_name != 'beta':
+        #     axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='Vortex')
+        #     # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
+        #     # vx_pl_handles.append(vx_pl)
+        #     pass
+        # axs[i].set_ylabel(param_name)
+        # fig.suptitle(soil_key)
+        # axs[0].legend()
+        # axs[-1].set_xlabel('Relative Density')
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
 
 # Callback for producing graphs of the predicted models 
@@ -443,8 +508,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        # "data_dir": './data/record_dataset0',
-        "data_dir": './data/debug_dataset_loader',
+        "data_dir": './data/record_dataset0',
+        # "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -532,7 +597,8 @@ if __name__ == '__main__':
 
         est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, train_preds)
 
-        plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
+        # plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
+        plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
         plt.show()
 
     # plot_prediction(input, output, seq)
