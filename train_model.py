@@ -38,26 +38,30 @@ def plot_prediction(input, output, seq):
     return f_fig
 
 def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params):
-    params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
-    est_params = output['metadata']['FEE_params'].detach().cpu()
+    # params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
+    # est_params = output['metadata']['FEE_params'].detach().cpu()
+    params = extract_FEE_params(input['metadata'], metadata_FEE_param_names)
+    est_params = extract_FEE_params(output['metadata'], metadata_FEE_param_names)
     pred_step = output['step'].detach().cpu()
+
     # Create figure with subplot for each parameter
     fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
     fig.suptitle('FEE Parameters: Sequence {}'.format(seq))
-    for i, param_name in enumerate(unknown_FEE_params):
+    for i, param_name in enumerate(est_params.keys()):
         if param_name != 'beta': # We don't have an actual ground truth beta
             if param_name == 'diff_d':
-                j = metadata_FEE_param_names.index('d')
+                param = params['d']
             else:
-                j = metadata_FEE_param_names.index(param_name)
-            # TODO: Take a look at get_known_FEE_params to figure out if shuffling is problematic there... reivew all of this...
-            axs[i].plot(pred_step, params[:,j], label='Psuedo-Truth', color='g')
+                param = params[param_name]
+            param = param.detach().cpu()
+            axs[i].plot(pred_step, param, label='Psuedo-Truth', color='g')
         if param_name == 'diff_d':
-            est_val = est_params[:,i] + params[:,metadata_FEE_param_names.index('d')]
+            est_val = est_params[param_name] + params['d']
             ylabel = 'd'
         else:
-            est_val = est_params[:,i]
+            est_val = est_params[param_name]
             ylabel = param_name
+        est_val = est_val.detach().cpu()
         axs[i].plot(pred_step, est_val, label='Estimated', color='b')
         axs[i].set_ylabel(ylabel)
         axs[-1].set_xlabel('Step')
@@ -96,7 +100,7 @@ class FigureCallback(pl.Callback):
             prefix = 'train'
         elif dataset_type == 'Test':
             prefix = 'test'
-        log_data = self.unchunk_data(log_data)
+        log_data = unchunk_data(log_data)
         # select sequences from the validation set to visualize the predictions
         n_seq = min(n_seq, len(log_data['input']))
         if len(self.state[prefix+'_vis_seq']) == 0:
@@ -383,8 +387,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # "data_dir": './data/record_dataset0',
+        "data_dir": './data/debug_dataset_loader',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -420,17 +424,18 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "diff_d relu reg only (no mse). Also increasing reg weight for all invalidate mse params. Hope is to get params to be valid more quickly. Running again with physics enabled. Getting some baselines."
+        'Note': "Getting new baseline for physics infused without diff_d. version_1 is not compatible because of changes made in the interm, but this should look similar."
     }
 
     task = ['eval'] # ['train', 'test', 'eval']
-    checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt"
+    # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
+    checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
 
     dz = None
 
@@ -502,7 +507,7 @@ if __name__ == '__main__':
             # convert index to string for use as key
             rd_key = 'relative_density_{:0.2f}'.format(rd.item())
             # Loop through params for this sequence
-            for i, param_name in enumerate(unknown_FEE_params):
+            for param_name in FEE_params_pred.keys():
                 if param_name == 'diff_d':
                     est_val = FEE_params_vx['d'] + FEE_params_pred['diff_d']
                     vx_val = FEE_params_vx['d']

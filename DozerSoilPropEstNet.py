@@ -653,14 +653,14 @@ class CuttingForceLoss(nn.Module):
     def forward(self, out, target):
         loss_key = 'cuttingForce'
         # Perform the normalization/inverse normalization as needed
-        out_n, out_un = get_norm_unnorm(out, self.normalize_fn, self.inverse_normalize_fn)
+        out_n, out_un = get_norm_unnorm(out, self.normalize, self.inverse_normalize)
         
         # Use final measured force as the target. This is the last timestep of the sequence
         # TODO: Could make this into a function as part of the normalize/inverse normalize functions then we only have to have one function
         # and don't have to check if the data is normalized or not each time
         target_force = target[loss_key][:,-1,:]
         truth = {loss_key: target_force, 'metadata': target['metadata']}
-        truth_n, truth_un = get_norm_unnorm(truth, self.normalize_fn, self.inverse_normalize_fn)
+        truth_n, truth_un = get_norm_unnorm(truth, self.normalize, self.inverse_normalize)
 
         metrics = self.compute_metrics(out_un, truth_un)
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)

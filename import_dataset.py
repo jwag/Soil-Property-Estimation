@@ -377,7 +377,7 @@ class TransformMetadata(object):
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = None
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = 0.0
 
 
         # Set metadata_processed to true
