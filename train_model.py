@@ -9,7 +9,7 @@ from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import numpy as np
-from import_dataset import create_splits, unchunk_data, batch_std_mean, build_FEELimits, \
+from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch_std_mean, build_FEELimits, \
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
@@ -69,7 +69,63 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
     return fig
 
 
-
+def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
+    # Make some plot showing the each of the FEE Params vs the relative density
+    for soil_key in est_FEE_params_dict.keys():
+        param_names = list(est_FEE_params_dict[soil_key].keys())
+        del param_names[param_names.index('relative_density')]
+        fig, axs = plt.subplots(len(param_names), 1)
+        for i, param_name in enumerate(param_names):
+            # est_pl_handles = []
+            # vx_pl_handles = []
+            est_vals = torch.tensor([])
+            est_vals_stats = {}
+            vx_vals = torch.tensor([])
+            vx_vals_stats = {}
+            rd_stats = torch.tensor([])
+            for rd in est_FEE_params_dict[soil_key]['relative_density']:
+                rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+                est_val = est_FEE_params_dict[soil_key][param_name][rd_key]
+                vx_val = vx_FEE_params_dict[soil_key][param_name][rd_key]
+                rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
+                rd = rd.repeat(est_val.shape[0])
+                est_vals_std, est_vals_mean = torch.std_mean(est_val)
+                est_vals_std = est_vals_std.unsqueeze(0)
+                est_vals_mean = est_vals_mean.unsqueeze(0)
+                if param_name != 'beta':
+                    vx_vals_std, vx_vals_mean = torch.std_mean(vx_val)
+                    vx_vals_std = vx_vals_std.unsqueeze(0)
+                    vx_vals_mean = vx_vals_mean.unsqueeze(0)
+                if 'mean' not in est_vals_stats:
+                    est_vals_stats['mean'] = est_vals_mean
+                    est_vals_stats['std'] = est_vals_std
+                    if param_name != 'beta':
+                        vx_vals_stats['mean'] = vx_vals_mean
+                        vx_vals_stats['std'] = vx_vals_std
+                else:
+                    est_vals_stats['mean'] = torch.cat((est_vals_stats['mean'], est_vals_mean), dim=0)
+                    est_vals_stats['std'] = torch.cat((est_vals_stats['std'], est_vals_std), dim=0)
+                    if param_name != 'beta':
+                        vx_vals_stats['mean'] = torch.cat((vx_vals_stats['mean'], vx_vals_mean), dim=0)
+                        vx_vals_stats['std'] = torch.cat((vx_vals_stats['std'], vx_vals_std), dim=0)
+                
+                est_vals = torch.cat((est_vals, est_val), dim=0)
+                vx_vals = torch.cat((vx_vals, vx_val), dim=0)
+            
+            # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
+            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='Estimated')
+            axs[i]
+            # est_pl_handles.append(est_pl)
+            if param_name != 'beta':
+                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='Vortex')
+                # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
+                # vx_pl_handles.append(vx_pl)
+                pass
+            axs[i].set_ylabel(param_name)
+        fig.suptitle(soil_key)
+        axs[0].legend()
+        axs[-1].set_xlabel('Relative Density')
+            # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
 
 # Callback for producing graphs of the predicted models 
 class FigureCallback(pl.Callback):
@@ -473,123 +529,10 @@ if __name__ == '__main__':
         train_preds = unchunk_data(train_preds)
         # print("unchunked length: {}".format(len(train_preds['input'])))
         # print("debug")
-        est_FEE_params_dict = {}
-        vx_FEE_params_dict = {}
-        unknown_FEE_params = hparams['unknown_FEE_params']
-        for seq in range(len(train_preds['input'])):
-            # renormalize the data
-            if train_preds['input'][seq]['metadata']['normalized']:
-                input = dz.inverse_data_transform(train_preds['input'][seq])
-            else:
-                input = train_preds['input'][seq]
-            if train_preds['output'][seq]['metadata']['normalized']:
-                output = dz.inverse_normalize_transform(train_preds['output'][seq])
-            else:
-                output = train_preds['output'][seq]
 
-            soil_key = input['metadata']['soil_type']
-            # print("Soil type: {}".format(soil_key))
-            rd = input['metadata']['relative_density'].unsqueeze(0)
-            FEE_params_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
-            FEE_params_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
-            pred_step = output['step'].detach().cpu()
-            if soil_key not in est_FEE_params_dict:
-                est_FEE_params_dict[soil_key] = {}
-                vx_FEE_params_dict[soil_key] = {}
-            if 'relative_density' not in est_FEE_params_dict[soil_key]:
-                est_FEE_params_dict[soil_key]['relative_density'] = rd
-                vx_FEE_params_dict[soil_key]['relative_density'] = rd
-            else:
-                existing_rd = (rd == vx_FEE_params_dict[soil_key]['relative_density'])
-                if not torch.any(existing_rd):
-                    est_FEE_params_dict[soil_key]['relative_density'] = torch.cat((est_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
-                    vx_FEE_params_dict[soil_key]['relative_density'] = torch.cat((vx_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
-            # convert index to string for use as key
-            rd_key = 'relative_density_{:0.2f}'.format(rd.item())
-            # Loop through params for this sequence
-            for param_name in FEE_params_pred.keys():
-                if param_name == 'diff_d':
-                    est_val = FEE_params_vx['d'] + FEE_params_pred['diff_d']
-                    vx_val = FEE_params_vx['d']
-                    param_name = 'd'
-                else:
-                    est_val = FEE_params_pred[param_name]
-                    vx_val = FEE_params_vx[param_name]
-                if param_name not in est_FEE_params_dict[soil_key]:
-                    est_FEE_params_dict[soil_key][param_name] = {rd_key: est_val}
-                    vx_FEE_params_dict[soil_key][param_name] = {rd_key: vx_val}
-                else:
-                    if rd_key not in est_FEE_params_dict[soil_key][param_name]:
-                        est_FEE_params_dict[soil_key][param_name][rd_key] = est_val
-                        vx_FEE_params_dict[soil_key][param_name][rd_key] = vx_val
-                    else:
-                        est_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((est_FEE_params_dict[soil_key][param_name][rd_key], est_val), dim=0)
-                        vx_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((vx_FEE_params_dict[soil_key][param_name][rd_key], vx_val), dim=0)
+        est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, train_preds)
 
-        # for soil_key in est_FEE_params_dict.keys():
-        #     for param_name in est_FEE_params_dict[soil_key].keys():
-        #         est_FEE_params_dict[soil_key][param_name] = est_FEE_params_dict[soil_key][param_name].detach().cpu().numpy()
-        #         vx_FEE_params_dict[soil_key][param_name] = vx_FEE_params_dict[soil_key][param_name].detach().cpu().numpy()
-        
-        # Make some plot showing the each of the FEE Params vs the relative density
-        #TODO: need to combine the data for the same soil type and relative density before graphing and calculating stats
-        # RESUME HERE
-        for soil_key in est_FEE_params_dict.keys():
-            param_names = list(est_FEE_params_dict[soil_key].keys())
-            del param_names[param_names.index('relative_density')]
-            fig, axs = plt.subplots(len(param_names), 1)
-            for i, param_name in enumerate(param_names):
-                # est_pl_handles = []
-                # vx_pl_handles = []
-                est_vals = torch.tensor([])
-                est_vals_stats = {}
-                vx_vals = torch.tensor([])
-                vx_vals_stats = {}
-                rd_stats = torch.tensor([])
-                rds_stats = torch.tensor([])
-                for rd in est_FEE_params_dict[soil_key]['relative_density']:
-                    rd_key = 'relative_density_{:0.2f}'.format(rd.item())
-                    est_val = est_FEE_params_dict[soil_key][param_name][rd_key]
-                    vx_val = vx_FEE_params_dict[soil_key][param_name][rd_key]
-                    rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
-                    rd = rd.repeat(est_val.shape[0])
-                    est_vals_std, est_vals_mean = torch.std_mean(est_val)
-                    est_vals_std = est_vals_std.unsqueeze(0)
-                    est_vals_mean = est_vals_mean.unsqueeze(0)
-                    if param_name != 'beta':
-                        vx_vals_std, vx_vals_mean = torch.std_mean(vx_val)
-                        vx_vals_std = vx_vals_std.unsqueeze(0)
-                        vx_vals_mean = vx_vals_mean.unsqueeze(0)
-                    if 'mean' not in est_vals_stats:
-                        est_vals_stats['mean'] = est_vals_mean
-                        est_vals_stats['std'] = est_vals_std
-                        if param_name != 'beta':
-                            vx_vals_stats['mean'] = vx_vals_mean
-                            vx_vals_stats['std'] = vx_vals_std
-                    else:
-                        est_vals_stats['mean'] = torch.cat((est_vals_stats['mean'], est_vals_mean), dim=0)
-                        est_vals_stats['std'] = torch.cat((est_vals_stats['std'], est_vals_std), dim=0)
-                        if param_name != 'beta':
-                            vx_vals_stats['mean'] = torch.cat((vx_vals_stats['mean'], vx_vals_mean), dim=0)
-                            vx_vals_stats['std'] = torch.cat((vx_vals_stats['std'], vx_vals_std), dim=0)
-                    
-                    est_vals = torch.cat((est_vals, est_val), dim=0)
-                    vx_vals = torch.cat((vx_vals, vx_val), dim=0)
-                
-                # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
-                axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='Estimated')
-                axs[i]
-                # est_pl_handles.append(est_pl)
-                if param_name != 'beta':
-                    axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='Vortex')
-                    # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
-                    # vx_pl_handles.append(vx_pl)
-                    pass
-                axs[i].set_ylabel(param_name)
-            fig.suptitle(soil_key)
-            axs[0].legend()
-            axs[-1].set_xlabel('Relative Density')
-                # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
+        plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
         plt.show()
 
     # plot_prediction(input, output, seq)

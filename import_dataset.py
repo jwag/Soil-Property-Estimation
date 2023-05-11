@@ -7,6 +7,7 @@ from sklearn.model_selection import train_test_split
 import math
 import warnings
 import copy
+from DozerSoilPropEstNet import extract_FEE_params
 
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Gravel']):
     dataset = np.array([])
@@ -151,6 +152,67 @@ def unchunk_data(data):
             current_chunk = next_chunk
             current_seq = next_seq
     return {'input':input_new, 'output':output_new}
+
+def extract_FEE_vs_rd(dz, preds):
+    est_FEE_params_dict = {}
+    vx_FEE_params_dict = {}
+    for seq in range(len(preds['input'])):
+        # renormalize the data
+        if preds['input'][seq]['metadata']['normalized']:
+            input = dz.inverse_data_transform(preds['input'][seq])
+        else:
+            input = preds['input'][seq]
+        if preds['output'][seq]['metadata']['normalized']:
+            output = dz.inverse_normalize_transform(preds['output'][seq])
+        else:
+            output = preds['output'][seq]
+
+        soil_key = input['metadata']['soil_type']
+        # print("Soil type: {}".format(soil_key))
+        rd = input['metadata']['relative_density'].unsqueeze(0)
+        FEE_params_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
+        FEE_params_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
+        pred_step = output['step'].detach().cpu()
+        if soil_key not in est_FEE_params_dict:
+            est_FEE_params_dict[soil_key] = {}
+            vx_FEE_params_dict[soil_key] = {}
+        if 'relative_density' not in est_FEE_params_dict[soil_key]:
+            est_FEE_params_dict[soil_key]['relative_density'] = rd
+            vx_FEE_params_dict[soil_key]['relative_density'] = rd
+        else:
+            existing_rd = (rd == vx_FEE_params_dict[soil_key]['relative_density'])
+            if not torch.any(existing_rd):
+                est_FEE_params_dict[soil_key]['relative_density'] = torch.cat((est_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
+                vx_FEE_params_dict[soil_key]['relative_density'] = torch.cat((vx_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
+        # convert index to string for use as key
+        rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+        # Loop through params for this sequence
+        for param_name in FEE_params_pred.keys():
+            if param_name == 'diff_d':
+                est_val = FEE_params_vx['d'] + FEE_params_pred['diff_d']
+                param_name = 'd'
+            else:
+                est_val = FEE_params_pred[param_name]
+            if param_name not in est_FEE_params_dict[soil_key]:
+                est_FEE_params_dict[soil_key][param_name] = {rd_key: est_val}
+            else:
+                if rd_key not in est_FEE_params_dict[soil_key][param_name]:
+                    est_FEE_params_dict[soil_key][param_name][rd_key] = est_val
+                else:
+                    est_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((est_FEE_params_dict[soil_key][param_name][rd_key], est_val), dim=0)
+        for param_name in FEE_params_vx.keys():
+            if param_name == 'diff_d':
+                continue # We don't want diff_d in the vx dict we just want d
+            else:
+                vx_val = FEE_params_vx[param_name]
+            if param_name not in vx_FEE_params_dict[soil_key]:
+                vx_FEE_params_dict[soil_key][param_name] = {rd_key: vx_val}
+            else:
+                if rd_key not in vx_FEE_params_dict[soil_key][param_name]:
+                    vx_FEE_params_dict[soil_key][param_name][rd_key] = vx_val
+                else:
+                    vx_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((vx_FEE_params_dict[soil_key][param_name][rd_key], vx_val), dim=0)
+    return est_FEE_params_dict, vx_FEE_params_dict
 
 def std_mean(loader):
     data = next(iter(loader))
