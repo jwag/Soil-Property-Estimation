@@ -551,12 +551,12 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Getting new baseline for physics infused without diff_d. version_1 is not compatible because of changes made in the interm, but this should look similar."
+        'Note': "Debugging gravel in train data"
     }
 
     task = ['eval'] # ['train', 'test', 'eval']
-    # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
-    checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
+    checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
+    # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
 
     dz = None
 

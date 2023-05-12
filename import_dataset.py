@@ -35,7 +35,7 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             # Convert metadata entry to dictionary not object
             data_dict['metadata'] = metadata
             # Hold out all gravel data for testing
-            if np.any(metadata['soil_type'] == soil_type_test_holdout):
+            if metadata['soil_type'] in soil_type_test_holdout:
                 test_data = np.append(test_data, data_dict)
             else:
                 dataset = np.append(dataset, data_dict)
