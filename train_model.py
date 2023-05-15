@@ -307,12 +307,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
-    def val_dataloader(self):
-        return DataLoader(self.val_data, shuffle=False,
+    def val_dataloader(self, shuffle=False):
+        return DataLoader(self.val_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
-    def test_dataloader(self):
-        return DataLoader(self.test_data, shuffle=False,
+    def test_dataloader(self, shuffle=False):
+        return DataLoader(self.test_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
 
@@ -545,18 +545,20 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Debugging gravel in train data"
+        'Note': "Training again without gravel in train data and with the Q*w issue fixed. Version 12"
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
-    checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
+    checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
+    # checkpoint_path = None
 
     dz = None
 
@@ -583,9 +585,10 @@ if __name__ == '__main__':
         # dz._build_trainer()
         # trainer = dz.trainer
         trainer = pl.Trainer(logger=False)
-        train_dataloader = dz.train_dataloader(shuffle=False)
+        # dataloader = dz.test_dataloader(shuffle=False)
+        dataloader = dz.train_dataloader(shuffle=False)
         with torch.no_grad():
-            train_preds = trainer.predict(dz, train_dataloader)
+            train_preds = trainer.predict(dz, dataloader)
         # chunk_len = 0
         # for batch in train_preds:
         #     chunk_len += len(batch['input']['position'])

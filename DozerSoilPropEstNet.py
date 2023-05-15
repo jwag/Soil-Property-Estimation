@@ -328,7 +328,7 @@ class FEE(nn.Module):
         alpha = fee_input[:,self.metadata_FEE_param_names.index('alpha')] # soil slope inclination angle
         rho = fee_input[:,self.metadata_FEE_param_names.index('rho')] # tool/soil angle
         w = fee_input[:,self.metadata_FEE_param_names.index('w')] # tool width
-        Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force per tool width
+        Q = fee_input[:,self.metadata_FEE_param_names.index('Q')] # surcharge force NOT surcharge force per tool width
         diff_d = fee_input[:,self.metadata_FEE_param_names.index('diff_d')] # tool penetration depth
         d = fee_input[:,self.metadata_FEE_param_names.index('d')] + diff_d # tool penetration depth
         angsum = delta + rho + phi + beta
@@ -383,7 +383,7 @@ class FEE(nn.Module):
 
         C_gamma = w * (gamma * d.pow(2) * N_gamma)
         C_c = w * (c * d * N_c)
-        C_q = w * (Q * N_Q)
+        C_q = (Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
 

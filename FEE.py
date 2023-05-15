@@ -80,7 +80,7 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
 
         C_gamma = w * (gamma * pow(d,2) * N_gamma)
         C_c = w * (c * d * N_c)
-        C_q = w * (Q * N_Q)
+        C_q = (Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
         if print_components:
