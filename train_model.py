@@ -518,14 +518,14 @@ if __name__ == '__main__':
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 3e-2,
+        "lr": 1.5e-2,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
-        "batch_size": 1000,
+        "batch_size": 500,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "gradient_clip_val": 0.5, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
+        "gradient_clip_val": 0.1, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/loss",
         "checkpoint_monitor_mode": "min",
@@ -555,7 +555,7 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Debug: Testing grad clipping. lower clip thresh!! and larger batches. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
+        'Note': "llog 19, Playing with grad clipping made smaller to see if is smoother now, lr, batch size. Trying to get training to be more stable(no big jumps) and a bit faster. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
