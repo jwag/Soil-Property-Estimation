@@ -9,7 +9,9 @@ import warnings
 import copy
 from DozerSoilPropEstNet import extract_FEE_params
 
-def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Gravel']):
+def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Clay']):
+    if type(soil_type_test_holdout) is not list:
+        raise ValueError('soil_type_test_holdout must be a list')
     dataset = np.array([])
     test_data = np.array([])
     stratify_classes = np.array([])

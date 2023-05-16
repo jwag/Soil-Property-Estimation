@@ -274,7 +274,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
         train, val, test = create_splits(data_dir=
-                                    self.hparams.get("data_dir",'./data/debug_dataset_loader'))
+                                    self.hparams.get("data_dir",'./data/debug_dataset_loader'),
+                                    test_fraction = self.hparams.get("test_fraction", 0.3),
+                                    soil_type_test_holdout=hparams['soil_type_test_holdout'])
         
         # Annoying long number of return args. IDK if this is the best way to make this clean
         transforms = self._build_transforms(train)
@@ -510,18 +512,20 @@ if __name__ == '__main__':
         # Required hparams
         "data_dir": './data/record_dataset0',
         # "data_dir": './data/debug_dataset_loader',
+        'test_fraction': 0.3,
+        'soil_type_test_holdout': ['Clay'],
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 1e-2,
+        "lr": 3e-2,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
-        "batch_size": 100,
+        "batch_size": 1000,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss
+        "gradient_clip_val": 0.5, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/loss",
         "checkpoint_monitor_mode": "min",
@@ -551,7 +555,7 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "Training again without gravel in train data and with the Q*w issue fixed. Version 12"
+        'Note': "Debug: Testing grad clipping. lower clip thresh!! and larger batches. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
