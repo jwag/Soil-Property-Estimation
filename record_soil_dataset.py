@@ -176,7 +176,7 @@ if __name__== "__main__":
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record_dataset0'
+    DIR_NAME = 'data/record_dataset1-FEE_compatible'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
     TRIAL_NAME = 'test'
@@ -190,21 +190,22 @@ if __name__== "__main__":
     blade_vx = 0.0
     soil_type = 'Loam'
     init_rel_density = 50.0
-    particle_config = 'Disable Merging'
+    particle_config = 'Disable'
+    FEE_compatible = True
     N = 60 * 10 # 10 seconds
 
     # Define parameter ranges
     soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-    relative_densities = list(range(0, 101, 5))
+    relative_densities = list(range(0, 101, 20))
     cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
-    forward_velocities = [round(x, 2) for x in np.arange(0.1, 1.1, 0.1)]
+    forward_velocities = [round(x, 2) for x in np.arange(0.1, 1.1, 0.3)]
 
     # For resuming interrupted trials
     start_soil_type = "Loam"
     start_relative_density = 40
     start_cut_depth = 0.15
     start_forward_velocity = 0.7
-    start = False
+    start = True
 
     # Loop through all parameter combinations
     for soil_type in soil_types:
@@ -240,7 +241,8 @@ if __name__== "__main__":
                         plot_hm=False,
                         soil_type=soil_type,
                         init_rel_density=relative_density,
-                        particle_config=particle_config)
+                        particle_config=particle_config,
+                        FEE_compatible=FEE_compatible)
                     target_commands = np.array([forward_velocity, cut_depth])
                     # TODO: Remove mode and put into options
                     record_run(N, env, options, controller, filename, mode)
