@@ -206,13 +206,16 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=0.5, dbeta=0.0):
+def plot_FEE_vs_measured(fpath, use_atan=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
-    phi = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
+    phi = metadata['soil_internal_friction_angle']
+    delta = metadata['soil_tool_friction_angle']
+    if use_atan: # This is to compensate for improper encoding of the friciton angles in the metadata
+        phi = math.atan(phi)
+        delta = math.atan(delta)
     c = metadata['soil_cohesion']
     gamma = metadata['soil_moist_unit_weight']
-    delta = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
     c_a = metadata['soil_tool_adhesion']
     alpha = 0.0
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
@@ -270,7 +273,7 @@ def plot_FEE_vs_measured(fpath, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0
     f_ax = f_fig.gca()
     d_ax = f_ax.twinx()
     f_ax.plot(F[:,0],'-r', label='X Force')
-    f_ax.plot(F[:,1] -400*9.81,'-b', label='Z Force') # Figure out where we want to account for gravity
+    f_ax.plot(F[:,1],'-b', label='Z Force') # Figure out where we want to account for gravity
     f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')

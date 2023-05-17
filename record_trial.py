@@ -16,8 +16,8 @@ if __name__== "__main__":
     mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record0'
-    TRIAL_NAME = 'testin_fee_no_part_rel_den_50_small_depth_loam_fix_depth_again4'
+    DIR_NAME = 'data/record1-tanfix-FEEtuning'
+    TRIAL_NAME = 'loam_FEEv1_rd50_wpartnomerge_grav-removed-normconfig-shallow'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -26,9 +26,9 @@ if __name__== "__main__":
     randomize_z_start = False
     blade_x = None
     blade_vx = 0.0
-    soil_type = 'Loam'
+    soil_type = 'Loam_FEEv1'
     init_rel_density = 50.0
-    particle_config = 'Disable'
+    particle_config = 'Disable Merging'
     num_trials = 1
     H = 600
     # A single trial is composed of multiple episodes that get recorded seprately

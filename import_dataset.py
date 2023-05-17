@@ -421,8 +421,12 @@ class TransformMetadata(object):
         if key in metadata:
             raise Exception("Metadata already processed")
         if self.correct_friction_angles:
-            metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle'])  # TODO: Modify metadata to use atan
-            metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle']) # TODO: Modify metadata to use atan
+            # Interpolation of the soil params from the soil tables int the vortex .vxr files should be done after atan
+            # not before. This means that for larger angles the values will be incorrect because atan is only linear with a slope of 1
+            # to a value of around .4. The values won't be too far off, but it is something to be aware of.
+            warnings.warn("Applying atan() to correct phi and delta, but this will result in poor values for larger angles.")
+            metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle']) 
+            metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle'])
 
         # A porition of these params from the metadata will be overwritten by the network estimates
         metadata['FEE_params'] = np.zeros(len(self.metadata_FEE_param_names), dtype=np.float32)
