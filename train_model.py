@@ -120,7 +120,9 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
 
 def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
-    for soil_key in est_FEE_params_dict.keys():
+    fig, axs = plt.subplots(1, 1)
+    colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k']
+    for s, soil_key in enumerate(est_FEE_params_dict.keys()):
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
         vx_param_names = list(vx_FEE_params_dict[soil_key].keys())
         del est_param_names[est_param_names.index('relative_density')]
@@ -169,12 +171,18 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
         vx_F = vx_F[inds]
         est_F = est_F[inds]
         # Now plot the results
-        fig, axs = plt.subplots(1, 1)
-        est_pl = axs.plot(rds, est_F, marker='o', c='b', label='Estimated')
-        vx_pl = axs.plot(rds, vx_F, marker='o', c='g', label='Vortex')
-        axs.set_xlabel('Relative Density')
-        axs.set_ylabel('Force')
-        fig.suptitle(soil_key)
+        est_pl = axs.plot(rds, est_F, marker='o', c=colors[s], label='{} Est.'.format(soil_key))
+        vx_pl = axs.plot(rds, vx_F, marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+    
+    # set figure size
+    fontsize = 20
+    fig.set_size_inches(16, 9)
+    axs.set_xlabel('Relative Density (%)',fontsize = fontsize)
+    axs.set_ylabel('Predicted Force (N)', fontsize=fontsize)
+    fig.suptitle('Predicted Force vs. Relative Density for d={:0.2f}m and Q={:0.1f}N'.format(d, Q), fontsize=fontsize+4)
+    axs.tick_params(axis='both', which='major', labelsize=fontsize-4)
+    axs.legend(handletextpad=0,loc='upper left',fontsize=fontsize)
+    print('test')
 
 
         # fig, ax1 = plt.subplots(1, 1)
@@ -273,7 +281,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
-        train, val, test = create_splits(data_dir=
+        train, val, test, full = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'),
                                     test_fraction = self.hparams.get("test_fraction", 0.3),
                                     soil_type_test_holdout=hparams['soil_type_test_holdout'])
@@ -288,7 +296,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.inverse_normalize_transform = transforms[5]
         self.FEEBounds = transforms[6]
 
-        self.train_data, self.val_data, self.test_data = self._build_datasets(train, val, test)
+        self.train_data, self.val_data, self.test_data, self.full_data = self._build_datasets(train, val, test, full)
         self.model = self._build_model()
         self.loss = self._build_loss()
         self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but forward function needs debugged to deal with tuple input and the pack arg
@@ -316,6 +324,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def test_dataloader(self, shuffle=False):
         return DataLoader(self.test_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4),
+                            num_workers=self.hparams.get("num_workers", 16))
+    
+    def full_dataloader(self, shuffle=False):
+        return DataLoader(self.full_data, shuffle=shuffle,
+                            batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
 
     def training_step(self, batch, batch_idx):
@@ -398,11 +411,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
     
-    def _build_datasets(self, train, val, test):
+    def _build_datasets(self, train, val, test, full_data):
         train_data = DozerSoilDataset(train, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         val_data = DozerSoilDataset(val, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         test_data = DozerSoilDataset(test, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        return train_data, val_data, test_data
+        full_data = DozerSoilDataset(full_data, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        return train_data, val_data, test_data, full_data
     
     def _build_transforms(self, data):
         # First compute the mean and std of the training data for normalization
@@ -555,13 +569,14 @@ if __name__ == '__main__':
         # Data Parameters
         'correct_friction_angles': True,
         'metadata_norm_method': 'range',
-        'Note': "llog 19, Playing with grad clipping made smaller to see if is smoother now, lr, batch size. Trying to get training to be more stable(no big jumps) and a bit faster. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
+        'Note': "debugging full dataset and plotting llog 19, Playing with grad clipping made smaller to see if is smoother now, lr, batch size. Trying to get training to be more stable(no big jumps) and a bit faster. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
-    checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
+    # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
+    checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
     # checkpoint_path = None
 
     dz = None
@@ -590,19 +605,19 @@ if __name__ == '__main__':
         # trainer = dz.trainer
         trainer = pl.Trainer(logger=False)
         # dataloader = dz.test_dataloader(shuffle=False)
-        dataloader = dz.train_dataloader(shuffle=False)
+        dataloader = dz.full_dataloader(shuffle=False)
         with torch.no_grad():
-            train_preds = trainer.predict(dz, dataloader)
+            preds = trainer.predict(dz, dataloader)
         # chunk_len = 0
         # for batch in train_preds:
         #     chunk_len += len(batch['input']['position'])
         # print("N batches: {}".format(len(train_preds)))
         # print("chunked length: {}".format(chunk_len))
-        train_preds = unchunk_data(train_preds)
+        preds = unchunk_data(preds)
         # print("unchunked length: {}".format(len(train_preds['input'])))
         # print("debug")
 
-        est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, train_preds)
+        est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds)
 
         # plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
         plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)

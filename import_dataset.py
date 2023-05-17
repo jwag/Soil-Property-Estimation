@@ -47,7 +47,9 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             #     print(stratify_string)
             # print("Recording Configuration - soil type: {}, relative density: {}, forward velocity: {}, depth command:{}, ".\
             #     format(metadata['soil_type'], metadata['relative_density'], data['action'][1,0], data['action'][1,2]))
-            
+    
+    # Get full dataset first
+    full_dataset = np.append(dataset, test_data)
     # Split dataset into test and train. Test also includes all gravel data
     # To get a desired test train split do this
     holdout_fraction = len(test_data)/(len(dataset)+len(test_data))
@@ -60,7 +62,7 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
     print("Total Dataset Size: {}".format(total_size))
     print("Fraction of Full Dataset - train: {:.2f}, test: {:.2f}, val: {:.2f}".format(len(train_dataset)/total_size, len(test_dataset)/total_size, len(val_dataset)/total_size))
 
-    return train_dataset, val_dataset, test_dataset
+    return train_dataset, val_dataset, test_dataset, full_dataset
 
 # Combine data together that was originally part of the same sequence
 # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
