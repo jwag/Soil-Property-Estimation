@@ -17,7 +17,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/record1-tanfix-FEEtuning'
-    TRIAL_NAME = 'loam_FEEv1_rd50_wpartnomerge_grav-removed-normconfig-shallow'
+    TRIAL_NAME = 'loam_wFEE_compatible_rd100_wnopart_delta15deg_noatan'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -26,9 +26,10 @@ if __name__== "__main__":
     randomize_z_start = False
     blade_x = None
     blade_vx = 0.0
-    soil_type = 'Loam_FEEv1'
-    init_rel_density = 50.0
-    particle_config = 'Disable Merging'
+    soil_type = 'Loam'
+    init_rel_density = 100.0
+    particle_config = 'Disable'
+    FEE_compatible = True
     num_trials = 1
     H = 600
     # A single trial is composed of multiple episodes that get recorded seprately
@@ -51,7 +52,8 @@ if __name__== "__main__":
             plot_hm=True,
             soil_type=soil_type,
             init_rel_density=init_rel_density,
-            particle_config=particle_config)
+            particle_config=particle_config,
+            FEE_compatible=FEE_compatible)
         obs = env.reset(options=options)
         env.render(mode)
         a_last = env.start_cmd # Initialize with random command
