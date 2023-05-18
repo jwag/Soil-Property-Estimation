@@ -176,7 +176,7 @@ if __name__== "__main__":
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record_dataset1-FEE_compatible'
+    DIR_NAME = 'data/record_dataset2-FEE_compatible-Qfix'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
     TRIAL_NAME = 'test'

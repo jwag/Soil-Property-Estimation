@@ -16,7 +16,7 @@ if __name__== "__main__":
     mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record1-tanfix-FEEtuning'
+    DIR_NAME = 'data/debugQ-record1-tanfix-FEEtuning'
     TRIAL_NAME = 'loam_wFEE_compatible_rd100_wnopart_delta15deg_noatan'
     randomize_hm = False
     randomize_slope = False
