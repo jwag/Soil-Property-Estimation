@@ -32,6 +32,8 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             del keys[keys.index('depth')]
             data_dict = {key: data[key] for key in keys}
             metadata = data_dict['metadata'][()]
+            if np.any(data_dict['surchargeForce'] != 0):
+                raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
             # Add in original file name for tracking later on
             metadata['filename'] = x
             # Convert metadata entry to dictionary not object
@@ -324,42 +326,49 @@ def ceildiv(a, b):
     return -(a // -b)
 
 def build_FEELimits( metadata_FEE_param_names):
-    # Dict that hold bounds for the metadata fee_params that is used for clipping, and regularization
+    # Dict that hold bounds for the metadata fee_params that is used for clipping, (and regularization)
     # These values should be chosen to ensure that the params to the FEE model are within a reasonable range
     # such that the model is valid. Specifically we want to avoid issues where the model becomes invalid due to singularities.
     # However, these values can be restricted a bit further, e.g. beta > 2 deg instead of beta > 0 deg if desired.
-    FEEBounds = {}
+    FEEClipBounds = {}
     # None means no bound
     # Format [min, max]
     # TODO: Revisit all of these values
-    FEEBounds['phi'] = [0.0, torch.pi/2]
-    FEEBounds['c'] = [0.0, None]
-    FEEBounds['gamma'] = [0.0, None]
-    FEEBounds['delta'] = [0.0, torch.pi/2]
-    FEEBounds['c_a'] = [0.0, None]
+    FEEClipBounds['phi'] = [0.0, torch.pi/2]
+    FEEClipBounds['c'] = [0.0, None]
+    FEEClipBounds['gamma'] = [0.0, None]
+    FEEClipBounds['delta'] = [0.0, torch.pi/2]
+    FEEClipBounds['c_a'] = [0.0, None]
     alpha_deg_maxmin = 30
-    FEEBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    FEEClipBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     rho_buffer_deg = 2
-    FEEBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
-    FEEBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
-    FEEBounds['Q'] = [0.0, None]
-    FEEBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
+    FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
+    FEEClipBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEEClipBounds['Q'] = [0.0, None]
+    FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     beta_buffer_deg = 2
-    FEEBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    FEEClipBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
-    FEEBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
+    FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
     allowed_diff_d_ = 0.1 # 10 cm
-    FEEBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    FEEClipBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+
+    FEERegBounds = copy.deepcopy(FEEClipBounds)
+    # Override some of the bounds above to enable regularization to differ on some params than the clipping bounds
+    # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
+    # as there are some cases where our blade actually goes above ground level. 
+    FEERegBounds['d'][0] = None
+
 
     # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params
-    # prior to feeding to the integration network to help training stability. Many of these values are the same as the FEEBounds,
+    # prior to feeding to the integration network to help training stability. Many of these values are the same as the FEEClipBounds,
     # but there can not be any None values in this dict. Select reasonable values for the ranges, but even if they don't encompass
     # the entire range of the fee params found in the dataset, the model should still be able to learn to predict the full range.
-    # WARNING: Changing these values will affect model the weight of the regularization using the FEEBounds
+    # WARNING: Changing these values will affect model the weight of the regularization using the FEERegBounds
     FEERanges = {}
     # Format [min, max]
     # TODO: Revisit all of these values and check out references from Soil-Adaptive Excavation Using Reinforcement Learning paper
@@ -395,12 +404,14 @@ def build_FEELimits( metadata_FEE_param_names):
         FEERanges[key][:,i] = FEERanges[param_name]
 
     # Convert to tensors
-    # for key in FEEBounds.keys():
-    #     FEEBounds[key] = torch.tensor(FEEBounds[key], dtype=torch.float32)
+    # for key in FEEClipBounds.keys():
+    #     FEEClipBounds[key] = torch.tensor(FEEClipBounds[key], dtype=torch.float32)
+    # for key in FEERegBounds.keys():
+    #     FEERegBounds[key] = torch.tensor(FEERegBounds[key], dtype=torch.float32)
     for key in FEERanges.keys():
         FEERanges[key] = torch.tensor(FEERanges[key], dtype=torch.float32)
 
-    return FEEBounds, FEERanges
+    return FEEClipBounds, FEERegBounds, FEERanges
 
 
 class TransformMetadata(object):

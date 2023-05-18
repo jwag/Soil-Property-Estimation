@@ -294,7 +294,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.inverse_data_transform = transforms[3]
         self.normalize_transform = transforms[4]
         self.inverse_normalize_transform = transforms[5]
-        self.FEEBounds = transforms[6]
+        self.FEEClipBounds = transforms[6]
+        self.FEERegBounds = transforms[7]
 
         self.train_data, self.val_data, self.test_data, self.full_data = self._build_datasets(train, val, test, full)
         self.model = self._build_model()
@@ -426,18 +427,18 @@ class DozerSoilPropEstModel(pl.LightningModule):
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         metadata_FEE_param_names = metadata_transform.get_metadata_FEE_param_names()
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
-        FEEBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
+        FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
         inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
         data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEBounds
+        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.normalize_transform, self.inverse_data_transform,
-                                self.FEEBounds, self.metadata_transform.get_metadata_FEE_param_names(),
+                                self.FEERegBounds, self.metadata_transform.get_metadata_FEE_param_names(),
                                 self.hparams["unknown_FEE_params"])
 
     def _build_trainer(self):
@@ -518,28 +519,31 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
-                        FEE_bounds=self.FEEBounds)
+                        FEE_bounds=self.FEEClipBounds)
 
 if __name__ == '__main__':
     # TODO: Load this from file
     hparams = hparams = {
         # Required hparams
-        "data_dir": './data/record_dataset0',
-        # "data_dir": './data/debug_dataset_loader',
+        # Data Parameters
+        # "data_dir": './data/record_dataset0', 'correct_friction_angles': True,
+        # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True,
+        "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False,
         'test_fraction': 0.3,
         'soil_type_test_holdout': ['Clay'],
+        'metadata_norm_method': 'range',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
         "devices": 1,
-        "lr": 1.5e-2,
+        "lr": 1e-2,
         "limit_train_batches": None,
         "max_epochs": 100,
         "n_gpu": 1,
-        "batch_size": 500,
+        "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "gradient_clip_val": 0.1, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
+        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/loss",
         "checkpoint_monitor_mode": "min",
@@ -566,13 +570,15 @@ if __name__ == '__main__':
         'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
-        # Data Parameters
-        'correct_friction_angles': True,
-        'metadata_norm_method': 'range',
-        'Note': "debugging full dataset and plotting llog 19, Playing with grad clipping made smaller to see if is smoother now, lr, batch size. Trying to get training to be more stable(no big jumps) and a bit faster. Training without clay instead of gravel in train data and with the Q*w issue fixed. Version 13"
+        'Note': "Found bug in sim where particles were being used for all but sand.\
+            Testing out modifications to regularization and force zeroing related to d anyway. \
+            Added d clipping in FEE, stop regularization for d<0 \
+            Returning to old clip, batch, lr. - \
+            Testing with new FEE dataset. starting with log 21. Main changes: fixed test/train split, fixed Q*w issue, clay test holdout, gravity removed in dataset, \
+            friction angles fixed in dataset, (forgot to add increased delta to get z forces, FEE_compatible dataset with no particles, some grad clip/batch size/lr tuning"
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
     # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel

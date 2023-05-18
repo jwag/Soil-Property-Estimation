@@ -274,6 +274,7 @@ class FEE(nn.Module):
 
     # TODO: Add model configuration parameters
     def __init__(self, FEE_params_partial, metadata_FEE_param_names, FEE_bounds):
+        # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -393,6 +394,7 @@ class FEE(nn.Module):
         # Only use FEE model for depths that are positive
         # Need to make sure this doesn't affect the loss as it is not a function of the model... it is based on the data
         # c1 = (d > self.FEE_bounds['d'][0]) & (d < self.FEE_bounds['d'][1]) 
+        c1 = (d > self.FEE_bounds['d'][0]) # N_Q doesn't get zeroed when d is negative so we need to enforce that
         # TODO: Possibly add rho bound here and remove d bound.... rho could cause singularity
         # Only use FEE model when beta is in bounds
         # This is based on the geometry of the soil wedge in the alpha=0 case, but may need to be adjusted for other cases
@@ -403,8 +405,9 @@ class FEE(nn.Module):
         # valid = c1 & c2 & c3
         # valid = c1 & c3
         # valid = c2 & c3
+        valid = c1
         # Mask out invalid values
-        # F = F * valid
+        F = F * valid
 
         # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta+alpha
@@ -420,6 +423,7 @@ class DozerSoilPropEstNet(nn.Module):
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
                  NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None):
+        # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
         # here
@@ -447,7 +451,7 @@ class DozerSoilPropEstNet(nn.Module):
         self.physics_infused = physics_infused
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
-        self.FEE_bounds = FEE_bounds # For limiting values of the params in the network
+        self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
         # Get feat dim from sample loader
         self.example_input = self.pack(next(iter(sample_dataloader)))
         self.feat_dim = self.example_input[0].shape[2]
@@ -589,6 +593,7 @@ class CuttingForceLoss(nn.Module):
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
         self.l1_loss = nn.L1Loss(reduction='none')
+        # FEE_bounds should be FEERegBounds here
 
         # Build regularization terms for FEE
         if self.physics_infused:
