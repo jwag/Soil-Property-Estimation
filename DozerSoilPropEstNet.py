@@ -641,9 +641,9 @@ class CuttingForceLoss(nn.Module):
                     else:
                         weight = 1.0
                     self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=weight)
-                    # # Also add mse loss for d to keep it small
-                    # weight = 0.1 # This may need to be tuned
-                    # self.FEE_regularization_losses['diff_d_mse'] = lambda diff_d: torch.mean((diff_d).pow(2))*weight
+                    # Also add mse loss for d to keep it small
+                    weight = 100 # This may need to be tuned
+                    self.FEE_regularization_losses['diff_d_mse'] = lambda diff_d: torch.mean((diff_d).pow(2))*weight
 
             # Also add loss for angsum
             # TODO: make angsum computed as part of output so we don't have to do it here
@@ -699,9 +699,9 @@ class CuttingForceLoss(nn.Module):
                     reg_loss['FEE/d'] = torch.mean(reg_l)
                     reg_loss_sum += reg_loss['FEE/d']
                     # Also add mse loss for d to keep it small
-                    # reg_loss_fn =  self.FEE_regularization_losses['diff_d_mse']
-                    # reg_loss['FEE/diff_d_mse'] = reg_loss_fn(out_n['metadata']['FEE_params'][:,i])
-                    # reg_loss_sum += reg_loss['FEE/diff_d_mse']
+                    reg_loss_fn =  self.FEE_regularization_losses['diff_d_mse']
+                    reg_loss['FEE/diff_d_mse'] = reg_loss_fn(out_fee_params_n[param])
+                    reg_loss_sum += reg_loss['FEE/diff_d_mse']
             
             # Add the angsum regularization loss
             angsum_un = 0

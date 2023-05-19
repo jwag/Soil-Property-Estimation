@@ -530,8 +530,8 @@ if __name__ == '__main__':
         # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True,
         # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False,
         "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False,
-        'test_fraction': 0.3,
-        'soil_type_test_holdout': ['Clay'],
+        'test_fraction': 0.1,
+        'soil_type_test_holdout': [None],
         'metadata_norm_method': 'range',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
@@ -568,10 +568,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
+        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],#, 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Testing with no diff_d (.05 d bounds/range and diff_d_mse with weight=100)\
+            Testing without velocities less than 0.3 and only .1 test, .1 val, with no clay hold out\
             Testing out modifications to regularization and force zeroing related to d anyway. \
             Added d clipping in FEE, stop regularization for d<0 \
             Returning to old clip, batch, lr. - \
@@ -579,7 +581,7 @@ if __name__ == '__main__':
             friction angles fixed in dataset, (forgot to add increased delta to get z forces, FEE_compatible dataset with no particles, some grad clip/batch size/lr tuning"
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
     # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel

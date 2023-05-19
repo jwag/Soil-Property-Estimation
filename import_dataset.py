@@ -27,6 +27,10 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
         if x.endswith(".npz"):
             fpath = os.path.join(data_dir, x)
             data = np.load(fpath, allow_pickle=True)
+            # Throw out data where forward velocity is too low
+            # TODO: Possibly remove this
+            if data['action'][1,0] < 0.3:
+                continue
             keys = list(data.keys())
             # REMOVE DEPTH IMAGE FROM DATA for now to reduce memory issues
             del keys[keys.index('depth')]
@@ -354,7 +358,7 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
-    allowed_diff_d_ = 0.1 # 10 cm
+    allowed_diff_d_ = 0.05 # 10 cm
     FEEClipBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
     FEERegBounds = copy.deepcopy(FEEClipBounds)
@@ -394,7 +398,7 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
-    allowed_diff_d_ = 0.1 # 10 cm
+    allowed_diff_d_ = 0.05 # 10 cm
     FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
