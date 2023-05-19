@@ -380,7 +380,8 @@ def build_FEELimits( metadata_FEE_param_names):
     # Format [min, max]
     # TODO: Revisit all of these values and check out references from Soil-Adaptive Excavation Using Reinforcement Learning paper
     FEERanges['phi'] = [17*torch.pi/180, 45*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction
-    FEERanges['c'] = [0.0, 100e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa...
+    # Changing to encourage c to be more within range of values of soil we are exploring
+    FEERanges['c'] = [0.0, 10e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa...
     FEERanges['gamma'] = [14e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, 
     FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/
     FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
