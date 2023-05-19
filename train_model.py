@@ -568,10 +568,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'c', 'delta', 'beta'],#, 'diff_d'],
+        'unknown_FEE_params': ['phi', 'delta', 'beta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Tightening bounds/ranges on beta\
+            Testing without c to see if phi can be properly \
             Testing with no diff_d (.05 d bounds/range and diff_d_mse with weight=100)\
             Testing without velocities less than 0.3 and only .1 test, .1 val, with no clay hold out\
             Testing out modifications to regularization and force zeroing related to d anyway. \
@@ -582,13 +584,14 @@ if __name__ == '__main__':
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
+    checkpoint_path = None
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
     # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
     # checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
-    checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
-    # checkpoint_path = None
-
+    # checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
+    # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
+    
     dz = None
 
     if 'train' in task:

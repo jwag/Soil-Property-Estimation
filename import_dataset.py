@@ -352,8 +352,11 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEClipBounds['Q'] = [0.0, None]
     FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-    beta_buffer_deg = 2
-    FEEClipBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # beta_buffer_deg = 2
+    # FEEClipBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
+    # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
+    FEEClipBounds['beta'] = [0.2, 0.6]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
@@ -391,10 +394,13 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
     # The 2 degree buffer is arbitrary
-    beta_buffer_deg = 2
+    # beta_buffer_deg = 2
     # Not fed to the integration network, but these values will affect the regularization weighting.
     # TODO: May need to lower range if having issues with beta being too large
-    FEERanges['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # FEERanges['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
+    # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
+    # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
+    FEERanges['beta'] = [0.2, 0.6]
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
