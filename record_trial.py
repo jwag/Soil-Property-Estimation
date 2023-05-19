@@ -17,7 +17,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/debugQ-record1-tanfix-FEEtuning'
-    TRIAL_NAME = 'loam_wFEE_compatible_rd100_wnopart_delta15deg_noatan'
+    TRIAL_NAME = 'debug_delta10deg-rd50-loam'
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -27,7 +27,7 @@ if __name__== "__main__":
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Loam'
-    init_rel_density = 100.0
+    init_rel_density = 50.0
     particle_config = 'Disable'
     FEE_compatible = True
     num_trials = 1

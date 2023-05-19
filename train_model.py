@@ -528,7 +528,8 @@ if __name__ == '__main__':
         # Data Parameters
         # "data_dir": './data/record_dataset0', 'correct_friction_angles': True,
         # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True,
-        "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False,
+        # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False,
+        "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False,
         'test_fraction': 0.3,
         'soil_type_test_holdout': ['Clay'],
         'metadata_norm_method': 'range',
@@ -570,7 +571,7 @@ if __name__ == '__main__':
         'unknown_FEE_params': ['phi', 'c', 'delta', 'beta', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
-        'Note': "Found bug in sim where particles were being used for all but sand.\
+        'Note': "New dataset without surcharge bug.\
             Testing out modifications to regularization and force zeroing related to d anyway. \
             Added d clipping in FEE, stop regularization for d<0 \
             Returning to old clip, batch, lr. - \
@@ -578,11 +579,12 @@ if __name__ == '__main__':
             friction angles fixed in dataset, (forgot to add increased delta to get z forces, FEE_compatible dataset with no particles, some grad clip/batch size/lr tuning"
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
     # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
-    checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
+    # checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
+    checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
     # checkpoint_path = None
 
     dz = None
@@ -625,7 +627,7 @@ if __name__ == '__main__':
 
         est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds)
 
-        # plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
+        plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
         plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
         plt.show()
 

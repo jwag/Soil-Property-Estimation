@@ -206,7 +206,7 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, use_atan=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0):
+def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0, c1=5, min_vel=0.1):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -255,14 +255,35 @@ def plot_FEE_vs_measured(fpath, use_atan=False, dphi=0.0, dc=0.0, dgamma=0.0, dd
         Q = data['surchargeForce'][i]
         Q += dQ
         Q *= surchargeContributionFactor
+
+        ib = np.array([-math.cos(rho-alpha), math.sin(rho-alpha)])
+        # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
+        # This may cause issues because the blade is not terribly stiffly connected to the chassis
+        if vel_scaling:
+            v = data['velocity'][i,[0,2]]
+            vbw = v.dot(ib)
+            scale = math.tanh(-c1*vbw)
+        else:
+            scale = 1.0
+
+        delta_prime = scale*delta
+        c_a_prime = scale*c_a
         
         if d > 0:
-            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta_prime, c_a_prime, d, alpha, rho, w, Q, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
-        F_FEE[i,0] = math.cos(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
-        F_FEE[i,1] = math.sin(math.pi/2-rho-delta+alpha)*F_mag_FEE[i]
+
+        if v[0] < min_vel:
+            if i > 0:
+                F_FEE[i,0] = F_FEE[i-1,0]
+                F_FEE[i,1] = 0 # this part isn't quite right, but is close
+            else:
+                F_FEE[i,:] = 0
+        else:
+            F_FEE[i,0] = math.cos(math.pi/2-rho-delta_prime+alpha)*F_mag_FEE[i]
+            F_FEE[i,1] = math.sin(math.pi/2-rho-delta_prime+alpha)*F_mag_FEE[i]
 
     F = data['cuttingForce']
     s = data['surchargeForce']
