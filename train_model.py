@@ -568,10 +568,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'delta', 'beta', 'c'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['phi', 'delta', 'beta', 'c', 'diff_d'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            turning down diff_d_mse weight\
+            adding diff_d to see if it has an affect (this has mse reg and range reg)\
             chaning c range to encourge it to be smaller\
             adding c back in now that it is mostly working\
             Tightening bounds/ranges on beta\

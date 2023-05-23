@@ -642,7 +642,7 @@ class CuttingForceLoss(nn.Module):
                         weight = 1.0
                     self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=weight)
                     # Also add mse loss for d to keep it small
-                    weight = 100 # This may need to be tuned
+                    weight = 1 # This may need to be tuned
                     self.FEE_regularization_losses['diff_d_mse'] = lambda diff_d: torch.mean((diff_d).pow(2))*weight
 
             # Also add loss for angsum
