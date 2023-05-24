@@ -598,6 +598,16 @@ class MSE_reg(nn.Module):
     def forward(self, x):
         # TODO: Decide if we want our losses to return means or not.
         return (x - self.setpoint).pow(2) * self.weight
+    
+class MAE_reg(nn.Module):
+    def __init__(self, setpoint=0.0, weight=1.0):
+        super(MAE_reg, self).__init__()
+        self.weight = weight
+        self.setpoint = setpoint
+    
+    def forward(self, x):
+        # TODO: Decide if we want our losses to return means or not.
+        return torch.abs(x - self.setpoint) * self.weight
 
 
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
@@ -739,11 +749,11 @@ class CuttingForceLoss(nn.Module):
                     reg_loss_fn =  self.FEE_regularization_losses['diff_d_mse']
                     reg_loss['FEE/diff_d_mse'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     reg_loss_sum += reg_loss['FEE/diff_d_mse']
-                if param == 'c':
-                    # Add in mse loss for c to keep it small
-                    reg_loss_fn =  self.FEE_regularization_losses['c_mse']
-                    reg_loss['FEE/c_mse'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
-                    reg_loss_sum += reg_loss['FEE/c_mse']
+                # if param == 'c':
+                #     # Add in mse loss for c to keep it small
+                #     reg_loss_fn =  self.FEE_regularization_losses['c_mse']
+                #     reg_loss['FEE/c_mse'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
+                #     reg_loss_sum += reg_loss['FEE/c_mse']
             
             # Add the angsum regularization loss
             angsum_un = 0
@@ -782,12 +792,14 @@ class CuttingForceLoss(nn.Module):
             weighted_mse_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         else:
             weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
+            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
 
         metrics['FEE/weighted_mse'] = weighted_mse_loss
+        metrics['FEE/weighted_mae'] = weighted_mae_loss
         metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop
-        loss = weighted_mse_loss + reg_loss_sum
+        loss = weighted_mae_loss + reg_loss_sum
         return loss, metrics
     
     def compute_metrics(self, pred, truth):

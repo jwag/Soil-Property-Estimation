@@ -572,6 +572,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Trying to establish new baseline with MAE instead of MSE, and param ranges (for phi and c) back to normal TODO:beta\
+            Removed c mse loss, replaced force mse loss with mae loss May need to up LR. Trying to see if this helps gravel and sand\
             Switched back to 1, .1 xz mse loss, added c mse reg with weight 0.01 (this helps, but trades off performance for cohesive vs non cohesive soils)\
             Try changing weight of z force back to 1 (didn't help, but might mean I need to up lr or MSE loss weight)\
             Pulling delta back out for now. And trying to change range of phi and c to reduce confusion\
