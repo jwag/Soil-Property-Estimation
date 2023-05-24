@@ -572,6 +572,12 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Switched back to 1, .1 xz mse loss, added c mse reg with weight 0.01 (this helps, but trades off performance for cohesive vs non cohesive soils)\
+            Try changing weight of z force back to 1 (didn't help, but might mean I need to up lr or MSE loss weight)\
+            Pulling delta back out for now. And trying to change range of phi and c to reduce confusion\
+            Adding delta back in... Turned N_gamma_beta back to correct setpoint\
+            Testing out setting N_gamma_beta regularization to have higher setpoint...\
+            Trying adding cutting force in observations to see if it has an effect at reducing phi-c confusion\
             Lowering N_gamma_beta regularization weight to 0.01\
             Tweaked regularization to use normalized setpoint\
             Debugging adding N_gamma_beta regularization\
@@ -593,7 +599,7 @@ if __name__ == '__main__':
             friction angles fixed in dataset, (forgot to add increased delta to get z forces, FEE_compatible dataset with no particles, some grad clip/batch size/lr tuning"
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval', 'train'] # ['train', 'test', 'eval']
     checkpoint_path = None
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
@@ -601,6 +607,7 @@ if __name__ == '__main__':
     # checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
     # checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
     # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
+    checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
     
     dz = None
 
