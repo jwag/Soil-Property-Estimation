@@ -572,6 +572,10 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Lowering N_gamma_beta regularization weight to 0.01\
+            Tweaked regularization to use normalized setpoint\
+            Debugging adding N_gamma_beta regularization\
+            Trying with smaller beta clipping, reg, and ranges to encourage better est. of phi (this didn't help-reverting)\
             Now trying removing delta from unknown params. Idea is to see if phi is estimated better in this case.\
             This may tell us that adding in the vel dependence could help.\
             turning down diff_d_mse weight\

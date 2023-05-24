@@ -356,6 +356,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEEClipBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
     # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
+    # FEEClipBounds['beta'] = [0.2, 0.5] #tweaking lower to encourage smaller values
     FEEClipBounds['beta'] = [0.2, 0.6]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     angsum_buffer_deg = 2
@@ -401,12 +402,15 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERanges['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
     # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
-    FEERanges['beta'] = [0.2, 0.6]
+    # FEERanges['beta'] = [0.2, 0.3] # Making a lot smaller to encourage smaller values
+    FEERanges['beta'] = [0.2, 0.6] 
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
     allowed_diff_d_ = 0.05 # 10 cm
     FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    # Adding range for N_gamma_beta as IDK where else to put it
+    FEERanges['N_gamma_beta'] = [1.0, 10.0] # TODO: Revisit these values, this is just a guess
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'
@@ -535,6 +539,9 @@ class NormalizeDozerSoil(object):
             elif key in self.keys:
                 norm_key = key
                 sample[key] = self.apply_normalization(sample[key], norm_key)
+            elif key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
+                norm_key = key
+                sample[key] = self.apply_normalization(sample[key], norm_key)
             else:
                 continue
         
@@ -575,8 +582,10 @@ class NormalizeDozerSoil(object):
                 return self.apply_gaussian_normalization(samp, norm_key)
             else:
                 raise Exception("Invalid metadata normalization method")
-        else:
+        elif norm_key in self.keys:
             return self.apply_gaussian_normalization(samp, norm_key)
+        elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
+            return self.apply_range_normalization(samp, norm_key)
 
 class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
