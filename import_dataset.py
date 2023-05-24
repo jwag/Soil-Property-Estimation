@@ -364,6 +364,9 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
     allowed_diff_d_ = 0.05 # 10 cm
     FEEClipBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    # Max commanded velocity is 1 m/s, but system is a bit oscillatory sometimes resulting in higher velocities. 
+    FEEClipBounds['vx'] = [-2, 2]
+    FEEClipBounds['vz'] = [-2, 2] 
 
     FEERegBounds = copy.deepcopy(FEEClipBounds)
     # Override some of the bounds above to enable regularization to differ on some params than the clipping bounds
@@ -411,8 +414,11 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
     allowed_diff_d_ = 0.05 # 10 cm
     FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    FEERanges['vx'] = [0, 1] # Max commanded velocity is 1 m/s
+    FEERanges['vz'] = [-1, 1] # Not sure what this should be exactly
     # Adding range for N_gamma_beta as IDK where else to put it
     FEERanges['N_gamma_beta'] = [1.0, 10.0] # TODO: Revisit these values, this is just a guess
+    FEERanges['dN_gamma_beta'] = [-0.1, 0.1] # TODO: Revisit these values, this is just a guess
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'
@@ -441,7 +447,7 @@ class TransformMetadata(object):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d']
+                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
 
     def __call__(self, data):
         metadata = data['metadata']
@@ -476,6 +482,8 @@ class TransformMetadata(object):
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
         metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = 0.0
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vx')] = data['velocity'][-1,0]
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vz')] = data['velocity'][-1,2]
 
 
         # Set metadata_processed to true

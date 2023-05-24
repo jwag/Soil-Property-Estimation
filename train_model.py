@@ -568,10 +568,17 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'beta', 'c', 'diff_d'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['phi', 'beta', 'c', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Trying with dN_gamma_beta reg weight=.01\
+            Fixed scaling of N_gamma_beta\
+            Trying adding a mae reg on beta with weight 1 (for real this time) (didn't help disabling)\
+            trying with diff_d_mse weight set to 0.1. hope is that allowing for more variation in depth will reduce use of c to get higher values. (didn't have a big effect)\
+            Adding back in delta\
+            Testing adding vel scaling to FEE (made worse)\
+            Tuning c MSE reg weight. set to 0.03 now (didn't really help)\
             Added back in c reg, but made it MAE instead of MSE with weight 0.01\
             Trying to establish new baseline with MAE instead of MSE, and param ranges (for phi and c) back to normal TODO:beta\
             Removed c mse loss, replaced force mse loss with mae loss May need to up LR. Trying to see if this helps gravel and sand\
@@ -610,7 +617,8 @@ if __name__ == '__main__':
     # checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
     # checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
     # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
-    checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
+    # checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
+    checkpoint_path = './lightning_logs/version_55/checkpoints/epoch=47-step=1680.ckpt' # with vel scaling
     
     dz = None
 
