@@ -627,24 +627,32 @@ class ReLU_bound(nn.Module):
         return l, valid
     
 class MSE_reg(nn.Module):
-    def __init__(self, setpoint=0.0, weight=1.0):
+    def __init__(self, setpoint=0.0, weight=1.0, max=None):
         super(MSE_reg, self).__init__()
         self.weight = weight
         self.setpoint = setpoint
+        self.max = max
     
     def forward(self, x):
         # TODO: Decide if we want our losses to return means or not.
-        return (x - self.setpoint).pow(2) * self.weight
+        out = (x - self.setpoint).pow(2) * self.weight
+        if self.max is not None:
+            out = torch.clamp(out, max=self.max)
+        return out
     
 class MAE_reg(nn.Module):
-    def __init__(self, setpoint=0.0, weight=1.0):
+    def __init__(self, setpoint=0.0, weight=1.0, max=None):
         super(MAE_reg, self).__init__()
         self.weight = weight
         self.setpoint = setpoint
+        self.max = max
     
     def forward(self, x):
         # TODO: Decide if we want our losses to return means or not.
-        return torch.abs(x - self.setpoint) * self.weight
+        out = torch.abs(x - self.setpoint) * self.weight
+        if self.max is not None:
+            out = torch.clamp(out, max=self.max)
+        return out
 
 
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
@@ -747,10 +755,11 @@ class CuttingForceLoss(nn.Module):
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.01 # This may need to be tuned
+            weight = 0.05 # This may need to be tuned
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
-            self.FEE_regularization_losses[param] = MSE_reg(setpoint=setpoint_n, weight=weight)
+            max_n = 1.0
+            self.FEE_regularization_losses[param] = MSE_reg(setpoint=setpoint_n, weight=weight, max=max_n)
 
 
     def forward(self, out, target):
@@ -804,7 +813,7 @@ class CuttingForceLoss(nn.Module):
                     # Add in mse loss for c to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['c_mae']
                     reg_loss['FEE/c_mae'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
-                    reg_loss_sum += reg_loss['FEE/c_mae']
+                    reg_loss_sum += reg_loss['FEE/c_mae'] # Disabling for now
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['beta_mae']

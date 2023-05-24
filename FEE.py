@@ -10,7 +10,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
 
     # ## Parameters
     # # Soil properties
@@ -29,6 +29,9 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
 
     # # Outside Forces
     # Q = 10                   # surcharge force per tool width
+
+    # vx and vz are for scaling
+    # If not provided set to a larger value keep the scaling from having a significant effect
 
 
     def N_gamma_fn(beta, print_ang_sum=False):
@@ -138,6 +141,14 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, beta=None, min_force=Tru
         print("ang_sum = delta + rho + phi + beta = " + str(ang_sum*180/math.pi))
         print("----------------------------------")
 
+    # Scale delta and c with velocity
+    ib = np.array([-math.cos(rho-alpha), math.sin(rho-alpha)])
+    v = np.array([vx,vz])
+    vbw = v.dot(ib)
+    scale = math.tanh(-c1*vbw)
+    delta = scale*delta
+    c_a = scale*c_a
+    
     if min_force:
         if minimizer=='fast':
             res = minimize_scalar(N_gamma_fn, bounds=[5/180 * math.pi, 60/180 * math.pi ], method='bounded')
@@ -238,7 +249,9 @@ def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=
 
     d_test = 0.1 # Not used in computing beta. TODO: Clean this up so we can just get beta from a funciton call
     Q_test = 0.0
-    _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, min_force=True, minimizer='accurate')
+    vx_test = 2.0
+    vz_test = 0.0
+    _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, vx_test, vz_test, min_force=True, minimizer='accurate')
     # beta = 23.0 * math.pi/180
     beta += dbeta
     print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
@@ -256,21 +269,17 @@ def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=
         Q += dQ
         Q *= surchargeContributionFactor
 
-        ib = np.array([-math.cos(rho-alpha), math.sin(rho-alpha)])
         # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
         # This may cause issues because the blade is not terribly stiffly connected to the chassis
         if vel_scaling:
-            v = data['velocity'][i,[0,2]]
-            vbw = v.dot(ib)
-            scale = math.tanh(-c1*vbw)
+            vx =data['velocity'][i,0]
+            vz =data['velocity'][i,2]
         else:
-            scale = 1.0
-
-        delta_prime = scale*delta
-        c_a_prime = scale*c_a
+            vx = 2.0
+            vz = 0.0
         
         if d > 0:
-            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta_prime, c_a_prime, d, alpha, rho, w, Q, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx, vz, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0

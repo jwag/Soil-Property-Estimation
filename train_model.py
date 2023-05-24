@@ -572,6 +572,14 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Changed back. No beta mae, c mae reg weight now .02. Trying again\
+            Increased c mae reg weight to .05 and decreased beta mae reg to .05\
+            Adding back in beta reg with weight .1\
+            Adding back in c mae reg. Might try beta next\
+            Changing dN_gamma_beta weight to .05. .1 might have been a bit big\
+            added max to dN_gamma_beta reg loss(MSE not MAE!) to get rid of huge loss at start of training\
+            Making dN_gamma_beta reg weight .001\
+            Try getting rid of c MAE reg and letting dN_gamma_beta reg work on its own\
             Trying with dN_gamma_beta reg weight=.01\
             Fixed scaling of N_gamma_beta\
             Trying adding a mae reg on beta with weight 1 (for real this time) (didn't help disabling)\
