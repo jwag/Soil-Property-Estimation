@@ -755,7 +755,7 @@ class CuttingForceLoss(nn.Module):
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.05 # This may need to be tuned
+            weight = 0.02 # This may need to be tuned
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             max_n = 1.0
@@ -854,7 +854,7 @@ class CuttingForceLoss(nn.Module):
             reg_loss_fn =  self.FEE_regularization_losses[param]
             reg_l = torch.mean(reg_loss_fn(out_n[param]))
             reg_loss['FEE/'+param] = reg_l
-            reg_loss_sum += reg_loss['FEE/'+param]
+            # reg_loss_sum += reg_loss['FEE/'+param]
 
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)

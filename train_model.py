@@ -568,10 +568,13 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'beta', 'c', 'diff_d', 'delta'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['phi', 'beta', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Disabling dN_gamma_beta to see if that makes the training less noisy. Trying to id source of noise\
+            Without c, phi is somewhat over estimated and force loss is not as good as I would like. Trying turning down dN_gamma_beta to .02\
+            Trying without c to see if phi is correctly estimated\
             Changed back. No beta mae, c mae reg weight now .02. Trying again\
             Increased c mae reg weight to .05 and decreased beta mae reg to .05\
             Adding back in beta reg with weight .1\
