@@ -722,13 +722,18 @@ class CuttingForceLoss(nn.Module):
                 elif param == 'c':
                     # Add loss to try and keep c small since it is more of a free parameter in the model and tends to be overestimated
                     param = 'c'
-                    weight = 0.01 # This may need to be tuned
+                    weight = 1.0 # This may need to be tuned
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
                 elif param == 'beta': # Unjustifed regularization for beta, but hoping it makes phi bigger and c smaller
                     weight = 1.0 # This may need to be tuned
                     setpoint_un = 0.0
+                    setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
+                    self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
+                elif param == 'phi': # Trying to encourage phi to be bigger
+                    weight = 1.0
+                    setpoint_un = 1.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
             
@@ -748,18 +753,18 @@ class CuttingForceLoss(nn.Module):
             # TODO: This should actually be based on having the derivative of N_gamma wrt beta be zero
             # Not just N_gamma being small. 
             param = 'N_gamma_beta'
-            weight = 0.01 # This may need to be tuned
+            weight = 1 # This may need to be tuned # Setting to 1 to enable better understanding of loss value for debugging
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
-            self.FEE_regularization_losses[param] = MSE_reg(setpoint=setpoint_n, weight=weight)
+            self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.02 # This may need to be tuned
+            weight = 1 # This may need to be tuned # Making 1 to enable understanding of the derivative value better for debugging
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
-            max_n = 1.0
-            self.FEE_regularization_losses[param] = MSE_reg(setpoint=setpoint_n, weight=weight, max=max_n)
+            max_n = 1.0 # Should correspond to the limits of the derivative of N_gamma wrt beta
+            self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight, max=max_n)
 
 
     def forward(self, out, target):
@@ -813,12 +818,16 @@ class CuttingForceLoss(nn.Module):
                     # Add in mse loss for c to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['c_mae']
                     reg_loss['FEE/c_mae'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
-                    reg_loss_sum += reg_loss['FEE/c_mae'] # Disabling for now
+                    reg_loss_sum += reg_loss['FEE/c_mae']*0.1 # Changing weight here instead
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['beta_mae']
                     reg_loss['FEE/beta_mae'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # reg_loss_sum += reg_loss['FEE/beta_mae'] # Disable for now as it is not helping
+                elif param == 'phi':
+                    reg_loss_fn =  self.FEE_regularization_losses['phi_mae']
+                    reg_loss['FEE/phi_mae'] = torch.mean(reg_loss_fn(out_fee_params_n[param]))
+                    # reg_loss_sum += reg_loss['FEE/phi_mae']*0.01 # Tune gain here to enable better debugging
             
             # Add the angsum regularization loss
             angsum_un = 0
@@ -854,7 +863,7 @@ class CuttingForceLoss(nn.Module):
             reg_loss_fn =  self.FEE_regularization_losses[param]
             reg_l = torch.mean(reg_loss_fn(out_n[param]))
             reg_loss['FEE/'+param] = reg_l
-            # reg_loss_sum += reg_loss['FEE/'+param]
+            reg_loss_sum += reg_loss['FEE/'+param]*0.1 # weighting here to enable better understanding of logs
 
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)

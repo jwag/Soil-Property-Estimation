@@ -568,10 +568,17 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['phi', 'beta', 'diff_d', 'delta'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['c', 'beta', 'phi'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            This is ok, but phi is still too big in some cases. I want to try and see if encouraging c to be small could have a better effect. Disabling phi_mae and setting c weight to .1 from .01 in 80 version 80\
+            This phi_mae reg helped, but makes phi too big. making weight 10x less to .01. Just want to encourage it to swap phi for c when selecting values\
+            Adding in phi even with dN_gamma_reg made the model confuse phi and c. Trying to encourage phi to be larger in general with .1 weight and target of 1\
+            Adding back in phi and leaving dN_gamma_beta reg with .1 weight and scale from last run [-10,10]. Idea is to see if we can get good est. of both of these params when delta and diff_d are not being used\
+            Changed scaling to better interpret N_gamma and dN_gamma losses. enabling DN_gamaa reg with weight of .1, but weight logged uses 1 (This seems to do a good job of getting beta to the correct value)\
+            Trying with only beta and c. Goal is to see if N_gamma_beta is actually being minimized when sources of error from other params are removed\
+            Now trying without phi and adding back in c\
             Disabling dN_gamma_beta to see if that makes the training less noisy. Trying to id source of noise\
             Without c, phi is somewhat over estimated and force loss is not as good as I would like. Trying turning down dN_gamma_beta to .02\
             Trying without c to see if phi is correctly estimated\
