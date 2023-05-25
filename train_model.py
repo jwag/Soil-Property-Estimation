@@ -572,6 +572,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Re working loss function to be a bit cleaner. Should have same results as last run (84) \
             This is ok, but phi is still too big in some cases. I want to try and see if encouraging c to be small could have a better effect. Disabling phi_mae and setting c weight to .1 from .01 in 80 version 80\
             This phi_mae reg helped, but makes phi too big. making weight 10x less to .01. Just want to encourage it to swap phi for c when selecting values\
             Adding in phi even with dN_gamma_reg made the model confuse phi and c. Trying to encourage phi to be larger in general with .1 weight and target of 1\
