@@ -572,6 +572,10 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Trying to get working well for non-cohesive soils. Encourage c to be small by c reg .03, no Nc or phi reg (meant to up it to .3, but set to .03 instead and this is working best so far)\
+            Enabling phi reg, but making setpoint 0 to keep phi small with weight of 0.01-for real this time\
+            Making z mae weight .2 to see if that helps with phi overestimation now (didn't really hurt, but didn't fix phi)\
+            Adding N_c reg with 10 setpoint and 0.1 weight. Turned c reg back to .01. no phi reg (Not much different than phi reg)\
             Re working loss function to be a bit cleaner. Should have same results as last run (84) \
             This is ok, but phi is still too big in some cases. I want to try and see if encouraging c to be small could have a better effect. Disabling phi_mae and setting c weight to .1 from .01 in 80 version 80\
             This phi_mae reg helped, but makes phi too big. making weight 10x less to .01. Just want to encourage it to swap phi for c when selecting values\

@@ -451,7 +451,7 @@ class FEE(nn.Module):
         F = torch.unsqueeze(F,dim=1)*torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
         # TODO: Resume here.
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
-        return F, N_gamma_beta, dN_gamma_beta # TODO: Consider returning params here instead of directly from transformer and include limits...
+        return F, N_gamma_beta, dN_gamma_beta, N_c # TODO: Consider returning params here instead of directly from transformer and include limits...
 
 class DozerSoilPropEstNet(nn.Module):
 
@@ -561,15 +561,16 @@ class DozerSoilPropEstNet(nn.Module):
             fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
             est_params_n = out # TODO: Double check that this is not modifed after the next line. Verified!
-            f_un, N_gamma_beta, dN_gamma_beta = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+            f_un, N_gamma_beta, dN_gamma_beta, N_c = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
             # Normalize the output forces
-            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
+            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
             f_dict_n = self.normalize(f_dict_un)
             f_n = f_dict_n['cuttingForce']
             N_gamma_beta_n = f_dict_n['N_gamma_beta']
             dN_gamma_beta_n = f_dict_n['dN_gamma_beta']
+            N_c_n = f_dict_n['N_c']
 
-            return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n
+            return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n
         else:
             return out # which is f_n
     
@@ -603,6 +604,7 @@ class DozerSoilPropEstNet(nn.Module):
             out_dict['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([out[0].shape[0], -1])
             out_dict['N_gamma_beta'] = out[2]
             out_dict['dN_gamma_beta'] = out[3]
+            out_dict['N_c'] = out[4]
         else:
             out_dict = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(out.shape[0], dtype=torch.bool, device=out[0].device)}}
 
@@ -722,7 +724,7 @@ class CuttingForceLoss(nn.Module):
                 elif param == 'c':
                     # Add loss to try and keep c small since it is more of a free parameter in the model and tends to be overestimated
                     param = 'c'
-                    weight = 0.1 # This may need to be tuned
+                    weight = 0.03 # This may need to be tuned
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
@@ -766,6 +768,12 @@ class CuttingForceLoss(nn.Module):
             max_n = 1.0 # Should correspond to the limits of the derivative of N_gamma wrt beta
             self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight, max=max_n)
 
+            # Add loss for N_c
+            param = 'N_c'
+            weight = 0.1 # This may need to be tuned
+            setpoint_un = 10.0 # Could try switching this to 0 and making the weight negative and putting a max on it
+            setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
+            self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
 
     def forward(self, out, target):
         loss_key = 'cuttingForce'
@@ -875,7 +883,14 @@ class CuttingForceLoss(nn.Module):
             reg_loss_fn =  self.FEE_regularization_losses[param]
             rl = torch.mean(reg_loss_fn(out_n[param]))
             reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-            reg_loss_sum += rl # weighting here to enable better understanding of logs
+            reg_loss_sum += rl
+
+            # Add the N_c regularization loss
+            param = 'N_c'
+            reg_loss_fn =  self.FEE_regularization_losses[param]
+            rl = torch.mean(reg_loss_fn(out_n[param]))
+            reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+            # reg_loss_sum += rl
 
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
@@ -886,7 +901,7 @@ class CuttingForceLoss(nn.Module):
             weighted_mae_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         else:
             weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
-            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
+            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.2]).to(out_n[loss_key].device))
 
         metrics['FEE/weighted_mse'] = weighted_mse_loss
         metrics['FEE/weighted_mae'] = weighted_mae_loss

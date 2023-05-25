@@ -419,6 +419,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # Adding range for N_gamma_beta as IDK where else to put it
     FEERanges['N_gamma_beta'] = [1.0, 10.0] # TODO: Revisit these values, this is just a guess
     FEERanges['dN_gamma_beta'] = [-10, 10] # Somewhat arbitrary, but comes from graphing dN_gamma_beta
+    FEERanges['N_c'] = [1, 10] # Somewhat arbitrary, but comes from graphing N_c
 
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'
