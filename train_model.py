@@ -13,7 +13,7 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata
+                                        TransformMetadata, CorrectDataset
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
 import warnings
 from FEE import FEE
@@ -421,8 +421,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_transforms(self, data):
         # First compute the mean and std of the training data for normalization
-        metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", True))
-        data_transform = transforms.Compose([MakePositionRelative()]) 
+        metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+        corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
+        data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         metadata_FEE_param_names = metadata_transform.get_metadata_FEE_param_names()
@@ -431,7 +432,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
         inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
-        data_transform = transforms.Compose([MakePositionRelative(), normalize_transform])
+        data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
     
@@ -526,10 +527,10 @@ if __name__ == '__main__':
     hparams = hparams = {
         # Required hparams
         # Data Parameters
-        # "data_dir": './data/record_dataset0', 'correct_friction_angles': True,
-        # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True,
-        # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False,
-        "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False,
+        "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
+        # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True, 'remove_gravity': True,
+        # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False, , 'remove_gravity': False,
+        # "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
         'test_fraction': 0.1,
         'soil_type_test_holdout': [None],
         'metadata_norm_method': 'range',
@@ -572,6 +573,9 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Making sure adding gravity removal option doesn't break anything\
+            Trying running without physics to make sure it still works\
+            Last run was great. Allowing diff_d to have a bit more leeway by changing to MAE from MSE (overall worse-reverting to MSE)\
             Could try decreasing diff_d_mse weight a bit more, but lets try adding delta back in first.\
             Now reducing the diff_d_mse weight a bit (.05 from .1) to allow for a bit more wiggle.\
             Adding back in diff_d to see if it can help. Hopefully this will make clay look a bit better (It did. overall decent improvement)\
@@ -684,11 +688,12 @@ if __name__ == '__main__':
         # print("unchunked length: {}".format(len(train_preds['input'])))
         # print("debug")
 
-        est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds)
+        if hparams['physics_infused']:
+            est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds)
 
-        plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
-        plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
-        plt.show()
+            plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
+            plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
+            plt.show()
 
     # plot_prediction(input, output, seq)
     # plot_FEE_params(input, output, seq, dz.model.metadata_FEE_param_names, dz.hparams['unknown_FEE_params'])

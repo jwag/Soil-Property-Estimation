@@ -36,8 +36,8 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             del keys[keys.index('depth')]
             data_dict = {key: data[key] for key in keys}
             metadata = data_dict['metadata'][()]
-            if np.any(data_dict['surchargeForce'] != 0):
-                raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
+            # if np.any(data_dict['surchargeForce'] != 0):
+            #     raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
             # Add in original file name for tracking later on
             metadata['filename'] = x
             # Convert metadata entry to dictionary not object
@@ -383,7 +383,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges = {}
     # Format [min, max]
     # TODO: Revisit all of these values and check out references from Soil-Adaptive Excavation Using Reinforcement Learning paper
-    FEERanges['phi'] = [17*torch.pi/180, 45*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction
+    FEERanges['phi'] = [17*torch.pi/180, 45*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction # Consider making top bound larger to allow for better selection of phi
     # FEERanges['phi'] = [25*torch.pi/180, 60*torch.pi/180] # Debugging 
     # Changing to encourage c to be more within range of values of soil we are exploring
     FEERanges['c'] = [0.0, 10e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa..
@@ -496,24 +496,21 @@ class TransformMetadata(object):
     def get_metadata_FEE_param_names(self):
         return self.metadata_FEE_param_names
     
-# class TransformDozerSoil(object):
-#     """Compute any other features from the dataset that we don't want to be part of the network itself
-#         Compute depth of cut
-#     """
+class CorrectDataset(object):
+    """Apply any corrections required to the non-metadata portion of the dataset
+    """
 
-#     def __init__(self):
-#         pass
+    def __init__(self, remove_gravity=False):
+        self.remove_gravity = remove_gravity
+        self.mass = 400 # kg
 
-#     def __call__(self, sample):
-#         # Transforms for computing depth of cut. decide if we want to embed into network or if we want to do it here
-#         soil_surface_height = sample['metadata']['cut_depth_offset']
-#         alpha = sample['metadata']['soil_surface_angle']
-#         rho = sample['metadata']['soil_tool_angle']
-#         # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
-#         cut_depth = -(sample['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-#         sample['cut_depth'] = cut_depth[:, np.newaxis]
+    def __call__(self, sample):
+        # Remove gravity from z force if requested
+        if self.remove_gravity:
+            # Hardcode mass. Gravity is now being removed before data collection so this won't be needed
+            sample['cuttingForce'][:,1] -= self.mass * 9.81
 
-#         return sample
+        return sample
 
 class NormalizeDozerSoil(object):
     """Normalize the dataset to have zero mean and unit variance
