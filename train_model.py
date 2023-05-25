@@ -568,10 +568,12 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'unknown_FEE_params': ['c', 'beta', 'phi'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Now reducing the diff_d_mse weight a bit (.05 from .1) to allow for a bit more wiggle.\
+            Adding back in diff_d to see if it can help. Hopefully this will make clay look a bit better (It did. overall decent improvement)\
             Trying to get working well for non-cohesive soils. Encourage c to be small by c reg .03, no Nc or phi reg (meant to up it to .3, but set to .03 instead and this is working best so far)\
             Enabling phi reg, but making setpoint 0 to keep phi small with weight of 0.01-for real this time\
             Making z mae weight .2 to see if that helps with phi overestimation now (didn't really hurt, but didn't fix phi)\

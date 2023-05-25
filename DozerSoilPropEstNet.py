@@ -716,7 +716,7 @@ class CuttingForceLoss(nn.Module):
                     self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=weight)
                     # Also add mse loss for d to keep it small
                     param = 'diff_d'
-                    weight = .1 # This may need to be tuned
+                    weight = .05 # This may need to be tuned
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     weight = 1 # This may need to be tuned
