@@ -578,6 +578,8 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Changing z end2end weight to .2 from .1. Hoping to get z contribution lower\
+            Testing changing the force prediction to a mean of the last 10 steps. Hope is that this will encourage more even parameter estimates (maybe reduced variance a bit, but not much, qualitatively looks better in roll outs though)\
             changed to 0.3 and now setting z weight of reg to .1 to allow for z contributions on same order of magnitude as x\
             now trying 0.5. trying to find compromise\
             That just regressed to the non-physics infused model. Now try weight 1.0\

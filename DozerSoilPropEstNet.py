@@ -810,11 +810,13 @@ class CuttingForceLoss(nn.Module):
         # Use final measured force as the target. This is the last timestep of the sequence
         # TODO: Could make this into a function as part of the normalize/inverse normalize functions then we only have to have one function
         # and don't have to check if the data is normalized or not each time
-        target_force = target[loss_key][:,-1,:]
+        # target_force = target[loss_key][:,-1,:]
+        avg_samples = 10
+        target_force = torch.mean(target[loss_key][:,-avg_samples:], dim=1)
         truth = {loss_key: target_force, 'metadata': target['metadata']}
         truth_n, truth_un = get_norm_unnorm(truth, self.normalize, self.inverse_normalize)
 
-        metrics = self.compute_metrics(out_un, truth_un)
+        metrics = self.compute_metrics(out_un, truth_un) # Using average of force for truth not the last timestep. May want to change
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
         reg_loss_sum = 0
         if self.physics_infused:
@@ -923,7 +925,7 @@ class CuttingForceLoss(nn.Module):
                 # Add the end2end regularization loss
                 param = 'end2end'
                 reg_loss_fn =  self.FEE_regularization_losses[param]
-                rl = torch.mean(reg_loss_fn(out_n[param])*torch.tensor([1, 0.1]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
+                rl = torch.mean(reg_loss_fn(out_n[param])*torch.tensor([1, 0.2]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
                 mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
                 rl = mean_factor*torch.sum(rl)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
