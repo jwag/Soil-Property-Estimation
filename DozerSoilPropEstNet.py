@@ -968,8 +968,9 @@ class CuttingForceLoss(nn.Module):
         loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
         loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
-        loss_end2endx_std, loss_end2endx_mean = torch.std_mean(pred['end2end'][:,0])
-        loss_end2endx_std, loss_end2endz_mean = torch.std_mean(pred['end2end'][:,1])
+        if self.add_end2end:
+            loss_end2endx_std, loss_end2endx_mean = torch.std_mean(pred['end2end'][:,0])
+            loss_end2endx_std, loss_end2endz_mean = torch.std_mean(pred['end2end'][:,1])
 
         # metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
         #     'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
@@ -981,9 +982,10 @@ class CuttingForceLoss(nn.Module):
             'N_dir_mean': loss_N_dir_mean,
             'Nx_mean': loss_Nx_mean,
             'Nz_mean': loss_Nz_mean,
-            'N_mag_percent_mean': loss_N_mag_percent_mean,
-            'end2endx_mean': loss_end2endx_mean,
-            'end2endz_mean': loss_end2endz_mean}
+            'N_mag_percent_mean': loss_N_mag_percent_mean}
+        if self.add_end2end:
+            metrics.update({'end2endx_mean': loss_end2endx_mean,
+                'end2endz_mean': loss_end2endz_mean})
         
         return metrics
 

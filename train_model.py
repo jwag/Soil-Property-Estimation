@@ -531,10 +531,10 @@ if __name__ == '__main__':
     hparams = hparams = {
         # Required hparams
         # Data Parameters
-        "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
+        # "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
         # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True, 'remove_gravity': True,
         # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False, , 'remove_gravity': False,
-        # "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
+        "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
         'test_fraction': 0.1,
         'soil_type_test_holdout': [None],
         'metadata_norm_method': 'range',
@@ -573,11 +573,14 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'add_end2end': True,
+        'add_end2end': False,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Disabling end2end to see if the other factors are what is making a difference - log 134\
+            Increasing weight of z end2end to .4 to see if that helps est phi correctly. log 133 (not as good as 95)\
+            Testing again with FEE dataset. Only things changed are addition of end2end, averaging target force, diff_d_mae weight. (worked ok, but overestimated phi)\
             Reverting changes to phi and delta clipping to see if that allows for better FEE est. of forces. Idea is phi may be larger due to vortex contact stiffness stuff \
             Trying the opposite with end2end reg z from .4 to .05. Idea is z force is really non-FEE like in this dataset so we need end2end to capture it (not helpful changing back t .2) (128 still best)\
             Changing end2end z weight to .4 from .2. Hoping this will allow delta to grow larger while keeping other params closer to their pseudo ground truth values-  log 129 (overall a bit worse, similar param results worse force pred)\
