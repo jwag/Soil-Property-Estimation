@@ -940,7 +940,7 @@ class CuttingForceLoss(nn.Module):
             weighted_mae_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         else:
             mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
-            weight = 2.0 # Make the model care more about mae than regularization
+            weight = 1.0 # Make the model care more about mae than regularization
             weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device), dim=0)
             weighted_mse_loss = mean_factor*torch.sum(weighted_mse_loss)*weight
             weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.2]).to(out_n[loss_key].device), dim=0)
