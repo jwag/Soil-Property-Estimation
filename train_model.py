@@ -430,15 +430,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
-        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"))
+        if self.hparams.get("add_end2end", False):
+            same_norm_keys_dict = {"end2end": "cuttingForce"}
+        else:
+            same_norm_keys_dict = {}
+        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
+        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.hparams['physics_infused'], self.normalize_transform, self.inverse_data_transform,
+        return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEERegBounds, self.metadata_transform.get_metadata_FEE_param_names(),
                                 self.hparams["unknown_FEE_params"])
 
@@ -520,7 +524,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
-                        FEE_bounds=self.FEEClipBounds)
+                        FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'])
 
 if __name__ == '__main__':
     # TODO: Load this from file
@@ -569,10 +573,20 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
+        'add_end2end': True,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            changed to 0.3 and now setting z weight of reg to .1 to allow for z contributions on same order of magnitude as x\
+            now trying 0.5. trying to find compromise\
+            That just regressed to the non-physics infused model. Now try weight 1.0\
+            Ok now trying again with end2end recommented in and weight to .01\
+            disabling addition of end2end in FEE and now setting weight to very small so loss doesn't affect it\
+            debuggin end2end loss - changing weight to 10 to see if it looks the same as before log 118 (not working so disabling addition in fee)\
+            Testing end2end with MAE and weight of 1 log 116\
+            trying withoug end2end to make sure I didn't break anything log 115\
+            debugging adding end2end\
             testing removing diff_d_mse while implementing something else (not terribly helpful, but changing diff_d clip range may help some)\
             Now trying the opposite. Disabling dN_gamma_beta reg (no difference than weight with .1 really)\
             also now trying to up dN_gamma_beta weight from .1 to 1 to see if that will force beta to be more correct and therefore diff_d to be larger (not helpful)\

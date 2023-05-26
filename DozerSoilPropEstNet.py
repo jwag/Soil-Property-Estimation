@@ -459,7 +459,7 @@ class DozerSoilPropEstNet(nn.Module):
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
-                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None):
+                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -486,6 +486,7 @@ class DozerSoilPropEstNet(nn.Module):
 
         self.feat_keys = feat_keys
         self.physics_infused = physics_infused
+        self.add_end2end = add_end2end
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
@@ -501,13 +502,15 @@ class DozerSoilPropEstNet(nn.Module):
         self.unknown_FEE_params = unknown_FEE_params
         self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
         n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
-        n_unknown_fee = len(self.unknown_FEE_params)
+        self.n_unknown_fee = len(self.unknown_FEE_params)
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
         self.FEE_params_partial.sort() # May need to remove this so that we preserver the order that the partial params are accessed in
 
         if self.physics_infused:
             self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
-            n_out = n_unknown_fee
+            n_out = self.n_unknown_fee
+            if add_end2end: # Add an additional force that sums with FEE force
+                n_out += dim_out
         else:
             n_out = dim_out
 
@@ -548,11 +551,16 @@ class DozerSoilPropEstNet(nn.Module):
         param_subset = self.get_known_FEE_params(torch.clone(fee_inp_n))
         out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
         out = self.fc(out)
+
         # TODO: Consider moving all of this normalization logic into the FEE model
         if self.physics_infused:
             # Making est_params out of fc net be normalized param values.
             # This may make learning the params a little easier as the scale is already correct
-            est_params_n = torch.clone(out)
+            if self.add_end2end:
+                est_params_n = torch.clone(out[:, :-2])
+                f_end2end_n = torch.clone(out[:, -2:]) # TODO: Double check indexing here
+            else:
+                est_params_n = torch.clone(out)
             # Can't normalize beta as we don't have a measurement of it in the metadata
             est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(est_params_n.shape[0], dtype=torch.bool, device=est_params_n.device)}}
             # Instead of making this dict might just be able to call this function directly
@@ -560,7 +568,7 @@ class DozerSoilPropEstNet(nn.Module):
             est_params_un = self.inverse_normalize(est_param_dict)['metadata']['FEE_params']
             fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
-            est_params_n = out # TODO: Double check that this is not modifed after the next line. Verified!
+            # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
             f_un, N_gamma_beta, dN_gamma_beta, N_c = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
             # Normalize the output forces
             f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
@@ -570,7 +578,11 @@ class DozerSoilPropEstNet(nn.Module):
             dN_gamma_beta_n = f_dict_n['dN_gamma_beta']
             N_c_n = f_dict_n['N_c']
 
-            return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n
+            if self.add_end2end:
+                f_n += f_end2end_n # Disabling for sanity check
+                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, f_end2end_n
+            else:
+                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n
         else:
             return out # which is f_n
     
@@ -605,6 +617,8 @@ class DozerSoilPropEstNet(nn.Module):
             out_dict['N_gamma_beta'] = out[2]
             out_dict['dN_gamma_beta'] = out[3]
             out_dict['N_c'] = out[4]
+            if self.add_end2end:
+                out_dict['end2end'] = out[5]
         else:
             out_dict = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(out.shape[0], dtype=torch.bool, device=out[0].device)}}
 
@@ -636,6 +650,8 @@ class MSE_reg(nn.Module):
         self.max = max
     
     def forward(self, x):
+        if type(self.setpoint) is type(torch.tensor(0.0)):
+            self.setpoint = self.setpoint.to(x.device)
         # TODO: Decide if we want our losses to return means or not.
         out = (x - self.setpoint).pow(2) * self.weight
         if self.max is not None:
@@ -650,6 +666,8 @@ class MAE_reg(nn.Module):
         self.max = max
     
     def forward(self, x):
+        if type(self.setpoint) is type(torch.tensor(0.0)):
+            self.setpoint = self.setpoint.to(x.device)
         # TODO: Decide if we want our losses to return means or not.
         out = torch.abs(x - self.setpoint) * self.weight
         if self.max is not None:
@@ -660,9 +678,10 @@ class MAE_reg(nn.Module):
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self, physics_infused, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
+    def __init__(self, physics_infused, add_end2end, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
         super(CuttingForceLoss, self).__init__()
         self.physics_infused = physics_infused
+        self.add_end2end = add_end2end
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
         self.l1_loss = nn.L1Loss(reduction='none')
@@ -774,6 +793,15 @@ class CuttingForceLoss(nn.Module):
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
 
+            if self.add_end2end:
+                # Add loss for end2end
+                param = 'end2end'
+                weight = 0.3 # This may need to be tuned
+                setpoint_un = 0.0
+                norm_key = self.normalize.same_norm_keys_dict[param] # Should be cuttingForce
+                setpoint_n = self.normalize.apply_gaussian_normalization(setpoint_un, norm_key)
+                self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
+
     def forward(self, out, target):
         loss_key = 'cuttingForce'
         # Perform the normalization/inverse normalization as needed
@@ -825,7 +853,7 @@ class CuttingForceLoss(nn.Module):
                     reg_loss_fn =  self.FEE_regularization_losses['diff_d_mse']
                     rl = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight)**2
+                    reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
                     reg_loss_sum += rl
                 elif param == 'c':
                     # Add in mse loss for c to keep it small
@@ -891,6 +919,16 @@ class CuttingForceLoss(nn.Module):
             reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
             # reg_loss_sum += rl
 
+            if self.add_end2end:
+                # Add the end2end regularization loss
+                param = 'end2end'
+                reg_loss_fn =  self.FEE_regularization_losses[param]
+                rl = torch.mean(reg_loss_fn(out_n[param])*torch.tensor([1, 0.1]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
+                mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
+                rl = mean_factor*torch.sum(rl)
+                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss_sum += rl
+
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
 
@@ -899,11 +937,15 @@ class CuttingForceLoss(nn.Module):
             weighted_mse_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
             weighted_mae_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         else:
-            weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device))
-            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.2]).to(out_n[loss_key].device))
+            mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
+            weight = 2.0 # Make the model care more about mae than regularization
+            weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device), dim=0)
+            weighted_mse_loss = mean_factor*torch.sum(weighted_mse_loss)*weight
+            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.2]).to(out_n[loss_key].device), dim=0)
+            weighted_mae_loss = mean_factor*torch.sum(weighted_mae_loss)*weight
 
-        metrics['FEE/weighted_mse'] = weighted_mse_loss
-        metrics['FEE/weighted_mae'] = weighted_mae_loss
+        metrics['FEE/weighted_mse'] = weighted_mse_loss/weight
+        metrics['FEE/weighted_mae'] = weighted_mae_loss/weight
         metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop
@@ -924,6 +966,8 @@ class CuttingForceLoss(nn.Module):
         loss_N_dir_std, loss_N_dir_mean = torch.std_mean(torch.atan2(loss_Nz, loss_Nx))
         loss_Nx_std, loss_Nx_mean = torch.std_mean(loss_Nx)
         loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
+        loss_end2endx_std, loss_end2endx_mean = torch.std_mean(pred['end2end'][:,0])
+        loss_end2endx_std, loss_end2endz_mean = torch.std_mean(pred['end2end'][:,1])
 
         # metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
         #     'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
@@ -935,7 +979,9 @@ class CuttingForceLoss(nn.Module):
             'N_dir_mean': loss_N_dir_mean,
             'Nx_mean': loss_Nx_mean,
             'Nz_mean': loss_Nz_mean,
-            'N_mag_percent_mean': loss_N_mag_percent_mean}
+            'N_mag_percent_mean': loss_N_mag_percent_mean,
+            'end2endx_mean': loss_end2endx_mean,
+            'end2endz_mean': loss_end2endz_mean}
         
         return metrics
 

@@ -516,12 +516,14 @@ class NormalizeDozerSoil(object):
     """Normalize the dataset to have zero mean and unit variance
     """
 
-    def __init__(self, mean, std, ranges, FEE_metadata_norm_method):
+    def __init__(self, mean, std, ranges, FEE_metadata_norm_method, same_norm_keys_dict):
         self.mean = mean
         self.std = std
         self.keys = list(self.mean.keys())
         self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
         self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
+        self.same_norm_keys_dict = same_norm_keys_dict # dict of keys mapping a new key to a key for a norm in mean and std
+        self.same_norm_keys = list(self.same_norm_keys_dict.keys())
 
     def __call__(self, sample):
         nkey = 'normalized'
@@ -549,6 +551,9 @@ class NormalizeDozerSoil(object):
                 sample[key] = self.apply_normalization(sample[key], norm_key)
             elif key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
                 norm_key = key
+                sample[key] = self.apply_normalization(sample[key], norm_key)
+            elif key in self.same_norm_keys:
+                norm_key = self.same_norm_keys_dict[key]
                 sample[key] = self.apply_normalization(sample[key], norm_key)
             else:
                 continue
@@ -599,12 +604,14 @@ class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
     """
 
-    def __init__(self, mean, std, ranges, FEE_metadata_norm_method):
+    def __init__(self, mean, std, ranges, FEE_metadata_norm_method, same_norm_keys_dict):
         self.mean = mean
         self.std = std
         self.keys = list(mean.keys())
         self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
         self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
+        self.same_norm_keys_dict = same_norm_keys_dict # dict of keys mapping a new key to a key for a norm in mean and std
+        self.same_norm_keys = list(self.same_norm_keys_dict.keys())
 
     def __call__(self, sample):
         nkey = 'normalized'
@@ -630,12 +637,16 @@ class InverseNormalize(object):
                 norm_key = key + '*' + metadata_fee_key
                 samp = sample[key][metadata_fee_key]
                 sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
-            elif key not in self.keys:
-                continue
-            else:
+            elif key in self.keys:
                 norm_key = key
                 samp = sample[key]
                 sample[key] = self.apply_inverse_normalization(samp, norm_key)
+            elif key in self.same_norm_keys:
+                norm_key = self.same_norm_keys_dict[key]
+                samp = sample[key]
+                sample[key] = self.apply_inverse_normalization(samp, norm_key)
+            else:
+                continue
         
         # Set normalized to false
         sample['metadata'][nkey] = False
