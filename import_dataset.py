@@ -338,10 +338,12 @@ def build_FEELimits( metadata_FEE_param_names):
     # None means no bound
     # Format [min, max]
     # TODO: Revisit all of these values
-    FEEClipBounds['phi'] = [0.0, 1.2] # Vortex max is .95, reasonable values are < .78, giving a bit of a buffer
+    # FEEClipBounds['phi'] = [0.0, 1.2] # Vortex max is .95, reasonable values are < .78, giving a bit of a buffer
+    FEEClipBounds['phi'] = [0.0, torch.pi/2]
     FEEClipBounds['c'] = [0.0, None]
     FEEClipBounds['gamma'] = [0.0, None]
-    FEEClipBounds['delta'] = [0.0, 1.2] # delta should not be more than phi in general so shouldn't allow it to have higher limits
+    # FEEClipBounds['delta'] = [0.0, 1.2] # delta should not be more than phi in general so shouldn't allow it to have higher limits
+    FEEClipBounds['delta'] = [0.0, torch.pi/2]
     FEEClipBounds['c_a'] = [0.0, None]
     alpha_deg_maxmin = 30
     FEEClipBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
