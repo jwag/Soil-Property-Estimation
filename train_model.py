@@ -573,6 +573,13 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            testing removing diff_d_mse while implementing something else (not terribly helpful, but changing diff_d clip range may help some)\
+            Now trying the opposite. Disabling dN_gamma_beta reg (no difference than weight with .1 really)\
+            also now trying to up dN_gamma_beta weight from .1 to 1 to see if that will force beta to be more correct and therefore diff_d to be larger (not helpful)\
+            lowering diff_d_mse weight to .05 from 1 (may need to change back for other dataset)\
+            Going back to physics infused, but lowered clipping for phi and delta to 1.2 - should be log 101\
+            Getting baseline for non-physics infused\
+            Running physics infused on old dataset with best loss from small FEE dataset. Still using large train and small test set. should be version 99\
             Making sure adding gravity removal option doesn't break anything\
             Trying running without physics to make sure it still works\
             Last run was great. Allowing diff_d to have a bit more leeway by changing to MAE from MSE (overall worse-reverting to MSE)\

@@ -716,10 +716,9 @@ class CuttingForceLoss(nn.Module):
                     self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=weight)
                     # Also add mse loss for d to keep it small
                     param = 'diff_d'
-                    weight = .05 # This may need to be tuned
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
-                    weight = 1 # This may need to be tuned
+                    weight = 0.05 # This may need to be tuned
                     self.FEE_regularization_losses[param+'_mse'] = MSE_reg(setpoint=setpoint_n, weight=weight)
                 elif param == 'c':
                     # Add loss to try and keep c small since it is more of a free parameter in the model and tends to be overestimated
@@ -826,7 +825,7 @@ class CuttingForceLoss(nn.Module):
                     reg_loss_fn =  self.FEE_regularization_losses['diff_d_mse']
                     rl = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/diff_d_mse'] = rl/reg_loss_fn.weight
+                    reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight)**2
                     reg_loss_sum += rl
                 elif param == 'c':
                     # Add in mse loss for c to keep it small
@@ -883,7 +882,7 @@ class CuttingForceLoss(nn.Module):
             reg_loss_fn =  self.FEE_regularization_losses[param]
             rl = torch.mean(reg_loss_fn(out_n[param]))
             reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-            reg_loss_sum += rl
+            reg_loss_sum += rl # Disabling for now
 
             # Add the N_c regularization loss
             param = 'N_c'
