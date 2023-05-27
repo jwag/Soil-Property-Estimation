@@ -21,6 +21,7 @@ from FEE import FEE
 def plot_prediction(input, output, seq):
     f = input['cuttingForce'].detach().cpu()
     f_pred = output['cuttingForce'].detach().cpu()
+    f_end2end_pred = output['end2end'].detach().cpu()
     f_pred_step = output['step'].detach().cpu()
     # s = input['surchargeForce']
     # simFEE = input['FEEForce']
@@ -30,11 +31,13 @@ def plot_prediction(input, output, seq):
     f_ax.plot(f[:,1],'-b', label='Z Force')
     f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
     f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
+    f_ax.plot(f_pred_step, f_end2end_pred[:,0], ':r', label='X Force end2end Predicted')
+    f_ax.plot(f_pred_step, f_end2end_pred[:,1], ':b', label='Z Force end2end Predicted')
     # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
-    plt.title("Actual vs Predicted Forces: Sequence {}".format(seq))
+    plt.title("Actual vs Predicted Forces: Sequence {}, {}, Rel. Den. {:0.2f}".format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
     f_fig.set_size_inches(8, 6)
     return f_fig
 
@@ -120,7 +123,7 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
 
 def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
-    fig, axs = plt.subplots(1, 1)
+    fig, axs = plt.subplots(3, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k']
     for s, soil_key in enumerate(est_FEE_params_dict.keys()):
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
@@ -144,10 +147,11 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
             if 'relative_density' not in vx_stats:
                 vx_stats['relative_density'] = rd_stats
 
-        print("debug")
         # Now compute FEE for both est and vx at each rd
         est_F = np.zeros(est_stats['relative_density'].shape)
+        est_F_comp = np.zeros((est_stats['relative_density'].shape[0],2))
         vx_F = np.zeros(vx_stats['relative_density'].shape)
+        vx_F_comp = np.zeros((vx_stats['relative_density'].shape[0],2))
         for i, rd in enumerate(vx_stats['relative_density']):
             est_params = {}
             vx_params = {}
@@ -162,8 +166,8 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
             est_params['d'] = d
             vx_params['Q'] = Q
             vx_params['d'] = d
-            est_F[i], est_beta = FEE(**est_params, minimizer='accurate')
-            vx_F[i], vx_beta = FEE(**vx_params, minimizer='accurate')
+            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,0] = FEE(**est_params, minimizer='accurate')
+            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,0] = FEE(**vx_params, minimizer='accurate')
             print("debug")
         
         # Sort the results by relative density to nice line plot
@@ -171,18 +175,27 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
         vx_F = vx_F[inds]
         est_F = est_F[inds]
         # Now plot the results
-        est_pl = axs.plot(rds, est_F, marker='o', c=colors[s], label='{} Est.'.format(soil_key))
-        vx_pl = axs.plot(rds, vx_F, marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+        est_pl = axs[0].plot(rds, est_F, marker='o', c=colors[s], label='{} Est.'.format(soil_key))
+        vx_pl = axs[0].plot(rds, vx_F, marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+        # Plot x component of force
+        est_pl = axs[1].plot(rds, est_F_comp[:,0], marker='o', c=colors[s], label='{} Est.'.format(soil_key))
+        vx_pl = axs[1].plot(rds, vx_F_comp[:,0], marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+        # Plot z component of force
+        est_pl = axs[2].plot(rds, est_F_comp[:,1], marker='o', c=colors[s], label='{} Est.'.format(soil_key))
+        vx_pl = axs[2].plot(rds, vx_F_comp[:,1], marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
     
     # set figure size
     fontsize = 20
     fig.set_size_inches(16, 9)
-    axs.set_xlabel('Relative Density (%)',fontsize = fontsize)
-    axs.set_ylabel('Predicted Force (N)', fontsize=fontsize)
+    axs[2].set_xlabel('Relative Density (%)',fontsize = fontsize)
+    axs[0].set_ylabel('Predicted Force Magnitude (N)', fontsize=fontsize)
+    axs[1].set_ylabel('Predicted X Force (N)', fontsize=fontsize)
+    axs[2].set_ylabel('Predicted Z Force (N)', fontsize=fontsize)
     fig.suptitle('Predicted Force vs. Relative Density for d={:0.2f}m and Q={:0.1f}N'.format(d, Q), fontsize=fontsize+4)
-    axs.tick_params(axis='both', which='major', labelsize=fontsize-4)
-    axs.legend(handletextpad=0,loc='upper left',fontsize=fontsize)
-    print('test')
+    axs[0].tick_params(axis='both', which='major', labelsize=fontsize-4)
+    axs[1].tick_params(axis='both', which='major', labelsize=fontsize-4)
+    axs[2].tick_params(axis='both', which='major', labelsize=fontsize-4)
+    axs[0].legend(handletextpad=0,loc='upper left',fontsize=fontsize)
 
 
         # fig, ax1 = plt.subplots(1, 1)
@@ -200,6 +213,29 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
         # axs[-1].set_xlabel('Relative Density')
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
 
+def generate_plots(pl_module, log_data, seqs):
+    force_figs = []
+    fee_figs = [] # Will be empty of fee is not enabled
+    for seq in seqs:
+        # renormalize the data
+        if log_data['input'][seq]['metadata']['normalized']:
+            input = pl_module.inverse_data_transform(log_data['input'][seq])
+        else:
+            input = log_data['input'][seq]
+        if log_data['output'][seq]['metadata']['normalized']:
+            output = pl_module.inverse_normalize_transform(log_data['output'][seq])
+        else:
+            output = log_data['output'][seq]
+        
+        fig = plot_prediction(input, output, seq)
+        force_figs.append(fig)
+        # ...log a Matplotlib Figure showing the model's predictions on a
+        # random mini-batch
+        if pl_module.hparams['physics_infused']:
+            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'])
+            fee_figs.append(fig)
+    return force_figs, fee_figs
+
 # Callback for producing graphs of the predicted models 
 class FigureCallback(pl.Callback):
 
@@ -209,11 +245,42 @@ class FigureCallback(pl.Callback):
                     'train_vis_seq': [], 'train_epoch': 0, 'train_batch': 0}
     
     def on_validation_epoch_end(self, trainer, pl_module):
-        self.generate_plots(trainer, pl_module, pl_module.validation_log_data, dataset_type='Validation')
+        # log the plots
+        dataset_type='Validation'
+        log_data = pl_module.validation_log_data
+        self.log_plots(trainer, pl_module, log_data, dataset_type)
 
         # free up the memory
         pl_module.validation_log_data.clear()
         self.state['val_epoch'] += 1
+
+    def log_plots(self, trainer, pl_module, log_data, dataset_type, n_seq=8):
+        if dataset_type == 'Validation':
+            prefix = 'val'
+        elif dataset_type == 'Train':
+            prefix = 'train'
+        elif dataset_type == 'Test':
+            prefix = 'test'
+        elif dataset_type == 'Predict':
+            prefix = 'predict'
+        
+        log_data = unchunk_data(log_data)
+        # select sequences from the validation set to visualize the predictions
+        n_seq = min(n_seq, len(log_data['input']))
+
+        if len(self.state[prefix+'_vis_seq']) == 0:
+            self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
+        
+        force_figs, fee_figs = generate_plots(pl_module, log_data, self.state[prefix+'_vis_seq'])
+
+        for i, seq in enumerate(self.state[prefix+'_vis_seq']):
+            trainer.logger.experiment.add_figure(dataset_type+"/ForceFigs/Actual vs Predicted Forces: Sequence {}".format(seq),
+                force_figs[i],
+                global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
+            if pl_module.hparams['physics_infused']:
+                trainer.logger.experiment.add_figure(dataset_type+"/FEEFigs/Predicted FEE Parameters: Sequence {}".format(seq),
+                                fee_figs[i],
+                                global_step=self.state[prefix+'_epoch'] )
     
     def on_train_epoch_end(self, trainer, pl_module):
         # self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Train')
@@ -221,41 +288,6 @@ class FigureCallback(pl.Callback):
         # # free up the memory
         # pl_module.train_log_data.clear()
         self.state['train_epoch'] += 1
-
-    def generate_plots(self, trainer, pl_module, log_data, dataset_type='Validation', n_seq=8):
-        if dataset_type == 'Validation':
-            prefix = 'val'
-        elif dataset_type == 'Train':
-            prefix = 'train'
-        elif dataset_type == 'Test':
-            prefix = 'test'
-        log_data = unchunk_data(log_data)
-        # select sequences from the validation set to visualize the predictions
-        n_seq = min(n_seq, len(log_data['input']))
-        if len(self.state[prefix+'_vis_seq']) == 0:
-            self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
-        for seq in self.state[prefix+'_vis_seq']:
-            # renormalize the data
-            if log_data['input'][seq]['metadata']['normalized']:
-                input = pl_module.inverse_data_transform(log_data['input'][seq])
-            else:
-                input = log_data['input'][seq]
-            if log_data['output'][seq]['metadata']['normalized']:
-                output = pl_module.inverse_normalize_transform(log_data['output'][seq])
-            else:
-                output = log_data['output'][seq]
-            
-            fig = plot_prediction(input, output, seq)
-            # ...log a Matplotlib Figure showing the model's predictions on a
-            # random mini-batch
-            trainer.logger.experiment.add_figure(dataset_type+"/ForceFigs/Actual vs Predicted Forces: Sequence {}".format(seq),
-                            fig,
-                            global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
-            if pl_module.hparams['physics_infused']:
-                fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'])
-                trainer.logger.experiment.add_figure(dataset_type+"/FEEFigs/Predicted FEE Parameters: Sequence {}".format(seq),
-                                fig,
-                                global_step=self.state[prefix+'_epoch'] )
     
     def on_val_batch_end(self, trainer, pl_module):
         self.state['val_batch'] += 1
@@ -456,14 +488,29 @@ class DozerSoilPropEstModel(pl.LightningModule):
         
     
     def _get_trainer_params(self):
+
+        monitor = self.hparams.get("checkpoint_monitor", "Train/Loss/loss")
+        # replace all / with - for filename
+        monitor_str = monitor.replace("/", "-")
+        monitor_str = "{"+monitor_str+":0.0f}"
+        if self.hparams["physics_infused"]:
+            phys_inf = "phys_inf"
+        else:
+            phys_inf = "no_phys_inf"
+        dataset_shorthand = self.hparams["dataset_shorthand"]
+        filename = f"{dataset_shorthand}-{phys_inf}-{{epoch:02d}}-{monitor_str}"
+
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
-            monitor=self.hparams.get(
-                "checkpoint_monitor", "Train/Loss/loss" # TODO: Review this
-            ),
+            save_last=True,
+            save_top_k=4,
+            every_n_epochs=self.hparams.get("checkpoint_every_n_epochs", 10),
+            monitor=monitor,
+            save_on_train_epoch_end=True,
             mode=self.hparams.get(
                 "checkpoint_monitor_mode", "min"
             ),
-            verbose=self.hparams.get("verbose", True)
+            verbose=self.hparams.get("verbose", True),
+            filename=filename
         )
 
         early_stop_callback = pl.callbacks.EarlyStopping(
@@ -484,7 +531,13 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Add profiler later when optimizing: https://lightning.ai/docs/pytorch/stable/tuning/profiler_basic.html
         fig_callback = FigureCallback()
         if not self.hparams.get("disable_logging", False):
-            logger = pl_loggers.TensorBoardLogger(save_dir="./",log_graph=True)
+            if self.hparams["physics_infused"]:
+                phys_inf = "phys_inf"
+            else:
+                phys_inf = "no_phys_inf"
+            dataset_shorthand = self.hparams["dataset_shorthand"]
+            save_dir = f"./lightning_logs/{dataset_shorthand}-{phys_inf}/"
+            logger = pl_loggers.TensorBoardLogger(save_dir=save_dir,log_graph=True)
             callbacks = [checkpoint_callback, early_stop_callback, model_summary_callback, fig_callback]
         else:
             logger = False
@@ -528,13 +581,26 @@ class DozerSoilPropEstModel(pl.LightningModule):
 
 if __name__ == '__main__':
     # TODO: Load this from file
+    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-default'
+    if dataset_shorthand == 'Vortex-default':
+        data_dir = './data/record_dataset0'
+        correct_friction_angles =  True
+        remove_gravity =  True
+    elif dataset_shorthand == 'Vortex-FEE':
+        data_dir = './data/record_dataset2-FEE_compatible-Qfix'
+        correct_friction_angles =  False
+        remove_gravity =  False
+    else:
+        raise ValueError('Invalid dataset shorthand')
+
     hparams = hparams = {
         # Required hparams
         # Data Parameters
-        "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
-        # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True, 'remove_gravity': True,
-        # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False, , 'remove_gravity': False,
-        # "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
+        "data_dir": data_dir,
+        'correct_friction_angles': correct_friction_angles,
+        'remove_gravity': remove_gravity,
+        'dataset_shorthand': dataset_shorthand,
         'test_fraction': 0.1,
         'soil_type_test_holdout': [None],
         'metadata_norm_method': 'range',
@@ -551,11 +617,13 @@ if __name__ == '__main__':
         "accumulate_grad_batches": 1,
         "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
-        "checkpoint_monitor": "Train/Loss/loss",
+        "checkpoint_monitor": "Train/Loss/N_mag_mean",
         "checkpoint_monitor_mode": "min",
-        "early_stop_monitor": "Validation/Loss/loss",
-        "early_stop_min_delta": 0.001,
-        "early_stop_patience": 50,
+        "checkpoint_every_n_epochs": 10,
+        # "early_stop_monitor": "Validation/Loss/N_mag_mean", # TODO: Should probably be validation if we are using validation
+        "early_stop_monitor": "Train/Loss/N_mag_mean",
+        "early_stop_min_delta": 10,
+        "early_stop_patience": 20, # TODO: Could be smaller for default dataset
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
         # Network Parameters
@@ -583,7 +651,7 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['eval', 'train'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     checkpoint_path = None
     # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
     # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
@@ -593,6 +661,7 @@ if __name__ == '__main__':
     # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
     # checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
     # checkpoint_path = './lightning_logs/version_55/checkpoints/epoch=47-step=1680.ckpt' # with vel scaling
+    # checkpoint_path = './lightning_logs/version_3/checkpoints/epoch=1-step=654.ckpt' # Best on default dataset (except checkpoint wasn't saved...)
     
     dz = None
 
@@ -637,9 +706,13 @@ if __name__ == '__main__':
 
             plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
             plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
-            plt.show()
+        
+        n_seq = 3
+        random.seed(0)
+        seqs = random.sample(range(len(preds['input'])), n_seq)
+        generate_plots(dz, preds, seqs)
+        plt.show()
 
-    # plot_prediction(input, output, seq)
     # plot_FEE_params(input, output, seq, dz.model.metadata_FEE_param_names, dz.hparams['unknown_FEE_params'])
     # plt.show()
     print("debug")

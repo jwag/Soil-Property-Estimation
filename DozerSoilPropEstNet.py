@@ -375,13 +375,13 @@ class FEE(nn.Module):
         # Scale the delta and c_a coeff with the relative velocity as the sign flips when the direction
         # of relative movement changes
         # TODO: Probably make this a parameter of the model
-        c1 = 10.0
+        C1 = 10.0
         ib = torch.vstack((-torch.cos(rho-alpha), torch.sin(rho-alpha)))
         # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
         # This may cause issues because the blade is not terribly stiffly connected to the chassis
         v = torch.vstack((vx, vz))
         vbw = torch.sum(ib*v, dim=0)
-        scale = torch.tanh(-c1*vbw)
+        scale = torch.tanh(-C1*vbw)
 
         delta_prime = scale*delta
         c_a_prime = scale*c_a

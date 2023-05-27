@@ -166,7 +166,11 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx=2.0, vz=0.0, c1=10, b
         beta = np.arange(1/180 * math.pi, 89/180 * math.pi , 1/180 * math.pi)
         F = np.array([FEE_fn(b) for b in beta])
 
-    return F, beta
+    # Break into X and Z components
+    Fx = math.cos(math.pi/2-rho-delta+alpha)*F
+    Fz = math.sin(math.pi/2-rho-delta+alpha)*F
+
+    return F, beta, Fx, Fz
 
 def plot_FEE_F_v_beta_for_phi(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.1, d=0.4, alpha=0.0, rho=1.3, w=3.164, Q=10.0):
     c_a = c * c_a_mult
@@ -217,7 +221,7 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0, c1=5, min_vel=0.1):
+def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0, c1=10, min_vel=0.1):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -251,7 +255,8 @@ def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=
     Q_test = 0.0
     vx_test = 2.0
     vz_test = 0.0
-    _, beta = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, vx_test, vz_test, min_force=True, minimizer='accurate')
+    # Note that with velocity scaling, beta will not be optimal for the entire run.
+    _, beta, _, _ = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, vx_test, vz_test, min_force=True, minimizer='accurate')
     # beta = 23.0 * math.pi/180
     beta += dbeta
     print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
@@ -279,22 +284,22 @@ def plot_FEE_vs_measured(fpath, use_atan=False, vel_scaling=False, dphi=0.0, dc=
             vz = 0.0
         
         if d > 0:
-            F_mag_FEE[i], _ = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx, vz, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx, vz, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
+            F_FEE[i] = 0
 
-        if v[0] < min_vel:
-            if i > 0:
-                F_FEE[i,0] = F_FEE[i-1,0]
-                F_FEE[i,1] = 0 # this part isn't quite right, but is close
-            else:
-                F_FEE[i,:] = 0
-        else:
-            F_FEE[i,0] = math.cos(math.pi/2-rho-delta_prime+alpha)*F_mag_FEE[i]
-            F_FEE[i,1] = math.sin(math.pi/2-rho-delta_prime+alpha)*F_mag_FEE[i]
+        # if vx < min_vel:
+        #     if i > 0:
+        #         F_FEE[i,0] = F_FEE[i-1,0]
+        #         F_FEE[i,1] = 0 # this part isn't quite right, but is close
+        #     else:
+        #         F_FEE[i,:] = 0
 
     F = data['cuttingForce']
+    if remove_gravity:
+        F[:,1] -= 400 * 9.81
     s = data['surchargeForce']
     F_react = cut_depths * 287000.0
     simFEE = data['FEEForce'] #* w # Testing if vortex reports force/unit tool width
