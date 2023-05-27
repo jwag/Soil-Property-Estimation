@@ -531,10 +531,10 @@ if __name__ == '__main__':
     hparams = hparams = {
         # Required hparams
         # Data Parameters
-        # "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
+        "data_dir": './data/record_dataset0', 'correct_friction_angles': True, 'remove_gravity': True,
         # "data_dir": './data/debug_dataset_loader', 'correct_friction_angles': True, 'remove_gravity': True,
         # "data_dir": './data/record_dataset1-FEE_compatible', 'correct_friction_angles': False, , 'remove_gravity': False,
-        "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
+        # "data_dir": './data/record_dataset2-FEE_compatible-Qfix', 'correct_friction_angles': False, 'remove_gravity': False,
         'test_fraction': 0.1,
         'soil_type_test_holdout': [None],
         'metadata_norm_method': 'range',
@@ -577,105 +577,10 @@ if __name__ == '__main__':
         'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
-        'Note': "New dataset without surcharge bug.\
-            Try increasing weight of end2end by factor of 10 from .3 to .03 so that loss is comprable with what it was before. hoping this won't make param est worse (145 is baseline)for FEE dataset. log 146\
-            Trying phys infused with end2end again on FEE with scaled end2end normalization by 10%. Hope is it will be initialized smaller initially and allow the FEE to converge to the global min for the parameters\
-            changed c back to .03, now upping end2end weight xz = .6 from .3 (no improvement. need to try and scale end2end better)\
-            Changed end2end z back to 0.2 and doubled c mae reg to .06 - log 141\
-            Now upping z end2end to 1. Hoping this helps wiht force offset. Might need to up entire end2end loss or up c reg - log 140\
-            Trying to get end2end to work as well as without for FEE dataset. Best run without is 136 where dN_gamma_beta=1, so trying that and setting end2end z weight to .4 - log 139\
-            Upping end2end z weight to .4 to compare between this run (138), last run (137 where end2end z was .2) and (133 where dN_gamma_beta was .1)\
-            Changing dN_gamma_beta to .5 and enabling end2end with .2 z weight log 137 (minor differences in results from log 133 where en2end z weight was .4 and dN_gamma_beta weight was .1. coverges faster, but end2end z is higher.\
-            Testing increasing dN_gamma_beta weight from .1 to 1. noticed that when this went down, phi converged to correct value log 135/136 (overall not huge change in result other than model converges sooner to correct param ests. Possibly reduce a bit?)\
-            Disabling end2end to see if the other factors are what is making a difference - log 134\
-            Increasing weight of z end2end to .4 to see if that helps est phi correctly. log 133 (not as good as 95)\
-            Testing again with FEE dataset. Only things changed are addition of end2end, averaging target force, diff_d_mae weight. (worked ok, but overestimated phi)\
-            Reverting changes to phi and delta clipping to see if that allows for better FEE est. of forces. Idea is phi may be larger due to vortex contact stiffness stuff \
-            Trying the opposite with end2end reg z from .4 to .05. Idea is z force is really non-FEE like in this dataset so we need end2end to capture it (not helpful changing back t .2) (128 still best)\
-            Changing end2end z weight to .4 from .2. Hoping this will allow delta to grow larger while keeping other params closer to their pseudo ground truth values-  log 129 (overall a bit worse, similar param results worse force pred)\
-            changing mae weight back to 1. hoping this will allow reg to do a bit more (best yet) log 128\
-            Changing z end2end weight to .2 from .1. Hoping to get z contribution lower\
-            Testing changing the force prediction to a mean of the last 10 steps. Hope is that this will encourage more even parameter estimates (maybe reduced variance a bit, but not much, qualitatively looks better in roll outs though)\
-            changed to 0.3 and now setting z weight of reg to .1 to allow for z contributions on same order of magnitude as x\
-            now trying 0.5. trying to find compromise\
-            That just regressed to the non-physics infused model. Now try weight 1.0\
-            Ok now trying again with end2end recommented in and weight to .01\
-            disabling addition of end2end in FEE and now setting weight to very small so loss doesn't affect it\
-            debuggin end2end loss - changing weight to 10 to see if it looks the same as before log 118 (not working so disabling addition in fee)\
-            Testing end2end with MAE and weight of 1 log 116\
-            trying withoug end2end to make sure I didn't break anything log 115\
-            debugging adding end2end\
-            testing removing diff_d_mse while implementing something else (not terribly helpful, but changing diff_d clip range may help some)\
-            Now trying the opposite. Disabling dN_gamma_beta reg (no difference than weight with .1 really)\
-            also now trying to up dN_gamma_beta weight from .1 to 1 to see if that will force beta to be more correct and therefore diff_d to be larger (not helpful)\
-            lowering diff_d_mse weight to .05 from 1 (may need to change back for other dataset)\
-            Going back to physics infused, but lowered clipping for phi and delta to 1.2 - should be log 101\
-            Getting baseline for non-physics infused\
-            Running physics infused on old dataset with best loss from small FEE dataset. Still using large train and small test set. should be version 99\
-            Making sure adding gravity removal option doesn't break anything\
-            Trying running without physics to make sure it still works\
-            Last run was great. Allowing diff_d to have a bit more leeway by changing to MAE from MSE (overall worse-reverting to MSE)\
-            Could try decreasing diff_d_mse weight a bit more, but lets try adding delta back in first.\
-            Now reducing the diff_d_mse weight a bit (.05 from .1) to allow for a bit more wiggle.\
-            Adding back in diff_d to see if it can help. Hopefully this will make clay look a bit better (It did. overall decent improvement)\
-            Trying to get working well for non-cohesive soils. Encourage c to be small by c reg .03, no Nc or phi reg (meant to up it to .3, but set to .03 instead and this is working best so far)\
-            Enabling phi reg, but making setpoint 0 to keep phi small with weight of 0.01-for real this time\
-            Making z mae weight .2 to see if that helps with phi overestimation now (didn't really hurt, but didn't fix phi)\
-            Adding N_c reg with 10 setpoint and 0.1 weight. Turned c reg back to .01. no phi reg (Not much different than phi reg)\
-            Re working loss function to be a bit cleaner. Should have same results as last run (84) \
-            This is ok, but phi is still too big in some cases. I want to try and see if encouraging c to be small could have a better effect. Disabling phi_mae and setting c weight to .1 from .01 in 80 version 80\
-            This phi_mae reg helped, but makes phi too big. making weight 10x less to .01. Just want to encourage it to swap phi for c when selecting values\
-            Adding in phi even with dN_gamma_reg made the model confuse phi and c. Trying to encourage phi to be larger in general with .1 weight and target of 1\
-            Adding back in phi and leaving dN_gamma_beta reg with .1 weight and scale from last run [-10,10]. Idea is to see if we can get good est. of both of these params when delta and diff_d are not being used\
-            Changed scaling to better interpret N_gamma and dN_gamma losses. enabling DN_gamaa reg with weight of .1, but weight logged uses 1 (This seems to do a good job of getting beta to the correct value)\
-            Trying with only beta and c. Goal is to see if N_gamma_beta is actually being minimized when sources of error from other params are removed\
-            Now trying without phi and adding back in c\
-            Disabling dN_gamma_beta to see if that makes the training less noisy. Trying to id source of noise\
-            Without c, phi is somewhat over estimated and force loss is not as good as I would like. Trying turning down dN_gamma_beta to .02\
-            Trying without c to see if phi is correctly estimated\
-            Changed back. No beta mae, c mae reg weight now .02. Trying again\
-            Increased c mae reg weight to .05 and decreased beta mae reg to .05\
-            Adding back in beta reg with weight .1\
-            Adding back in c mae reg. Might try beta next\
-            Changing dN_gamma_beta weight to .05. .1 might have been a bit big\
-            added max to dN_gamma_beta reg loss(MSE not MAE!) to get rid of huge loss at start of training\
-            Making dN_gamma_beta reg weight .001\
-            Try getting rid of c MAE reg and letting dN_gamma_beta reg work on its own\
-            Trying with dN_gamma_beta reg weight=.01\
-            Fixed scaling of N_gamma_beta\
-            Trying adding a mae reg on beta with weight 1 (for real this time) (didn't help disabling)\
-            trying with diff_d_mse weight set to 0.1. hope is that allowing for more variation in depth will reduce use of c to get higher values. (didn't have a big effect)\
-            Adding back in delta\
-            Testing adding vel scaling to FEE (made worse)\
-            Tuning c MSE reg weight. set to 0.03 now (didn't really help)\
-            Added back in c reg, but made it MAE instead of MSE with weight 0.01\
-            Trying to establish new baseline with MAE instead of MSE, and param ranges (for phi and c) back to normal TODO:beta\
-            Removed c mse loss, replaced force mse loss with mae loss May need to up LR. Trying to see if this helps gravel and sand\
-            Switched back to 1, .1 xz mse loss, added c mse reg with weight 0.01 (this helps, but trades off performance for cohesive vs non cohesive soils)\
-            Try changing weight of z force back to 1 (didn't help, but might mean I need to up lr or MSE loss weight)\
-            Pulling delta back out for now. And trying to change range of phi and c to reduce confusion\
-            Adding delta back in... Turned N_gamma_beta back to correct setpoint\
-            Testing out setting N_gamma_beta regularization to have higher setpoint...\
-            Trying adding cutting force in observations to see if it has an effect at reducing phi-c confusion\
-            Lowering N_gamma_beta regularization weight to 0.01\
-            Tweaked regularization to use normalized setpoint\
-            Debugging adding N_gamma_beta regularization\
-            Trying with smaller beta clipping, reg, and ranges to encourage better est. of phi (this didn't help-reverting)\
-            Now trying removing delta from unknown params. Idea is to see if phi is estimated better in this case.\
-            This may tell us that adding in the vel dependence could help.\
-            turning down diff_d_mse weight\
-            adding diff_d to see if it has an affect (this has mse reg and range reg)\
-            chaning c range to encourge it to be smaller\
-            adding c back in now that it is mostly working\
-            Tightening bounds/ranges on beta\
-            Testing without c to see if phi can be properly \
-            Testing with no diff_d (.05 d bounds/range and diff_d_mse with weight=100)\
-            Testing without velocities less than 0.3 and only .1 test, .1 val, with no clay hold out\
-            Testing out modifications to regularization and force zeroing related to d anyway. \
-            Added d clipping in FEE, stop regularization for d<0 \
-            Returning to old clip, batch, lr. - \
-            Testing with new FEE dataset. starting with log 21. Main changes: fixed test/train split, fixed Q*w issue, clay test holdout, gravity removed in dataset, \
-            friction angles fixed in dataset, (forgot to add increased delta to get z forces, FEE_compatible dataset with no particles, some grad clip/batch size/lr tuning"
+        'Note': """
+                Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).
+                Now trying out default/old dataset to see if performance holds up with the new scaling of end2end and the increase of dN_beta_gamma weight.
+                """
     }
 
     task = ['eval', 'train'] # ['train', 'test', 'eval']
@@ -687,7 +592,7 @@ if __name__ == '__main__':
     # checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
     # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
     # checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
-    checkpoint_path = './lightning_logs/version_55/checkpoints/epoch=47-step=1680.ckpt' # with vel scaling
+    # checkpoint_path = './lightning_logs/version_55/checkpoints/epoch=47-step=1680.ckpt' # with vel scaling
     
     dz = None
 
