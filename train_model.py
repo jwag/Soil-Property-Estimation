@@ -573,11 +573,18 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'add_end2end': False,
+        'add_end2end': True,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            changed c back to .03, now upping end2end weight xz = .6 from .3 (no improvement. need to try and scale end2end better)\
+            Changed end2end z back to 0.2 and doubled c mae reg to .06 - log 141\
+            Now upping z end2end to 1. Hoping this helps wiht force offset. Might need to up entire end2end loss or up c reg - log 140\
+            Trying to get end2end to work as well as without for FEE dataset. Best run without is 136 where dN_gamma_beta=1, so trying that and setting end2end z weight to .4 - log 139\
+            Upping end2end z weight to .4 to compare between this run (138), last run (137 where end2end z was .2) and (133 where dN_gamma_beta was .1)\
+            Changing dN_gamma_beta to .5 and enabling end2end with .2 z weight log 137 (minor differences in results from log 133 where en2end z weight was .4 and dN_gamma_beta weight was .1. coverges faster, but end2end z is higher.\
+            Testing increasing dN_gamma_beta weight from .1 to 1. noticed that when this went down, phi converged to correct value log 135/136 (overall not huge change in result other than model converges sooner to correct param ests. Possibly reduce a bit?)\
             Disabling end2end to see if the other factors are what is making a difference - log 134\
             Increasing weight of z end2end to .4 to see if that helps est phi correctly. log 133 (not as good as 95)\
             Testing again with FEE dataset. Only things changed are addition of end2end, averaging target force, diff_d_mae weight. (worked ok, but overestimated phi)\

@@ -780,7 +780,7 @@ class CuttingForceLoss(nn.Module):
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.1 # This may need to be tuned # Making 1 to enable understanding of the derivative value better for debugging
+            weight = 1.0 # TODO: Might need to move back to 0.1
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             max_n = 1.0 # Should correspond to the limits of the derivative of N_gamma wrt beta
