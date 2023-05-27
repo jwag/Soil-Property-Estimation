@@ -524,7 +524,9 @@ class NormalizeDozerSoil(object):
         self.keys = list(self.mean.keys())
         self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
         self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
-        self.same_norm_keys_dict = same_norm_keys_dict # dict of keys mapping a new key to a key for a norm in mean and std
+        # Has the following format: {'new_key_name': {'same_norm_key': 'existing_norm_key', 'scale': scalar}}
+        # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
+        self.same_norm_keys_dict = same_norm_keys_dict 
         self.same_norm_keys = list(self.same_norm_keys_dict.keys())
 
     def __call__(self, sample):
@@ -555,8 +557,9 @@ class NormalizeDozerSoil(object):
                 norm_key = key
                 sample[key] = self.apply_normalization(sample[key], norm_key)
             elif key in self.same_norm_keys:
-                norm_key = self.same_norm_keys_dict[key]
-                sample[key] = self.apply_normalization(sample[key], norm_key)
+                norm_key = self.same_norm_keys_dict[key]['same_norm_key']
+                scale = self.same_norm_keys_dict[key]['scale']
+                sample[key] = self.apply_normalization(sample[key], norm_key, scale=scale)
             else:
                 continue
         
@@ -564,7 +567,7 @@ class NormalizeDozerSoil(object):
         sample['metadata'][nkey] = True
         return sample
     
-    def apply_gaussian_normalization(self, samp, norm_key):
+    def apply_gaussian_normalization(self, samp, norm_key, scale=1.0):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
@@ -572,35 +575,35 @@ class NormalizeDozerSoil(object):
         if samp.device.type != self.mean[norm_key].device.type:
             self.mean[norm_key] = self.mean[norm_key].to(samp.device)
             self.std[norm_key] = self.std[norm_key].to(samp.device)
-        samp = (samp - self.mean[norm_key])/self.std[norm_key]
+        samp = (samp - self.mean[norm_key]*scale)/(self.std[norm_key]*scale)
         return samp
     
     # Can be called independently of the __call__ method for normalizaiong of individual parameters
     # This could include params that are not part of metadata_FEE_param_names
     # Normalize the FEE Params to be within the range [-1,1] instead of mean and std from dataset
-    def apply_range_normalization(self, samp, norm_key):
+    def apply_range_normalization(self, samp, norm_key, scale=1.0):
         if type(samp) is not torch.Tensor:
             samp = torch.tensor(samp)
         if samp.device.type != self.ranges[norm_key].device.type:
             self.ranges[norm_key] = self.ranges[norm_key].to(samp.device)
-        range = self.ranges[norm_key]
+        range = self.ranges[norm_key]*scale
         samp = (samp - range[0]) / (range[1] - range[0]) * 2 - 1
         return samp
     
-    def apply_normalization(self, samp, norm_key):
+    def apply_normalization(self, samp, norm_key, scale=1.0):
         # if type(samp) is not torch.Tensor:
         #     samp = torch.tensor(samp)
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
-                return self.apply_range_normalization(samp, norm_key)
+                return self.apply_range_normalization(samp, norm_key, scale=scale)
             elif self.FEE_metadata_norm_method == 'gaussian':
-                return self.apply_gaussian_normalization(samp, norm_key)
+                return self.apply_gaussian_normalization(samp, norm_key, scale=scale)
             else:
                 raise Exception("Invalid metadata normalization method")
         elif norm_key in self.keys:
-            return self.apply_gaussian_normalization(samp, norm_key)
+            return self.apply_gaussian_normalization(samp, norm_key, scale=scale)
         elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
-            return self.apply_range_normalization(samp, norm_key)
+            return self.apply_range_normalization(samp, norm_key, scale=scale)
 
 class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
@@ -612,7 +615,9 @@ class InverseNormalize(object):
         self.keys = list(mean.keys())
         self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
         self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
-        self.same_norm_keys_dict = same_norm_keys_dict # dict of keys mapping a new key to a key for a norm in mean and std
+        # Has the following format: {'new_key_name': {'same_norm_key': 'existing_norm_key', 'scale': scalar}}
+        # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
+        self.same_norm_keys_dict = same_norm_keys_dict 
         self.same_norm_keys = list(self.same_norm_keys_dict.keys())
 
     def __call__(self, sample):
@@ -644,9 +649,10 @@ class InverseNormalize(object):
                 samp = sample[key]
                 sample[key] = self.apply_inverse_normalization(samp, norm_key)
             elif key in self.same_norm_keys:
-                norm_key = self.same_norm_keys_dict[key]
+                norm_key = self.same_norm_keys_dict[key]['same_norm_key']
+                scale = self.same_norm_keys_dict[key]['scale']
                 samp = sample[key]
-                sample[key] = self.apply_inverse_normalization(samp, norm_key)
+                sample[key] = self.apply_inverse_normalization(samp, norm_key, scale=scale)
             else:
                 continue
         
@@ -654,7 +660,7 @@ class InverseNormalize(object):
         sample['metadata'][nkey] = False
         return sample
     
-    def apply_inverse_gaussian_normalization(self, samp, norm_key, param_inds=None):
+    def apply_inverse_gaussian_normalization(self, samp, norm_key, param_inds=None, scale=1.0):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
@@ -668,13 +674,15 @@ class InverseNormalize(object):
         else:
             stds = self.std[norm_key][param_inds]
             means = self.mean[norm_key][param_inds]
+        stds = stds*scale
+        means = means*scale
         samp = (samp*stds)+means
         return samp
     
     # Can be called independently of the __call__ method for normalizaiong of individual parameters
     # This could include params that are not part of metadata_FEE_param_names
     # Inverse Normalize the FEE Params using ranges instead of mean and std from dataset
-    def apply_inverse_range_normalization(self, samp, norm_key, param_inds=None):
+    def apply_inverse_range_normalization(self, samp, norm_key, param_inds=None, scale=1.0):
         if type(samp) is not torch.Tensor:
             samp = torch.tensor(samp)
         if samp.device.type != self.ranges[norm_key].device.type:
@@ -683,21 +691,22 @@ class InverseNormalize(object):
             range = self.ranges[norm_key]
         else:
             range = self.ranges[norm_key][:,param_inds]
+        range = range*scale
         samp = ((samp +1)*(range[1] - range[0])/2) + range[0]
         return samp
     
-    def apply_inverse_normalization(self, samp, norm_key, param_inds=None):
+    def apply_inverse_normalization(self, samp, norm_key, param_inds=None, scale=1.0):
         # if type(samp) is not torch.Tensor:
         #     samp = torch.tensor(samp)
         if norm_key == 'metadata*FEE_params':
             if self.FEE_metadata_norm_method == 'range':
-                return self.apply_inverse_range_normalization(samp, norm_key, param_inds)
+                return self.apply_inverse_range_normalization(samp, norm_key, param_inds, scale=scale)
             elif self.FEE_metadata_norm_method == 'gaussian':
-                return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds)
+                return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
             else:
                 raise Exception("Invalid metadata normalization method")
         else:
-            return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds)
+            return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
     
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position

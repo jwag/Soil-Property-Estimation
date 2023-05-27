@@ -559,6 +559,10 @@ class DozerSoilPropEstNet(nn.Module):
             if self.add_end2end:
                 est_params_n = torch.clone(out[:, :-2])
                 f_end2end_n = torch.clone(out[:, -2:]) # TODO: Double check indexing here
+                # Get unnormalized end2end force
+                f_end2end_dict_n = {'end2end': f_end2end_n, 'metadata': {'normalized': torch.ones(f_end2end_n.shape[0], dtype=torch.bool, device=f_end2end_n.device)}}
+                f_end2end_dict_un = self.inverse_normalize(f_end2end_dict_n)
+                f_end2end_un = f_end2end_dict_un['end2end']
             else:
                 est_params_n = torch.clone(out)
             # Can't normalize beta as we don't have a measurement of it in the metadata
@@ -570,6 +574,10 @@ class DozerSoilPropEstNet(nn.Module):
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
             f_un, N_gamma_beta, dN_gamma_beta, N_c = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+
+            if self.add_end2end:
+                f_un += f_end2end_un # Disabling for sanity check
+            
             # Normalize the output forces
             f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
             f_dict_n = self.normalize(f_dict_un)
@@ -579,7 +587,6 @@ class DozerSoilPropEstNet(nn.Module):
             N_c_n = f_dict_n['N_c']
 
             if self.add_end2end:
-                f_n += f_end2end_n # Disabling for sanity check
                 return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, f_end2end_n
             else:
                 return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n
@@ -798,8 +805,10 @@ class CuttingForceLoss(nn.Module):
                 param = 'end2end'
                 weight = 0.3 # This may need to be tuned
                 setpoint_un = 0.0
-                norm_key = self.normalize.same_norm_keys_dict[param] # Should be cuttingForce
-                setpoint_n = self.normalize.apply_gaussian_normalization(setpoint_un, norm_key)
+                # TODO: This shoudl be done in a function not here
+                norm_key = self.normalize.same_norm_keys_dict[param]['same_norm_key'] # Should be cuttingForce
+                scale = self.normalize.same_norm_keys_dict[param]['scale']
+                setpoint_n = self.normalize.apply_gaussian_normalization(setpoint_un, norm_key, scale=scale)
                 self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
 
     def forward(self, out, target):

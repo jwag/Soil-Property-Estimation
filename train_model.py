@@ -431,7 +431,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
         if self.hparams.get("add_end2end", False):
-            same_norm_keys_dict = {"end2end": "cuttingForce"}
+            same_norm_keys_dict = {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1}} #TODO: Make this a parameter
         else:
             same_norm_keys_dict = {}
         normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
@@ -578,6 +578,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Trying phys infused with end2end again on FEE with scaled end2end normalization by 10%. Hope is it will be initialized smaller initially and allow the FEE to converge to the global min for the parameters\
             changed c back to .03, now upping end2end weight xz = .6 from .3 (no improvement. need to try and scale end2end better)\
             Changed end2end z back to 0.2 and doubled c mae reg to .06 - log 141\
             Now upping z end2end to 1. Hoping this helps wiht force offset. Might need to up entire end2end loss or up c reg - log 140\
