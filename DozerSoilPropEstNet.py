@@ -803,7 +803,7 @@ class CuttingForceLoss(nn.Module):
             if self.add_end2end:
                 # Add loss for end2end
                 param = 'end2end'
-                weight = 0.3 # This may need to be tuned
+                weight = 0.03 # This may need to be tuned
                 setpoint_un = 0.0
                 # TODO: This shoudl be done in a function not here
                 norm_key = self.normalize.same_norm_keys_dict[param]['same_norm_key'] # Should be cuttingForce

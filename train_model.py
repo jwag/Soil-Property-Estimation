@@ -578,6 +578,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': "New dataset without surcharge bug.\
+            Try increasing weight of end2end by factor of 10 from .3 to .03 so that loss is comprable with what it was before. hoping this won't make param est worse (145 is baseline)for FEE dataset. log 146\
             Trying phys infused with end2end again on FEE with scaled end2end normalization by 10%. Hope is it will be initialized smaller initially and allow the FEE to converge to the global min for the parameters\
             changed c back to .03, now upping end2end weight xz = .6 from .3 (no improvement. need to try and scale end2end better)\
             Changed end2end z back to 0.2 and doubled c mae reg to .06 - log 141\
