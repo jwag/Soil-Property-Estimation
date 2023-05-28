@@ -77,6 +77,9 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
     # est_vals = torch.tensor([])
     param_stats = {}
     rd_stats = torch.tensor([])
+    if param_name not in FEE_params_dict[soil_key].keys():
+        warnings.warn("Parameter {} not found in FEE_params_dict[{}]".format(param_name, soil_key))
+        return param_stats, rd_stats
     for rd in FEE_params_dict[soil_key]['relative_density']:
         rd_key = 'relative_density_{:0.2f}'.format(rd.item())
         param_vals = FEE_params_dict[soil_key][param_name][rd_key]
@@ -111,7 +114,8 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
             axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='Estimated')
             axs[i]
             # est_pl_handles.append(est_pl)
-            if param_name != 'beta':
+            # We don't have an actual ground truth beta or end2end
+            if param_name not in  ['beta', 'end2endx', 'end2endz']:
                 axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='Vortex')
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
@@ -170,6 +174,10 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
             est_params['d'] = d
             vx_params['Q'] = Q
             vx_params['d'] = d
+            # Remove params for end2end. TODO: possibly graph this with the forces as well?
+            del est_params['end2endx']
+            del est_params['end2endz']
+            # del vx_params['end2end']
             est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
             vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
             print("debug")
@@ -666,11 +674,11 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'
-    # dataset_shorthand = 'Vortex-default'
+    # dataset_shorthand_eval = 'Vortex-FEE'
+    dataset_shorthand_eval = 'Vortex-default'
     version_eval = 0
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
 

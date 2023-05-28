@@ -182,6 +182,11 @@ def extract_FEE_vs_rd(dz, preds):
         rd = input['metadata']['relative_density'].unsqueeze(0)
         FEE_params_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
         FEE_params_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
+        # Add in end2end force if it is enabled
+        if dz.hparams['add_end2end']:
+            end2end = output['end2end'].detach().cpu()
+            FEE_params_pred['end2endx'] = end2end[:,0]
+            FEE_params_pred['end2endz'] = end2end[:,1]
         pred_step = output['step'].detach().cpu()
         if soil_key not in est_FEE_params_dict:
             est_FEE_params_dict[soil_key] = {}
