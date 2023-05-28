@@ -604,8 +604,8 @@ def logpath_helper(phys_inf, dataset_shorthand, version):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
-    dataset_shorthand = 'Vortex-default'
+    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-default'
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
@@ -669,6 +669,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v1 Testing out with FEE dataset to see if I broke anything. I think this config is the same as v6, but I'm not sure. I think this is the best config so far.
                 v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2
                 v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta. 
                 v7 (v6) worked pretty well, but still having issues where depth of cut is smalll. Add back in c reg with .03 weight as test. Need to test other dataset again soon.
