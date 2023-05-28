@@ -176,13 +176,13 @@ if __name__== "__main__":
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record_dataset2-FEE_compatible-Qfix'
+    DIR_NAME = 'data/record_dataset1-Vortex-default-thin-blade'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
     TRIAL_NAME = 'test'
     randomize_hm = False
     randomize_slope = False
-    slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+    slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]} # not used because randomize_slope is False
     insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
     randomize_z_start = False
@@ -190,15 +190,15 @@ if __name__== "__main__":
     blade_vx = 0.0
     soil_type = 'Loam'
     init_rel_density = 50.0
-    particle_config = 'Disable'
-    FEE_compatible = True
+    particle_config = 'Enable' # allowing merging!
+    FEE_compatible = False
     N = 60 * 10 # 10 seconds
 
     # Define parameter ranges
     soil_types = ["Sand", "Clay", "Loam", "Gravel"]
     relative_densities = list(range(0, 101, 20))
     cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
-    forward_velocities = [round(x, 2) for x in np.arange(0.1, 1.1, 0.3)]
+    forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.0, 0.23)]
 
     # For resuming interrupted trials
     start_soil_type = "Loam"
