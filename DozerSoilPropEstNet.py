@@ -633,19 +633,23 @@ class DozerSoilPropEstNet(nn.Module):
     
 #### Loss Functions and Metrics ####
 class ReLU_bound(nn.Module):
-    def __init__(self, lower_bound, upper_bound, weight=1.0):
+    def __init__(self, lower_bound=None, upper_bound=None, weight=1.0):
         super(ReLU_bound, self).__init__()
         self.lower_bound = lower_bound
         self.upper_bound = upper_bound
         self.weight = weight
         self.relu = nn.ReLU()
     
-    def forward(self, x):
+    def forward(self, x, lower_bound=None, upper_bound=None):
+        if lower_bound is None:
+            lower_bound = self.lower_bound
+        if upper_bound is None:
+            upper_bound = self.upper_bound
         l = torch.zeros(x.shape, device=x.device)
-        if self.lower_bound is not None:
-            l += self.relu(self.lower_bound - x)*self.weight
+        if lower_bound is not None:
+            l += self.relu(lower_bound - x)*self.weight
         if self.upper_bound is not None:
-            l += self.relu(x - self.upper_bound)*self.weight
+            l += self.relu(x - upper_bound)*self.weight
         valid = (l == 0)
         return l, valid
     
@@ -765,6 +769,11 @@ class CuttingForceLoss(nn.Module):
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
             
 
+            # Add regularization for delta being smaller and phi
+            if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
+                weight = 1.0
+                # phi - delta >= 0
+                self.FEE_regularization_losses['delta_leq_phi'] = ReLU_bound(lower_bound=0, upper_bound=None, weight=weight)
 
             # Also add loss for angsum
             # TODO: make angsum computed as part of output so we don't have to do it here
@@ -787,7 +796,7 @@ class CuttingForceLoss(nn.Module):
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.1 # TODO: Might need to move back to 0.1
+            weight = 0.2 # TODO: Might need to move back to 0.1
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             max_n = 1.0 # Should correspond to the limits of the derivative of N_gamma wrt beta
@@ -872,7 +881,7 @@ class CuttingForceLoss(nn.Module):
                     rl = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/c_mae'] = rl/reg_loss_fn.weight
-                    reg_loss_sum += rl
+                    # reg_loss_sum += rl # Disabling for testing
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['beta_mae']
@@ -886,6 +895,19 @@ class CuttingForceLoss(nn.Module):
                     reg_loss['FEE/phi_mae'] = rl/reg_loss_fn.weight
                     # reg_loss_sum += rl # Tune gain here to enable better debugging
             
+            # Add regularization for delta being smaller and phi
+            if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
+                param = 'delta_leq_phi'
+                reg_loss_fn =  self.FEE_regularization_losses[param]
+                diff_un = out_fee_params_un['phi'] - out_fee_params_un['delta']
+                diff_n = self.normalize.apply_range_normalization(diff_un, 'delta') # Use delta normalization for error
+                rl, v = reg_loss_fn(diff_n)
+                if param in self.invalidate_mse_params:
+                    valid = torch.logical_and(valid, v)
+                rl = torch.mean(rl)
+                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss_sum += rl
+
             # Add the angsum regularization loss
             angsum_un = 0
             if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
@@ -979,7 +1001,8 @@ class CuttingForceLoss(nn.Module):
         loss_Nz_std, loss_Nz_mean = torch.std_mean(loss_Nz)
         if self.add_end2end:
             loss_end2endx_std, loss_end2endx_mean = torch.std_mean(pred['end2end'][:,0])
-            loss_end2endx_std, loss_end2endz_mean = torch.std_mean(pred['end2end'][:,1])
+            loss_end2endz_std, loss_end2endz_mean = torch.std_mean(pred['end2end'][:,1])
+            # TODO: consider adding end2end mag and maybe percent of total force?
 
         # metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
         #     'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,

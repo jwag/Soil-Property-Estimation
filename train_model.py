@@ -669,12 +669,22 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
-                Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).
+                v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2
+                v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta. 
+                v7 (v6) worked pretty well, but still having issues where depth of cut is smalll. Add back in c reg with .03 weight as test. Need to test other dataset again soon.
+                v6 Adding delta<=phi reg with weight of 1. This is to combat phi getting too small and delta getting large. This is also more justifiable than c reg. 
+                v5 Last run was maybe and improvement, hard to tell. Now going to try and get rid of c reg to see if that will allow better est of phi. 
+                ( I was confused about the versions review. v1 not v2 is best based on looking at param figs)
+                v4Changing weights back for end2end. .03 for overall and .2 for z. Then moving dNgamma_beta to .2 Hope is to get dN_gamma beta to look more like v1(was typo here before). if this doesn' work try setting end2end weights like v2.
+                v3Trying to get x end2ed loss to be smaller. Upped end2end weight from .05 to .08 and chagned z weight to .075 to keep it the same contribution as before the overall weight change.
+                v2Changing z end2ed weight to 0.12 to allow model to use z as much as it did before changing the end2end overall weight to .05.
+                v1(best)Upping end2end weight from .03 to .05 to see if we can get better param estimation for soils where we can penetrate the ground.
+                v0Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).
                 Now trying out default/old dataset to see if performance holds up with the new scaling of end2end and the increase of dN_beta_gamma weight.
                 """
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'
