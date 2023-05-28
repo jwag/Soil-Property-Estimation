@@ -596,8 +596,8 @@ def logpath_helper(phys_inf, dataset_shorthand, version):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
-    # dataset_shorthand = 'Vortex-default'
+    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-default'
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
@@ -666,17 +666,7 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
-    checkpoint_path = None
-    # checkpoint_path = "./lightning_logs/version_9/checkpoints/epoch=93-step=29892.ckpt" # with diff_d
-    # checkpoint_path = "./lightning_logs/version_10/checkpoints/epoch=95-step=30528.ckpt" # no diff_d
-    # checkpoint_path = "./lightning_logs/version_11/checkpoints/epoch=68-step=21942.ckpt" # diff_d, no gravel
-    # checkpoint_path = "./lightning_logs/version_19/checkpoints/epoch=91-step=5888.ckpt" # diff_d, no clay, q fixed, grad clip tuning
-    # checkpoint_path = "./lightning_logs/version_25/checkpoints/epoch=95-step=3552.ckpt" # new FEE dataset
-    # checkpoint_path = "./lightning_logs/version_29/checkpoints/epoch=64-step=2275.ckpt" # possibly before beta glitch, no diffd or c
-    # checkpoint_path = './lightning_logs/version_43/checkpoints/epoch=93-step=3290.ckpt' # with delta and ngamma_beta reg
-    # checkpoint_path = './lightning_logs/version_55/checkpoints/epoch=47-step=1680.ckpt' # with vel scaling
-    # checkpoint_path = './lightning_logs/version_3/checkpoints/epoch=1-step=654.ckpt' # Best on default dataset (except checkpoint wasn't saved...)
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     dataset_shorthand_eval = 'Vortex-FEE'
