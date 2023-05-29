@@ -21,7 +21,8 @@ from FEE import FEE
 def plot_prediction(input, output, seq):
     f = input['cuttingForce'].detach().cpu()
     f_pred = output['cuttingForce'].detach().cpu()
-    f_end2end_pred = output['end2end'].detach().cpu()
+    if 'end2end' in output.keys():
+        f_end2end_pred = output['end2end'].detach().cpu()
     f_pred_step = output['step'].detach().cpu()
     # s = input['surchargeForce']
     # simFEE = input['FEEForce']
@@ -31,8 +32,9 @@ def plot_prediction(input, output, seq):
     f_ax.plot(f[:,1],'-b', label='Z Force')
     f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
     f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
-    f_ax.plot(f_pred_step, f_end2end_pred[:,0], ':r', label='X Force end2end Predicted')
-    f_ax.plot(f_pred_step, f_end2end_pred[:,1], ':b', label='Z Force end2end Predicted')
+    if 'end2end' in output.keys():
+        f_ax.plot(f_pred_step, f_end2end_pred[:,0], ':r', label='X Force end2end Predicted')
+        f_ax.plot(f_pred_step, f_end2end_pred[:,1], ':b', label='Z Force end2end Predicted')
     # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
@@ -175,8 +177,9 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
             vx_params['Q'] = Q
             vx_params['d'] = d
             # Remove params for end2end. TODO: possibly graph this with the forces as well?
-            del est_params['end2endx']
-            del est_params['end2endz']
+            if 'end2endx' in est_params.keys():
+                del est_params['end2endx']
+                del est_params['end2endz']
             # del vx_params['end2end']
             est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
             vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
@@ -606,10 +609,15 @@ if __name__ == '__main__':
     # TODO: Load this from file
     dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
+    # dataset_shorthand = 'Vortex-default-thin'
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
         remove_gravity =  True
+    elif dataset_shorthand == 'Vortex-default-thin':
+        data_dir = './data/record_dataset1-Vortex-default-thin-blade'
+        correct_friction_angles =  False
+        remove_gravity =  False
     elif dataset_shorthand == 'Vortex-FEE':
         data_dir = './data/record_dataset2-FEE_compatible-Qfix'
         correct_friction_angles =  False
@@ -665,10 +673,26 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d', 'delta'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v7 Adding delta back in to see if it breaks anything.
+                v6 adding back end2end to see if that will help phi. removing diff_d didn't help.
+                v5 try without diff_d to see if phi will be estimated more correctly
+                v4 trying again but with averaging over 10 samples for vx and vz
+                v3 (should have been v3 last time) adding dNgamma back in to see if Vortex-fee still works with our changes
+                v2 trying to determine if there is a bug in the way delta is calculated. trying on fee dataset.
+                v10 (v9) didn't hurt, but didn't change much either. going to try disabling end2end
+                v9 (v8) didn't have right valid condition. Now making it doesn't penalize when d isn't valid.
+                v8 (v7) made beta a bit smaller and I think phi a tad bit smaller, but hard to tell. Going to try not penalizing end2end when model is invalid. Hope it doesn't converge to making model invalid intentionally.
+                v7 (v6) was better the force plot looks ok, but the params are not great. Turning of dN_gamma_beta to see if that allows beta to vary more and allows phi and c to be more reasonable.
+                v6 Got rid of c reg again. now removing gravel and sand above 80 and nothing else. also had to remove stratification of dataset wrt relative density
+                v5 Add in c reg to see if we can get it to go down a bit.
+                v4 Not terribly helpful. delta is collapsing to 0. could add c reg, but trying without delta first.
+                v2 That was worse. I think that we need to remove just the clay and sand for those, but I think that will break plotting. For now add back in, and set surcharge contribution factor to .5.
+                v1 that wasn't great... Trying removing relative densities > 60% to see if that helps. Idea is that those samples are contaminating the dataset and are not representative of real soil physics.
+                v0 First run with Vortex-default-thin dataset. 
                 v1 Testing out with FEE dataset to see if I broke anything. I think this config is the same as v6, but I'm not sure. I think this is the best config so far.
                 v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2
                 v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta. 
@@ -685,12 +709,13 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['train','eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'
-    dataset_shorthand_eval = 'Vortex-default'
-    version_eval = 0
+    # dataset_shorthand_eval = 'Vortex-default'
+    dataset_shorthand_eval = 'Vortex-default-thin'
+    version_eval = 10
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
 
     dz = None

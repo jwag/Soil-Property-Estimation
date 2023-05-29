@@ -27,15 +27,17 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
         if x.endswith(".npz"):
             fpath = os.path.join(data_dir, x)
             data = np.load(fpath, allow_pickle=True)
-            # Throw out data where forward velocity is too low
-            # TODO: Possibly remove this
-            if data['action'][1,0] < 0.3:
-                continue
             keys = list(data.keys())
             # REMOVE DEPTH IMAGE FROM DATA for now to reduce memory issues
             del keys[keys.index('depth')]
             data_dict = {key: data[key] for key in keys}
             metadata = data_dict['metadata'][()]
+            # Throw out data where forward velocity is too low and relative density is too high
+            # TODO: Possibly remove this
+            if data['action'][1,0] < 0.3:
+                continue
+            elif metadata['relative_density'] > 60 and metadata['soil_type'] in ['Gravel', 'Sand']: # Modify this to remove data
+                continue
             # if np.any(data_dict['surchargeForce'] != 0):
             #     raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
             # Add in original file name for tracking later on
@@ -48,7 +50,8 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             else:
                 dataset = np.append(dataset, data_dict)
                 # stratify_string = "{}-{}-{:.2f}-{:.2f}".format(metadata['soil_type'], metadata['relative_density'], data['action'][1,0], data['action'][1,2])
-                stratify_string = "{}-{}".format(metadata['soil_type'], metadata['relative_density'])
+                # stratify_string = "{}-{}".format(metadata['soil_type'], metadata['relative_density'])
+                stratify_string = "{}".format(metadata['soil_type'])
                 stratify_classes = np.append(stratify_classes, stratify_string)
             #     print(stratify_string)
             # print("Recording Configuration - soil type: {}, relative density: {}, forward velocity: {}, depth command:{}, ".\
@@ -490,8 +493,9 @@ class TransformMetadata(object):
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
         metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = 0.0
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('vx')] = data['velocity'][-1,0]
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('vz')] = data['velocity'][-1,2]
+        avg_window = 10
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vx')] = np.mean(data['velocity'][-avg_window,0]) # could do averagin here to avoid noise
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vz')] = np.mean(data['velocity'][-avg_window:,2])
 
 
         # Set metadata_processed to true

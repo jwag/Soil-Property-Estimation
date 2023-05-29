@@ -419,9 +419,12 @@ class FEE(nn.Module):
         # Adhesive force coeficient
         N_a = ( - torch.cos(rho + phi + beta)) / ( torch.sin(rho) * D )
 
+        # Surcharge contribution factor
+        s_q = 0.5 # TODO: Make this a parameter of the model
+
         C_gamma = w * (gamma * d.pow(2) * N_gamma)
         C_c = w * (c * d * N_c)
-        C_q = (Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
+        C_q = s_q*(Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
         C_a = w * (c_a_prime * d * N_a)
         F = C_gamma + C_q + C_c + C_a
 
@@ -856,15 +859,17 @@ class CuttingForceLoss(nn.Module):
                 # Log the un-weighted loss to help debugging. (still normalized though)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
                 reg_loss_sum += rl
+                if param == 'd':
+                    d_valid = v
                 # Add in d regularization if we are estimating diff_d
-                if param == 'diff_d':
+                elif param == 'diff_d':
                     reg_loss_fn =  self.FEE_regularization_losses['d']
                     # Add in normalized space then normalize using d's normalization
                     d_un = out_fee_params_un[param] + truth_fee_params_un['d']
                     d_n = self.normalize.apply_range_normalization(d_un, 'd')
-                    reg_l, v = reg_loss_fn(d_n)
+                    reg_l, d_valid = reg_loss_fn(d_n)
                     if 'd' in self.invalidate_mse_params:
-                        valid = torch.logical_and(valid, v)
+                        valid = torch.logical_and(valid, d_valid)
                     rl = torch.mean(reg_l)
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/d'] = rl/reg_loss_fn.weight
@@ -899,7 +904,15 @@ class CuttingForceLoss(nn.Module):
             if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
                 param = 'delta_leq_phi'
                 reg_loss_fn =  self.FEE_regularization_losses[param]
-                diff_un = out_fee_params_un['phi'] - out_fee_params_un['delta']
+                if 'phi' in self.unknown_FEE_params:
+                    phi_un = out_fee_params_un['phi']
+                else:
+                    phi_un = truth_fee_params_un['phi']
+                if 'delta' in self.unknown_FEE_params:
+                    delta_un = out_fee_params_un['delta']
+                else:
+                    delta_un = truth_fee_params_un['delta']
+                diff_un = phi_un - delta_un
                 diff_n = self.normalize.apply_range_normalization(diff_un, 'delta') # Use delta normalization for error
                 rl, v = reg_loss_fn(diff_n)
                 if param in self.invalidate_mse_params:
@@ -954,9 +967,19 @@ class CuttingForceLoss(nn.Module):
 
             if self.add_end2end:
                 # Add the end2end regularization loss
+                if 'd' not in self.unknown_FEE_params and 'diff_d' not in self.unknown_FEE_params:
+                    # Figure out of d <0 and if it is set d_valid to false
+                    # TODO: determine if we want to include if truth d is invalid or if truth d+diff_d is invalid?
+                    d_un = truth_fee_params_un['d']
+                    d_n = self.normalize.apply_range_normalization(d_un, 'd')
+                    d_valid = d_n > 0
                 param = 'end2end'
                 reg_loss_fn =  self.FEE_regularization_losses[param]
-                rl = torch.mean(reg_loss_fn(out_n[param])*torch.tensor([1, 0.2]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
+                # TODO: determine if we want to not penalize end2end if invalidate_mse_params is violated
+                # d_valid = torch.logical_and(d_valid, valid)
+
+                # Only apply regularization when d is valid. Otherwise let this model be free to do whatever it wants
+                rl = torch.mean(reg_loss_fn(out_n[param][d_valid])*torch.tensor([1, 0.2]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
                 mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
                 rl = mean_factor*torch.sum(rl)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight

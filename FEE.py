@@ -10,7 +10,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
 
     # ## Parameters
     # # Soil properties
@@ -83,7 +83,7 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx=2.0, vz=0.0, c1=10, b
 
         C_gamma = w * (gamma * pow(d,2) * N_gamma)
         C_c = w * (c * d * N_c)
-        C_q = (Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
+        C_q = s_q*(Q * N_Q) # Since Q is surcharge force not surcharge force per unit width we don't want w here
         C_a = w * (c_a * d * N_a)
         F = C_gamma + C_q + C_c + C_a
         if print_components:
