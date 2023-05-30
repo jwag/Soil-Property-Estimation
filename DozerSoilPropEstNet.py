@@ -815,7 +815,8 @@ class CuttingForceLoss(nn.Module):
             if self.add_end2end:
                 # Add loss for end2end
                 param = 'end2end'
-                weight = 0.03 # This may need to be tuned
+                # weight = 0.06 # This may need to be tuned (improved upon with creg enabled)
+                weight = 0.03
                 setpoint_un = 0.0
                 # TODO: This shoudl be done in a function not here
                 norm_key = self.normalize.same_norm_keys_dict[param]['same_norm_key'] # Should be cuttingForce
@@ -886,7 +887,7 @@ class CuttingForceLoss(nn.Module):
                     rl = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/c_mae'] = rl/reg_loss_fn.weight
-                    reg_loss_sum += rl # Disabling for testing
+                    # reg_loss_sum += rl # Disabling for testing
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['beta_mae']
