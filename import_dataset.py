@@ -36,8 +36,8 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
             # TODO: Possibly remove this
             if data['action'][1,0] < 0.3:
                 continue
-            elif metadata['relative_density'] > 60 and metadata['soil_type'] in ['Gravel', 'Sand']: # Modify this to remove data
-                continue
+            # elif metadata['relative_density'] > 60 and metadata['soil_type'] in ['Gravel', 'Sand']: # Modify this to remove data
+            #     continue
             # if np.any(data_dict['surchargeForce'] != 0):
             #     raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
             # Add in original file name for tracking later on

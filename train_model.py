@@ -673,10 +673,13 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta'],#'c', 'diff_d'],
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v10(BEST! - creg, dN_gamma_beta reg, diff_d, full dataset) (v9) was ok, but the force for loam drops and high density. add back in diff_d
+                v9 (v8) looked like v1 still. I think it is the c reg. setting dN_gamma_beta=.2 and enabling creg. still no rd>60 thing.
+                v8 Thinking more methodically/clearly: Getting rid of rd>60 thing, setting dN_gamma_beta back to .1 from .2. Want to get back to looking more like v0
                 v7 Adding delta back in to see if it breaks anything.
                 v6 adding back end2end to see if that will help phi. removing diff_d didn't help.
                 v5 try without diff_d to see if phi will be estimated more correctly

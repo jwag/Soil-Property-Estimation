@@ -886,7 +886,7 @@ class CuttingForceLoss(nn.Module):
                     rl = torch.mean(reg_loss_fn(out_fee_params_n[param]))
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/c_mae'] = rl/reg_loss_fn.weight
-                    # reg_loss_sum += rl # Disabling for testing
+                    reg_loss_sum += rl # Disabling for testing
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_regularization_losses['beta_mae']
