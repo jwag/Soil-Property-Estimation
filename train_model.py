@@ -607,9 +607,9 @@ def logpath_helper(phys_inf, dataset_shorthand, version):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
@@ -677,6 +677,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v11 FEE dataset - testing thin dataset without c reg. just want to see if it works. if not that is ok.It still works pretty well. Force plot is a tad worse, but phi is better, c is worse... 
                 v13 (best!!!) I think v12 was a bit better than v12, but had x end2end collapse to 0 meaning error is worse during good times too. but trying turning of c reg and setting end2end reg back to .03 to compare
                 v12 c is underestimated for loam and clay. Going to first try upping end2end reg weight to .1 
                 v11 THIN (BEST!) - Trying with same config that was good for FEE dataset. Including full dataset to begin with.
