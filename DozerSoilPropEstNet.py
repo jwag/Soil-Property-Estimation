@@ -862,6 +862,7 @@ class CuttingForceLoss(nn.Module):
                 reg_loss_sum += rl
                 if param == 'd':
                     d_valid = v
+                    d_valid = out_fee_params_un[param] > 0 # I think this should be here instead of in the ReLU_bound function because the the lower bound for d is None
                 # Add in d regularization if we are estimating diff_d
                 elif param == 'diff_d':
                     reg_loss_fn =  self.FEE_regularization_losses['d']
@@ -871,6 +872,7 @@ class CuttingForceLoss(nn.Module):
                     reg_l, d_valid = reg_loss_fn(d_n)
                     if 'd' in self.invalidate_mse_params:
                         valid = torch.logical_and(valid, d_valid)
+                    d_valid = d_un > 0 # I think this should be here instead of in the ReLU_bound function because the the lower bound for d is None
                     rl = torch.mean(reg_l)
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/d'] = rl/reg_loss_fn.weight
@@ -972,14 +974,15 @@ class CuttingForceLoss(nn.Module):
                     # Figure out of d <0 and if it is set d_valid to false
                     # TODO: determine if we want to include if truth d is invalid or if truth d+diff_d is invalid?
                     d_un = truth_fee_params_un['d']
-                    d_n = self.normalize.apply_range_normalization(d_un, 'd')
-                    d_valid = d_n > 0
+                    # d_n = self.normalize.apply_range_normalization(d_un, 'd')
+                    d_valid = d_un > 0
                 param = 'end2end'
                 reg_loss_fn =  self.FEE_regularization_losses[param]
                 # TODO: determine if we want to not penalize end2end if invalidate_mse_params is violated
                 # d_valid = torch.logical_and(d_valid, valid)
 
                 # Only apply regularization when d is valid. Otherwise let this model be free to do whatever it wants
+                # See if valid is doing what it should
                 rl = torch.mean(reg_loss_fn(out_n[param][d_valid])*torch.tensor([1, 0.2]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
                 mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
                 rl = mean_factor*torch.sum(rl)
