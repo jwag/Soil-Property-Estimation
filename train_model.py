@@ -17,6 +17,18 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
 import warnings
 from FEE import FEE
+import math
+
+# Configure matplotlib to use latex
+# plt.rcParams.update({
+#     "text.usetex": True,
+#     "font.family": "Helvetica"
+# })
+
+f_x_max = 30000.0
+f_z_max = 20000.0
+f_mag_max = math.sqrt(f_x_max**2+f_z_max**2)
+latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\rho$', "alpha": '$\alpha$', "w": '$w$', "diff_d": "$\Delta d$", "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
 
 def plot_prediction(input, output, seq):
     f = input['cuttingForce'].detach().cpu()
@@ -28,18 +40,19 @@ def plot_prediction(input, output, seq):
     # simFEE = input['FEEForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
-    f_ax.plot(f[:,0],'-r', label='X Force')
-    f_ax.plot(f[:,1],'-b', label='Z Force')
-    f_ax.plot(f_pred_step, f_pred[:,0], '.-r', label='X Force Predicted')
-    f_ax.plot(f_pred_step, f_pred[:,1], '.-b', label='Z Force Predicted')
+    f_ax.plot(f[:,0]/f_x_max*100,'-r', label='$F_x$')
+    f_ax.plot(f[:,1]/f_z_max*100,'-b', label='$F_z$')
+    f_ax.plot(f_pred_step, f_pred[:,0]/f_x_max*100, '.-r', label='$\hat{F}_x$')
+    f_ax.plot(f_pred_step, f_pred[:,1]/f_z_max*100, '.-b', label='$\hat{F}_z$')
     if 'end2end' in output.keys():
-        f_ax.plot(f_pred_step, f_end2end_pred[:,0], ':r', label='X Force end2end Predicted')
-        f_ax.plot(f_pred_step, f_end2end_pred[:,1], ':b', label='Z Force end2end Predicted')
+        f_ax.plot(f_pred_step, f_end2end_pred[:,0]/f_x_max*100, ':r', label='$F_x^r$')
+        f_ax.plot(f_pred_step, f_end2end_pred[:,1]/f_z_max*100, ':b', label='$F_z^r$')
     # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
-    plt.suptitle("Actual vs Predicted Forces - Sequence: {}, Soil: {}, Rel. Den.: {:0.2f}".format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
+    f_ax.set_ylabel('Estimated Forces (% of $F_{max}$)')
+    plt.suptitle("Actual vs Predicted Forces - Sequence: {}, Soil: {}, $I_d$={:0.2f}".format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
     f_fig.set_size_inches(8, 6)
     return f_fig
 
@@ -52,7 +65,7 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
 
     # Create figure with subplot for each parameter
     fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
-    fig.suptitle('FEE Parameters:  Sequence: {}, Soil: {}, Rel. Den.: {:0.2f}'.format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
+    fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
     for i, param_name in enumerate(est_params.keys()):
         if param_name != 'beta': # We don't have an actual ground truth beta
             if param_name == 'diff_d':
@@ -69,7 +82,7 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
             ylabel = param_name
         est_val = est_val.detach().cpu()
         axs[i].plot(pred_step, est_val, label='Estimated', color='b')
-        axs[i].set_ylabel(ylabel)
+        axs[i].set_ylabel(latex_FEE_params[ylabel])
         axs[-1].set_xlabel('Step')
     fig.set_size_inches(8, 6)
     return fig
@@ -103,7 +116,7 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
 
 def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
     # Make some plot showing the each of the FEE Params vs the relative density
-    figs = []
+    figs = {}
     for soil_key in est_FEE_params_dict.keys():
         param_names = list(est_FEE_params_dict[soil_key].keys())
         del param_names[param_names.index('relative_density')]
@@ -111,23 +124,37 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
         for i, param_name in enumerate(param_names):
             est_vals_stats, rd_stats = compute_FEE_param_stats(est_FEE_params_dict, soil_key, param_name)
             vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
-            
+
+            ylabel = latex_FEE_params[param_name]
+            if param_name == 'end2endx':
+                est_vals_stats['mean'] = est_vals_stats['mean']/ f_x_max * 100
+                est_vals_stats['std'] = est_vals_stats['std']/ f_x_max * 100
+                ylabel += ' (%)'
+            if param_name == 'end2endz':
+                est_vals_stats['mean'] = est_vals_stats['mean']/ f_z_max * 100
+                est_vals_stats['std'] = est_vals_stats['std']/ f_z_max * 100
+                ylabel += ' (%)'
             # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
-            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='Estimated')
+            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='$\hat{\Theta}_u$')
             axs[i]
             # est_pl_handles.append(est_pl)
             # We don't have an actual ground truth beta or end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
-                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='Vortex')
+                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$')
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
                 pass
-            axs[i].set_ylabel(param_name)
-        fig.suptitle("Estimated vs. Ground Truth FEE Parmeters for {}".format(soil_key))
-        axs[0].legend()
-        axs[-1].set_xlabel('Relative Density (%)')
+            fontsize = 10
+            axs[i].set_ylabel(ylabel, fontsize=fontsize)
+            # axs[i].tick_params(axis='both', which='major', labelsize=fontsize)
+            if param_name == 'end2endx' or param_name == 'end2endz' or param_name == 'c':
+                axs[i].set_yscale('linear')
+                # axs[i].ticklabel_format(axis='y', style='sci', scilimits=(0,0))
+        fig.suptitle("$\Theta_u$ vs. $\hat{\Theta}_u$ " +"for {}".format(soil_key))
+        # axs[0].legend()
+        axs[-1].set_xlabel('$I_d$ (%)', fontsize=fontsize)
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
-        figs.append(fig)
+        figs[soil_key] = fig
     
     return figs
 
@@ -194,27 +221,40 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         vx_F = vx_F[inds]
         est_F = est_F[inds]
         # Now plot the results
-        est_pl = axs[0].plot(rds, est_F, marker='o', c=colors[s], label='{} Est.'.format(soil_key))
-        vx_pl = axs[0].plot(rds, vx_F, marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+        # est_pl = axs[0].plot(rds, est_F/f_mag_max*100, marker='o', c=colors[s], label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        # vx_pl = axs[0].plot(rds, vx_F/f_mag_max*100, marker='s', linestyle='--', c=colors[s], label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        # # Plot x component of force
+        # est_pl = axs[1].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s], label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        # vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s], label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        # # Plot z component of force
+        # est_pl = axs[2].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s], label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        # vx_pl = axs[2].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s], label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        est_pl = axs[0].plot(rds, abs(est_F)/f_mag_max*100, marker='o', c=colors[s], label=soil_key)
+        vx_pl = axs[0].plot(rds, abs(vx_F)/f_mag_max*100, marker='s', linestyle='--', c=colors[s]) #, label=soil_key)
+        axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot x component of force
-        est_pl = axs[1].plot(rds, est_F_comp[:,0], marker='o', c=colors[s], label='{} Est.'.format(soil_key))
-        vx_pl = axs[1].plot(rds, vx_F_comp[:,0], marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
+        est_pl = axs[1].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot z component of force
-        est_pl = axs[2].plot(rds, est_F_comp[:,1], marker='o', c=colors[s], label='{} Est.'.format(soil_key))
-        vx_pl = axs[2].plot(rds, vx_F_comp[:,1], marker='s', linestyle='--', c=colors[s], label='{} Vortex'.format(soil_key))
-    
+        est_pl = axs[2].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[2].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        axs[2].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
     # set figure size
     fontsize = 16
     fig.set_size_inches(16, 9)
-    axs[2].set_xlabel('Relative Density (%)',fontsize = fontsize)
-    axs[0].set_ylabel('Predicted Force Magnitude (N)', fontsize=fontsize)
-    axs[1].set_ylabel('Predicted X Force (N)', fontsize=fontsize)
-    axs[2].set_ylabel('Predicted Z Force (N)', fontsize=fontsize)
-    fig.suptitle('Predicted Force vs. Relative Density for d={:0.2f}m and Q={:0.1f}N'.format(d, Q), fontsize=fontsize+6)
+    axs[2].set_xlabel('$I_d$ (%)',fontsize = fontsize)
+    axs[0].set_ylabel('$\left|\hat{F}^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    axs[0].set_yscale('symlog')
+    axs[1].set_ylabel('$\left|\hat{F}_x^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    axs[1].set_yscale('symlog')
+    axs[2].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    axs[2].set_yscale('symlog')
+    fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d)+'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
-    axs[0].legend(handletextpad=0,loc='upper left',fontsize=fontsize)
+    axs[0].legend(handletextpad=0,loc='upper left',fontsize=fontsize-4)
 
     return fig
 
@@ -234,8 +274,8 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
 
 def generate_plots(pl_module, log_data, seqs):
-    force_figs = []
-    fee_figs = [] # Will be empty of fee is not enabled
+    force_figs = {}
+    fee_figs = {} # Will be empty of fee is not enabled
     for seq in seqs:
         # renormalize the data
         if log_data['input'][seq]['metadata']['normalized']:
@@ -248,12 +288,12 @@ def generate_plots(pl_module, log_data, seqs):
             output = log_data['output'][seq]
         
         fig = plot_prediction(input, output, seq)
-        force_figs.append(fig)
+        force_figs[seq] = fig
         # ...log a Matplotlib Figure showing the model's predictions on a
         # random mini-batch
         if pl_module.hparams['physics_infused']:
             fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'])
-            fee_figs.append(fig)
+            fee_figs[seq] = fig
     return force_figs, fee_figs
 
 # Callback for producing graphs of the predicted models 
@@ -293,13 +333,13 @@ class FigureCallback(pl.Callback):
         
         force_figs, fee_figs = generate_plots(pl_module, log_data, self.state[prefix+'_vis_seq'])
 
-        for i, seq in enumerate(self.state[prefix+'_vis_seq']):
+        for seq in self.state[prefix+'_vis_seq']:
             trainer.logger.experiment.add_figure(dataset_type+"/ForceFigs/Actual vs Predicted Forces: Sequence {}".format(seq),
-                force_figs[i],
+                force_figs[seq],
                 global_step=self.state[prefix+'_epoch'] ) #* len(pl_module.train_dataloader())
             if pl_module.hparams['physics_infused']:
                 trainer.logger.experiment.add_figure(dataset_type+"/FEEFigs/Predicted FEE Parameters: Sequence {}".format(seq),
-                                fee_figs[i],
+                                fee_figs[seq],
                                 global_step=self.state[prefix+'_epoch'] )
     
     def on_train_epoch_end(self, trainer, pl_module):
@@ -681,6 +721,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                debugging adding latex
                 v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
                 v17 set end2end weight back to .03
                 v16 Fixed bug in using normalized not unnormalized dn to determine if d<0
@@ -726,14 +767,15 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'
     # dataset_shorthand_eval = 'Vortex-default'
     dataset_shorthand_eval = 'Vortex-default-thin'
-    version_eval = 17
+    version_eval = 18
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
+    fig_dir_name = "figures_latex_svg"
 
     dz = None
 
@@ -774,7 +816,7 @@ if __name__ == '__main__':
         # print("unchunked length: {}".format(len(train_preds['input'])))
         # print("debug")
 
-        fig_dir = os.path.join(log_dir, "figures_new_clip")
+        fig_dir = os.path.join(log_dir, fig_dir_name)
         if not os.path.exists(fig_dir):
             os.makedirs(fig_dir)
 
@@ -784,31 +826,32 @@ if __name__ == '__main__':
             param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
             f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
             # Save figures in log directory
-            for fig in param_figs:
-                filepath = os.path.join(fig_dir, fig._suptitle.get_text())
+            for soil_type in param_figs.keys():
+                fig = param_figs[soil_type]
+                filepath = os.path.join(fig_dir, soil_type+"_params")
                 filepath = filepath.replace(':', '--')
                 fig.savefig(filepath+'.png')
-                fig.savefig(filepath+'.pdf')
-            filepath = os.path.join(fig_dir, f_v_rd_fig._suptitle.get_text())
+                fig.savefig(filepath+'.svg')
+            filepath = os.path.join(fig_dir, "F_v_rd")
             filepath = filepath.replace(':', '--')
             f_v_rd_fig.savefig(filepath+'.png')
-            f_v_rd_fig.savefig(filepath+'.pdf')
+            f_v_rd_fig.savefig(filepath+'.svg')
         
         n_seq = 3
         random.seed(0)
         seqs = random.sample(range(len(preds['input'])), n_seq)
         force_figs, fee_figs = generate_plots(dz, preds, seqs)
         # Save figures in log directory
-        for fig in force_figs:
-            filepath = os.path.join(fig_dir, fig._suptitle.get_text())
-            filepath = filepath.replace(':', '--')
+        for seq in force_figs.keys():
+            filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_force")
+            # filepath = filepath.replace(':', '--')
             fig.savefig(filepath+'.png')
-            fig.savefig(filepath+'.pdf')
-        for fig in fee_figs:
-            filepath = os.path.join(fig_dir, fig._suptitle.get_text())
-            filepath = filepath.replace(':', '--')
+            fig.savefig(filepath+'.svg')
+        for seq in fee_figs.keys():
+            filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_fee_params")
+            # filepath = filepath.replace(':', '--')
             fig.savefig(filepath+'.png')
-            fig.savefig(filepath+'.pdf')
+            fig.savefig(filepath+'.svg')
 
         plt.show()
 
