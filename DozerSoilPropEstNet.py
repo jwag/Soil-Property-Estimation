@@ -225,6 +225,8 @@ class TSTransformerEncoderClassiregressor(nn.Module):
     
 # TODO: These should both be member functions that are at a convenient locaiton...
 def extract_FEE_params(metadata, metadata_FEE_param_names):
+    # TODO: Modify this so that known and unknown params can be passed in so that a full set of params can be returned
+    # also calculate angsum, delta_leq_phi, and dN_gamma_beta possibly
     params = {}
     partial_fee_key = 'FEE_params_partial'
     if partial_fee_key in metadata:
@@ -392,6 +394,8 @@ class FEE(nn.Module):
         angsum = torch.clamp(angsum, min=self.FEE_bounds['angsum'][0], max=self.FEE_bounds['angsum'][1])
         angsum_beta = torch.clamp(angsum_beta, min=self.FEE_bounds['angsum'][0], max=self.FEE_bounds['angsum'][1])
 
+        delta_leq_phi = phi - delta
+
         # Clean up the math below
         def cot(x):
             return 1/torch.tan(x)
@@ -454,7 +458,7 @@ class FEE(nn.Module):
         F = torch.unsqueeze(F,dim=1)*torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
         # TODO: Resume here.
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
-        return F, N_gamma_beta, dN_gamma_beta, N_c # TODO: Consider returning params here instead of directly from transformer and include limits...
+        return F, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi # TODO: Consider returning params here instead of directly from transformer and include limits...
 
 class DozerSoilPropEstNet(nn.Module):
 
@@ -576,23 +580,25 @@ class DozerSoilPropEstNet(nn.Module):
             fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
-            f_un, N_gamma_beta, dN_gamma_beta, N_c = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
 
             if self.add_end2end:
                 f_un += f_end2end_un # Disabling for sanity check
             
             # Normalize the output forces
-            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
+            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'angsum': angsum, 'delta_leq_phi': delta_leq_phi, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
             f_dict_n = self.normalize(f_dict_un)
             f_n = f_dict_n['cuttingForce']
             N_gamma_beta_n = f_dict_n['N_gamma_beta']
             dN_gamma_beta_n = f_dict_n['dN_gamma_beta']
             N_c_n = f_dict_n['N_c']
+            angsum_n = f_dict_n['angsum']
+            delta_leq_phi_n = f_dict_n['delta_leq_phi']
 
             if self.add_end2end:
-                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, f_end2end_n
+                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, angsum_n, delta_leq_phi_n, f_end2end_n
             else:
-                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n
+                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, angsum_n, delta_leq_phi_n
         else:
             return out # which is f_n
     
@@ -627,8 +633,10 @@ class DozerSoilPropEstNet(nn.Module):
             out_dict['N_gamma_beta'] = out[2]
             out_dict['dN_gamma_beta'] = out[3]
             out_dict['N_c'] = out[4]
+            out_dict['angsum'] = out[5]
+            out_dict['delta_leq_phi'] = out[6]
             if self.add_end2end:
-                out_dict['end2end'] = out[5]
+                out_dict['end2end'] = out[7]
         else:
             out_dict = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(out.shape[0], dtype=torch.bool, device=out[0].device)}}
 
@@ -774,9 +782,10 @@ class CuttingForceLoss(nn.Module):
 
             # Add regularization for delta being smaller and phi
             if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
+                param = 'delta_leq_phi'
                 weight = 1.0
                 # phi - delta >= 0
-                self.FEE_regularization_losses['delta_leq_phi'] = ReLU_bound(lower_bound=0, upper_bound=None, weight=weight)
+                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=weight)
 
             # Also add loss for angsum
             # TODO: make angsum computed as part of output so we don't have to do it here
@@ -903,21 +912,12 @@ class CuttingForceLoss(nn.Module):
                     reg_loss['FEE/phi_mae'] = rl/reg_loss_fn.weight
                     # reg_loss_sum += rl # Tune gain here to enable better debugging
             
+            # TODO: have FEE model return this value instead of computing it here. that would be cleaner
             # Add regularization for delta being smaller and phi
             if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
                 param = 'delta_leq_phi'
                 reg_loss_fn =  self.FEE_regularization_losses[param]
-                if 'phi' in self.unknown_FEE_params:
-                    phi_un = out_fee_params_un['phi']
-                else:
-                    phi_un = truth_fee_params_un['phi']
-                if 'delta' in self.unknown_FEE_params:
-                    delta_un = out_fee_params_un['delta']
-                else:
-                    delta_un = truth_fee_params_un['delta']
-                diff_un = phi_un - delta_un
-                diff_n = self.normalize.apply_range_normalization(diff_un, 'delta') # Use delta normalization for error
-                rl, v = reg_loss_fn(diff_n)
+                rl, v = reg_loss_fn(out_n[param])
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
                 rl = torch.mean(rl)
@@ -925,21 +925,12 @@ class CuttingForceLoss(nn.Module):
                 reg_loss_sum += rl
 
             # Add the angsum regularization loss
-            angsum_un = 0
             if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
                 raise Exception('Shouldn\'t add angsum regularization if all params are from pseudo-ground truth')
-            for param in self.angsum_keys:
-                # Sum the unnormalized FEE params, then normalize the sum, then apply the bounds
-                # Determine whether to pull FEE param from unknown or known
-                if param in self.unknown_FEE_params:
-                    angsum_un += out_fee_params_un[param]
-                else:
-                    angsum_un += truth_fee_params_un[param]
             # Normalize the sum before regularization
             param = 'angsum'
-            angsum_n = self.normalize.apply_range_normalization(angsum_un, param)
             reg_loss_fn =  self.FEE_regularization_losses[param]
-            reg_l, v = reg_loss_fn(angsum_n)
+            reg_l, v = reg_loss_fn(out_n[param])
             rl = torch.mean(reg_l)
             if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)

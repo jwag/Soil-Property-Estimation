@@ -131,7 +131,7 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
     
     return figs
 
-def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
+def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(3, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k']
@@ -174,8 +174,12 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0):
             # Now set Q and d to the fixed values
             est_params['Q'] = Q
             est_params['d'] = d
+            est_params['vx'] = vx
+            est_params['vz'] = vz
             vx_params['Q'] = Q
             vx_params['d'] = d
+            vx_params['vx'] = vx
+            vx_params['vz'] = vz
             # Remove params for end2end. TODO: possibly graph this with the forces as well?
             if 'end2endx' in est_params.keys():
                 del est_params['end2endx']
@@ -677,6 +681,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
                 v17 set end2end weight back to .03
                 v16 Fixed bug in using normalized not unnormalized dn to determine if d<0
                 v15 THIN - made end2end reg gain 5 times large from .03 to .15. X end2end was very large this last run. tHis makes sense that this would be large because the model is not penalized as often for making it large.
@@ -721,13 +726,13 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['train','eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'
     # dataset_shorthand_eval = 'Vortex-default'
     dataset_shorthand_eval = 'Vortex-default-thin'
-    version_eval = 10
+    version_eval = 17
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
 
     dz = None
@@ -769,12 +774,12 @@ if __name__ == '__main__':
         # print("unchunked length: {}".format(len(train_preds['input'])))
         # print("debug")
 
-        fig_dir = os.path.join(log_dir, "figures")
+        fig_dir = os.path.join(log_dir, "figures_new_clip")
         if not os.path.exists(fig_dir):
             os.makedirs(fig_dir)
 
         if hparams['physics_infused']:
-            est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds)
+            est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
 
             param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
             f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)

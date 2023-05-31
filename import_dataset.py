@@ -166,7 +166,71 @@ def unchunk_data(data):
             current_seq = next_seq
     return {'input':input_new, 'output':output_new}
 
-def extract_FEE_vs_rd(dz, preds):
+def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior='remove'):
+    # Clip the FEE parameters to the bounds specified in FEEClipBounds
+    # and return the clipped parameters along with an index of which samples had clipped parameters
+    FEE_params_keys = list(FEE_params.keys())
+    FEE_params_clipped = copy.deepcopy(FEE_params_vx)
+    # Override the known params with the predicted params
+    for param in FEE_params_keys:
+        FEE_params_clipped[param] = FEE_params[param]
+    # TODO: This should be done in one location instead of here and in the FEE model
+    additional_FEE_params_keys = []
+    # Add angsum and delta_leq_phi and augment d using diff_d as this is how it is done in the loss
+    if 'delta' in FEE_params_keys or 'rho' in FEE_params_keys or 'phi' in FEE_params_keys or 'beta' in FEE_params_keys:
+        FEE_params_clipped['angsum'] = FEE_params_clipped['delta'] + FEE_params_clipped['rho'] + FEE_params_clipped['phi'] + FEE_params_clipped['beta']
+        additional_FEE_params_keys.append('angsum')
+    if 'phi' in FEE_params_keys or 'delta' in FEE_params_keys:
+        FEE_params_clipped['delta_leq_phi'] = FEE_params_clipped['phi'] - FEE_params_clipped['delta']
+        additional_FEE_params_keys.append('delta_leq_phi')
+    if 'diff_d' in FEE_params_keys or 'd' in FEE_params_keys:
+        FEE_params_clipped['d'] = FEE_params_clipped['d'] + FEE_params_clipped['diff_d']
+        additional_FEE_params_keys.append('d')
+    # Note that we are using the FEEClipBounds not the FEERegBounds here meanning that d is 
+    # clipped to be > 0 and the FEE is deemed invalid if d < 0. This is what we want because
+    # we don't want the plotting to show the FEE parameters for only valid model configurations
+
+    # only clipping based on the FEE parameters we are estimating
+    full_FEE_params_keys = FEE_params_keys + additional_FEE_params_keys
+    # full_FEE_params_keys = list(FEE_params_clipped.keys())
+    valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
+    for param in full_FEE_params_keys:
+        if param in FEEClipBounds.keys():
+            if FEEClipBounds[param][0] is not None:
+                v = (FEE_params_clipped[param] >= FEEClipBounds[param][0])
+                valid = torch.logical_and(valid, v)
+            if FEEClipBounds[param][1] is not None:
+                v = (FEE_params_clipped[param] <= FEEClipBounds[param][1])
+                valid = torch.logical_and(valid, v)
+            FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
+        else:
+            warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
+    
+    # Remove the parameters that are not in the original FEE_params dicth that we are clipping
+    # The valid is derived from the combined FEE_params though
+    FEE_params_clipped_keys = list(FEE_params_clipped.keys())
+    for param in FEE_params_clipped_keys:
+        if param not in FEE_params_keys:
+            del FEE_params_clipped[param]
+    
+        # Just return the original params if we don't want to clip or remove
+    if param_limit_violation_behavior == 'none':
+        FEE_params_clipped = FEE_params
+    elif param_limit_violation_behavior == 'remove':
+        # Remove the samples that have invalid parameters
+        for param in FEE_params_keys:
+                FEE_params_clipped[param] = FEE_params_clipped[param][valid]
+    # elif param_limit_violation_behavior == 'clip': # do nothing as we have already clipped the params
+    elif param_limit_violation_behavior != 'clip':
+        raise ValueError('Invalid param_limit_violation_behavior: {}'.format(param_limit_violation_behavior))
+    
+    return FEE_params_clipped, valid
+
+
+def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='remove'):
+    # Extract the FEE parameters from the data and organize them by soil type and relative density
+    # This is used for plotting the FEE parameters vs relative density
+    # param_limit_violation_behavior: 'remove' or 'clip' or 'none'
     est_FEE_params_dict = {}
     vx_FEE_params_dict = {}
     for seq in range(len(preds['input'])):
@@ -190,6 +254,15 @@ def extract_FEE_vs_rd(dz, preds):
             end2end = output['end2end'].detach().cpu()
             FEE_params_pred['end2endx'] = end2end[:,0]
             FEE_params_pred['end2endz'] = end2end[:,1]
+        # Check if the parameters are within the bounds of the FEE model
+        # If not, either clip them or don't include them in the charts
+        FEE_params_pred, valid = clip_FEE_params(FEE_params_pred, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior)
+        if not torch.any(valid): # Don't include the entire sequence if all of the parameters are invalid
+            continue
+        # Only include the valid parameters
+        if param_limit_violation_behavior == 'remove':
+            for param in FEE_params_vx.keys():
+                FEE_params_vx[param] = FEE_params_vx[param][valid]
         pred_step = output['step'].detach().cpu()
         if soil_key not in est_FEE_params_dict:
             est_FEE_params_dict[soil_key] = {}
@@ -377,6 +450,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # Max commanded velocity is 1 m/s, but system is a bit oscillatory sometimes resulting in higher velocities. 
     FEEClipBounds['vx'] = [-2, 2]
     FEEClipBounds['vz'] = [-2, 2] 
+    FEEClipBounds['delta_leq_phi'] = [0.0, None] # phi - delta >= 0
 
     FEERegBounds = copy.deepcopy(FEEClipBounds)
     # Override some of the bounds above to enable regularization to differ on some params than the clipping bounds
@@ -426,6 +500,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
     FEERanges['vx'] = [0, 1] # Max commanded velocity is 1 m/s
     FEERanges['vz'] = [-1, 1] # Not sure what this should be exactly
+    FEERanges['delta_leq_phi'] = FEERanges['delta'] # phi - delta >= 0 # shouldn't really be used now, but would be cleaner if we did
     # Adding range for N_gamma_beta as IDK where else to put it
     FEERanges['N_gamma_beta'] = [1.0, 10.0] # TODO: Revisit these values, this is just a guess
     FEERanges['dN_gamma_beta'] = [-10, 10] # Somewhat arbitrary, but comes from graphing dN_gamma_beta
