@@ -160,7 +160,7 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
 
 def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
-    fig, axs = plt.subplots(3, 1)
+    fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k']
     for s, soil_key in enumerate(est_FEE_params_dict.keys()):
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
@@ -229,31 +229,31 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         # # Plot z component of force
         # est_pl = axs[2].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s], label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
         # vx_pl = axs[2].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s], label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
-        est_pl = axs[0].plot(rds, abs(est_F)/f_mag_max*100, marker='o', c=colors[s], label=soil_key)
-        vx_pl = axs[0].plot(rds, abs(vx_F)/f_mag_max*100, marker='s', linestyle='--', c=colors[s]) #, label=soil_key)
-        axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
+        # est_pl = axs[0].plot(rds, abs(est_F)/f_mag_max*100, marker='o', c=colors[s], label=soil_key)
+        # vx_pl = axs[0].plot(rds, abs(vx_F)/f_mag_max*100, marker='s', linestyle='--', c=colors[s]) #, label=soil_key)
+        # axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot x component of force
-        est_pl = axs[1].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
-        axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
+        est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s], label=soil_key) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot z component of force
-        est_pl = axs[2].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        vx_pl = axs[2].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
-        axs[2].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
+        est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
     # set figure size
     fontsize = 16
     fig.set_size_inches(16, 9)
-    axs[2].set_xlabel('$I_d$ (%)',fontsize = fontsize)
-    axs[0].set_ylabel('$\left|\hat{F}^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    axs[1].set_xlabel('$I_d$ (%)',fontsize = fontsize)
+    # axs[0].set_ylabel('$\left|\hat{F}^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    # axs[0].set_yscale('symlog')
+    axs[0].set_ylabel('$\left|\hat{F}_x^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
     axs[0].set_yscale('symlog')
-    axs[1].set_ylabel('$\left|\hat{F}_x^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    axs[1].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
     axs[1].set_yscale('symlog')
-    axs[2].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
-    axs[2].set_yscale('symlog')
     fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d)+'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
-    axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
+    # axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[0].legend(handletextpad=0,loc='upper left',fontsize=fontsize-4)
 
     return fig
@@ -651,9 +651,9 @@ def logpath_helper(phys_inf, dataset_shorthand, version):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
@@ -721,7 +721,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
-                debugging adding latex
+                v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper
                 v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
                 v17 set end2end weight back to .03
                 v16 Fixed bug in using normalized not unnormalized dn to determine if d<0
@@ -771,6 +771,7 @@ if __name__ == '__main__':
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'
+    # version_eval = 13
     # dataset_shorthand_eval = 'Vortex-default'
     dataset_shorthand_eval = 'Vortex-default-thin'
     version_eval = 18
@@ -824,7 +825,7 @@ if __name__ == '__main__':
             est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
 
             param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
-            f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0)
+            f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.2, Q=0.0)
             # Save figures in log directory
             for soil_type in param_figs.keys():
                 fig = param_figs[soil_type]

@@ -4,4 +4,4 @@ test_file_py.png
 vortex_logs/
 data/
 *.pyc
-*lightning_logs/
+*lightning_logs*/
