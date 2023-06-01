@@ -29,6 +29,13 @@ f_x_max = 30000.0
 f_z_max = 20000.0
 f_mag_max = math.sqrt(f_x_max**2+f_z_max**2)
 latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\rho$', "alpha": '$\alpha$', "w": '$w$', "diff_d": "$\Delta d$", "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
+# Function x**(1/2)
+def sqrt_forward(x):
+    return x**(1/2)
+
+def sqrt_inverse(x):
+    return x**2
+
 
 def plot_prediction(input, output, seq):
     f = input['cuttingForce'].detach().cpu()
@@ -245,11 +252,11 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
     fig.set_size_inches(16, 9)
     axs[1].set_xlabel('$I_d$ (%)',fontsize = fontsize)
     # axs[0].set_ylabel('$\left|\hat{F}^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
-    # axs[0].set_yscale('symlog')
+    # axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
     axs[0].set_ylabel('$\left|\hat{F}_x^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
-    axs[0].set_yscale('symlog')
+    axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
     axs[1].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
-    axs[1].set_yscale('symlog')
+    axs[1].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
     fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d)+'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
@@ -649,11 +656,7 @@ def logpath_helper(phys_inf, dataset_shorthand, version):
     checkpoint_path = os.path.join(log_dir, checkpoint_path)
     return log_dir, checkpoint_path
 
-if __name__ == '__main__':
-    # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
-    # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+def dataset_helper(dataset_shorthand):
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
@@ -668,6 +671,14 @@ if __name__ == '__main__':
         remove_gravity =  False
     else:
         raise ValueError('Invalid dataset shorthand')
+    return data_dir, correct_friction_angles, remove_gravity
+
+if __name__ == '__main__':
+    # TODO: Load this from file
+    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-default'
+    # dataset_shorthand = 'Vortex-default-thin'
+    data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
 
     hparams = hparams = {
         # Required hparams
@@ -770,11 +781,10 @@ if __name__ == '__main__':
     task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    # dataset_shorthand_eval = 'Vortex-FEE'
-    # version_eval = 13
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 13; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    dataset_shorthand_eval = 'Vortex-default-thin'
-    version_eval = 18
+    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
+    data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
     fig_dir_name = "figures_latex_svg"
 
@@ -799,7 +809,7 @@ if __name__ == '__main__':
 
     if 'eval' in task:
         if dz is None:
-            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=hparams['data_dir'], disable_logging=False) # Loading data_dir instead for debugging
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=data_dir_eval, disable_logging=False) # Loading data_dir instead for debugging
         # dz.eval() # Turns off dropout and layer norm I think... # TODO: !!!!!!!!!!!!!!!!!!!!!!!!!!!!!Probably comment this back in!!!!!!!!!!!!
         # dz._build_trainer()
         # trainer = dz.trainer
@@ -825,7 +835,7 @@ if __name__ == '__main__':
             est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
 
             param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
-            f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.2, Q=0.0)
+            f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
             # Save figures in log directory
             for soil_type in param_figs.keys():
                 fig = param_figs[soil_type]
