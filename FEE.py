@@ -4,6 +4,7 @@ import numpy as np
 from scipy.optimize import minimize_scalar
 from scipy.optimize import basinhopping
 import matplotlib.pyplot as plt
+import os
 
 def cot(r_angle):
     return 1/math.tan(r_angle)
@@ -325,6 +326,60 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     plt.title("Recorded Forces vs. FEE Forces")
     # Change size of figure
     f_fig.set_size_inches(8, 6)
+    # plt.show()
+
+    # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
+    # plt.plot(d, FEE, marker="o", markersize=10, markeredgecolor="blue", markerfacecolor="blue")
+
+def plot_Forces_and_Depth(fpath, use_atan=False, remove_gravity=False, save_fig=False, fig_dir='C:/Users/RDCERWJW/Documents/REO/ISTVS2023Paper'):
+    data = np.load(fpath, allow_pickle=True)
+    metadata = data['metadata'][()]
+    phi = metadata['soil_internal_friction_angle']
+    delta = metadata['soil_tool_friction_angle']
+    if use_atan: # This is to compensate for improper encoding of the friciton angles in the metadata
+        phi = math.atan(phi)
+        delta = math.atan(delta)
+    c = metadata['soil_cohesion']
+    gamma = metadata['soil_moist_unit_weight']
+    c_a = metadata['soil_tool_adhesion']
+    alpha = 0.0
+    rho = (90-metadata['blade_angle_deg'])*math.pi/180
+    w = metadata['tool_width']
+    soil_surface_height = metadata['cut_depth_offset']
+
+    N = data['position'].shape[0]
+    T = np.array(range(N))/60.0
+    # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
+    cut_depths = -(data['position'][:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+    F = data['cuttingForce']
+    if remove_gravity:
+        F[:,1] -= 400 * 9.81
+    s = data['surchargeForce']
+    f_fig = plt.figure(1)
+    f_fig.clf()
+    f_ax = f_fig.gca()
+    d_ax = f_ax.twinx()
+    fontsize = 14
+    f_ax.plot(T, F[:,0]/1000,'-r', label='$F_x$')
+    f_ax.plot(T, F[:,1]/1000,'-b', label='$F_z$') # Figure out where we want to account for gravity
+    f_ax.plot(T, s[:,0]/1000,'-m', label='$Q$')
+    f_ax.set_xlabel('Time (s)', fontsize=fontsize)
+    f_ax.set_ylabel('Force (kN)', fontsize=fontsize)
+    d_ax.plot(T, cut_depths,'-c', label='$d$')
+    d_ax.set_ylabel('Cut Depth (m)', fontsize=fontsize)
+    h1, l1 = f_ax.get_legend_handles_labels()
+    h2, l2 = d_ax.get_legend_handles_labels()
+    f_ax.legend(h1+h2, l1+l2, loc='lower right', fontsize=fontsize)
+    f_ax.tick_params(axis='both', which='major', labelsize=fontsize-2)
+    d_ax.tick_params(axis='both', which='major', labelsize=fontsize-2)
+    # plt.title("Measured Forces and Cut Depth", fontsize=fontsize+4)
+    # Change size of figure
+    f_fig.set_size_inches(8, 6)
+    f_fig.tight_layout()
+    if save_fig:
+        episode_file = os.path.basename(fpath)
+        filepath = os.path.join(fig_dir, episode_file+"_forces_and_depth")
+        f_fig.savefig(filepath+'.svg')
     # plt.show()
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
