@@ -498,8 +498,8 @@ class DozerSoilPropEstNet(nn.Module):
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
         # Get feat dim from sample loader
-        self.example_input = self.pack(next(iter(sample_dataloader)))
-        self.feat_dim = self.example_input[0].shape[2]
+        self.example_input = next(iter(sample_dataloader))
+        self.feat_dim = self.pack_input(self.example_input).shape[2]
 
         max_len = math.ceil(sample_len/t_reduction)
 
@@ -546,12 +546,15 @@ class DozerSoilPropEstNet(nn.Module):
         # self.fc = nn.Linear(d_model * max_len + n_known_fee, n_out)
 
     def forward(self, input):
+        # Pull relevant data out of dictionary
+        inp = self.pack_input(input)
+        batch_sz = inp.shape[0]
+        inp_device = inp.device
+        fee_inp_n = input['metadata']['FEE_params']
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
-        inp = input[0]
-        fee_inp_n = input[1]
         inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
-        # Flip back to [batch_size, reduced_seq_len, feat_dim]
+        # Flip back to [batch_size, reduced_seq_len, d_model]
         out = out.permute(0, 2, 1)
         out = self.transformer(out)
         # Concatenate the known FEE metadata params to the output of the transformer
@@ -567,17 +570,17 @@ class DozerSoilPropEstNet(nn.Module):
                 est_params_n = torch.clone(out[:, :-2])
                 f_end2end_n = torch.clone(out[:, -2:]) # TODO: Double check indexing here
                 # Get unnormalized end2end force
-                f_end2end_dict_n = {'end2end': f_end2end_n, 'metadata': {'normalized': torch.ones(f_end2end_n.shape[0], dtype=torch.bool, device=f_end2end_n.device)}}
+                f_end2end_dict_n = {'end2end': f_end2end_n, 'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
                 f_end2end_dict_un = self.inverse_normalize(f_end2end_dict_n)
                 f_end2end_un = f_end2end_dict_un['end2end']
             else:
                 est_params_n = torch.clone(out)
             # Can't normalize beta as we don't have a measurement of it in the metadata
-            est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(est_params_n.shape[0], dtype=torch.bool, device=est_params_n.device)}}
+            est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
             # Instead of making this dict might just be able to call this function directly
             # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
             est_params_un = self.inverse_normalize(est_param_dict)['metadata']['FEE_params']
-            fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(fee_inp_n.shape[0], dtype=torch.bool, device=fee_inp_n.device)}}
+            fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
             f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
@@ -586,21 +589,21 @@ class DozerSoilPropEstNet(nn.Module):
                 f_un += f_end2end_un # Disabling for sanity check
             
             # Normalize the output forces
-            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'angsum': angsum, 'delta_leq_phi': delta_leq_phi, 'metadata': {'normalized': torch.zeros(f_un.shape[0], dtype=torch.bool, device=f_un.device)}}
+            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'angsum': angsum, 'delta_leq_phi': delta_leq_phi, 'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device)}}
             f_dict_n = self.normalize(f_dict_un)
-            f_n = f_dict_n['cuttingForce']
-            N_gamma_beta_n = f_dict_n['N_gamma_beta']
-            dN_gamma_beta_n = f_dict_n['dN_gamma_beta']
-            N_c_n = f_dict_n['N_c']
-            angsum_n = f_dict_n['angsum']
-            delta_leq_phi_n = f_dict_n['delta_leq_phi']
+
+            f_dict_n['metadata']['FEE_params'] = est_params_n
+            # This shouldn't be necessary. We are just duplicating this data
+            f_dict_n['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([batch_sz, -1])
+            f_dict_n['metadata']['normalized'] = torch.ones(batch_sz, dtype=torch.bool, device=inp_device) # Shouldn't be necessary, but not going to fight it right now
 
             if self.add_end2end:
-                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, angsum_n, delta_leq_phi_n, f_end2end_n
-            else:
-                return f_n, est_params_n, N_gamma_beta_n, dN_gamma_beta_n, N_c_n, angsum_n, delta_leq_phi_n
+                f_dict_n['end2end'] = f_end2end_n
+
         else:
-            return out # which is f_n
+            f_dict_n = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
+
+        return f_dict_n
     
     def get_known_FEE_params(self, params):
         inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params]
@@ -611,36 +614,13 @@ class DozerSoilPropEstNet(nn.Module):
     def get_example_input(self):
         return self.example_input, self.feat_dim
     
-    # Pack dict into tensor. Useful for making tensorboard graph logging work
-    def pack(self, input):
-        # Might need to concatenate the features here using feat_keys
+    # Pack input features dict into tensor
+    def pack_input(self, input_dict):
         inp_list = []
         for feat_key in self.feat_keys:
-            inp_list.append(input[feat_key])
+            inp_list.append(input_dict[feat_key])
         inp = torch.cat((inp_list),2)
-        return (inp, input['metadata']['FEE_params'])
-
-    
-    # All of this packing and unpacking was to get tensorboard graphy logging to work, but this may just be complicating things
-    # especially given that it isn't even working right now
-    # TODO: Consider removing all pack and unpack code to clean it up
-    def unpack_output(self, out):
-        # If we have multiple outputs then we need to add different keys for each
-        if self.physics_infused:
-            out_dict = {'cuttingForce': out[0], 'metadata': {'normalized': torch.ones(out[0].shape[0], dtype=torch.bool, device=out[0].device)}}
-            out_dict['metadata']['FEE_params'] =  out[1]
-            out_dict['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([out[0].shape[0], -1])
-            out_dict['N_gamma_beta'] = out[2]
-            out_dict['dN_gamma_beta'] = out[3]
-            out_dict['N_c'] = out[4]
-            out_dict['angsum'] = out[5]
-            out_dict['delta_leq_phi'] = out[6]
-            if self.add_end2end:
-                out_dict['end2end'] = out[7]
-        else:
-            out_dict = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(out.shape[0], dtype=torch.bool, device=out[0].device)}}
-
-        return out_dict
+        return inp
     
 #### Loss Functions and Metrics ####
 class ReLU_bound(nn.Module):

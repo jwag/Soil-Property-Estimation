@@ -399,7 +399,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.train_data, self.val_data, self.test_data, self.full_data = self._build_datasets(train, val, test, full)
         self.model = self._build_model()
         self.loss = self._build_loss()
-        self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but forward function needs debugged to deal with tuple input and the pack arg
+        self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but doesn't work with dicts
         self.hparams["feat_dim"] = feat_dim
         self.save_hyperparameters(hparams) # Save again to include feat_dim
         
@@ -407,9 +407,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.validation_log_data = []
         self.test_log_data = []
     
-    def forward(self, input, pack=False):
-        if pack:
-            input = self.model.pack(input)
+    def forward(self, input):
         return self.model.forward(input)
 
     def train_dataloader(self, shuffle=True):
@@ -434,8 +432,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def training_step(self, batch, batch_idx):
         # training_step defines the train loop.
         # it is independent of forward
-        out = self.forward(batch, pack=True)
-        out_dict = self.model.unpack_output(out)
+        out_dict = self.forward(batch)
         # Is there a better way to do this that doesn't require logging as much data?
         # log_data = {"input": batch, "output": out_dict}
         # self.train_log_data.append(log_data)
@@ -447,8 +444,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return loss
     
     def validation_step(self, batch, batch_idx):
-        out = self.forward(batch, pack=True)
-        out_dict = self.model.unpack_output(out)
+        out_dict = self.forward(batch)
         # Is there a better way to do this that doesn't require logging as much data?
         log_data = {"input": batch, "output": out_dict}
         self.validation_log_data.append(log_data)
@@ -460,8 +456,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     
     def test_step(self, batch, batch_idx):
-        out = self.forward(batch, pack=True)
-        out_dict = self.model.unpack_output(out)
+        out_dict = self.forward(batch)
         loss, metrics = self.loss(out_dict, batch)
         self.log("Test/Loss/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
@@ -469,8 +464,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return loss
     
     def predict_step(self, batch, batch_idx):
-        out = self.forward(batch, pack=True)
-        out_dict = self.model.unpack_output(out)
+        out_dict = self.forward(batch)
         pred = {"input": batch, "output": out_dict}
         return pred
     
@@ -732,6 +726,7 @@ if __name__ == '__main__':
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'Note': """
+                v14 FEE - Testing that it all still works before modifying
                 v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper
                 v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
                 v17 set end2end weight back to .03
@@ -778,10 +773,10 @@ if __name__ == '__main__':
                 """
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 13; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 14; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
@@ -854,11 +849,13 @@ if __name__ == '__main__':
         force_figs, fee_figs = generate_plots(dz, preds, seqs)
         # Save figures in log directory
         for seq in force_figs.keys():
+            fig = force_figs[seq]
             filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_force")
             # filepath = filepath.replace(':', '--')
             fig.savefig(filepath+'.png')
             fig.savefig(filepath+'.svg')
         for seq in fee_figs.keys():
+            fig = fee_figs[seq]
             filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_fee_params")
             # filepath = filepath.replace(':', '--')
             fig.savefig(filepath+'.png')
