@@ -314,11 +314,22 @@ class FigureCallback(pl.Callback):
     def on_validation_epoch_end(self, trainer, pl_module):
         # log the plots
         dataset_type='Validation'
-        log_data = pl_module.validation_log_data
-        self.log_plots(trainer, pl_module, log_data, dataset_type)
+        # log_data = pl_module.validation_log_data
+        # vis_trainer = pl.Trainer(logger=False)
+        dataloader = pl_module.val_vis_dataloader(shuffle=False)
+        preds = []
+        with torch.no_grad():
+            for i, batch in enumerate(dataloader):
+                # this will move the batch to device using the LM or LDM
+                batch = pl_module._apply_batch_transfer_handler(batch)
+                # manually run the predict step
+                out = pl_module.predict_step(batch, i)
+                preds.append(out)
+                # print(i, out)
+        self.log_plots(trainer, pl_module, preds, dataset_type)
 
         # free up the memory
-        pl_module.validation_log_data.clear()
+        # pl_module.validation_log_data.clear()
         self.state['val_epoch'] += 1
 
     def log_plots(self, trainer, pl_module, log_data, dataset_type, n_seq=8):
@@ -396,7 +407,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.FEEClipBounds = transforms[6]
         self.FEERegBounds = transforms[7]
 
-        self.train_data, self.val_data, self.test_data, self.full_data = self._build_datasets(train, val, test, full)
+        self.n_vis_seq = self.hparams.get("n_vis_seq", 8)
+        self.train_data, self.val_data, self.test_data, self.full_data, self.train_vis_data, self.val_vis_data, self.test_vis_data = self._build_datasets(train, val, test, full, self.n_vis_seq)
         self.model = self._build_model()
         self.loss = self._build_loss()
         self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but doesn't work with dicts
@@ -415,13 +427,29 @@ class DozerSoilPropEstModel(pl.LightningModule):
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
+    def train_vis_dataloader(self, shuffle=False):
+        return DataLoader(self.train_vis_data, shuffle=False,
+                            batch_size=self.n_vis_seq, 
+                            num_workers=self.hparams.get("num_workers", 16))
+    
     def val_dataloader(self, shuffle=False):
         return DataLoader(self.val_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4),
                             num_workers=self.hparams.get("num_workers", 16))
+    
+    def val_vis_dataloader(self, shuffle=False):
+        return DataLoader(self.val_vis_data, shuffle=shuffle,
+                            batch_size=self.n_vis_seq,
+                            num_workers=self.hparams.get("num_workers", 16))
+    
     def test_dataloader(self, shuffle=False):
         return DataLoader(self.test_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4),
+                            num_workers=self.hparams.get("num_workers", 16))
+    
+    def test_vis_dataloader(self, shuffle=False):
+        return DataLoader(self.test_vis_data, shuffle=shuffle,
+                            batch_size=self.n_vis_seq,
                             num_workers=self.hparams.get("num_workers", 16))
     
     def full_dataloader(self, shuffle=False):
@@ -446,8 +474,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         out_dict = self.forward(batch)
         # Is there a better way to do this that doesn't require logging as much data?
-        log_data = {"input": batch, "output": out_dict}
-        self.validation_log_data.append(log_data)
+        # log_data = {"input": batch, "output": out_dict}
+        # self.validation_log_data.append(log_data)
         loss, metrics = self.loss(out_dict, batch)
         self.log("Validation/Loss/loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
         for key in metrics:
@@ -505,12 +533,21 @@ class DozerSoilPropEstModel(pl.LightningModule):
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(seed)
     
-    def _build_datasets(self, train, val, test, full_data):
+    def _build_datasets(self, train, val, test, full_data, n_vis_seq):
         train_data = DozerSoilDataset(train, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        n_train_vis_seq = min(n_vis_seq, len(train))
+        train_vis = train[random.sample(range(len(train)), n_train_vis_seq)]
+        train_vis_data = DozerSoilDataset(train_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         val_data = DozerSoilDataset(val, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        n_val_vis_seq = min(n_vis_seq, len(test))
+        test_vis = test[random.sample(range(len(test)), n_val_vis_seq)]
+        test_vis_data = DozerSoilDataset(test_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         test_data = DozerSoilDataset(test, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        n_test_vis_seq = min(n_vis_seq, len(val))
+        val_vis = val[random.sample(range(len(val)), n_test_vis_seq)]
+        val_vis_data = DozerSoilDataset(val_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         full_data = DozerSoilDataset(full_data, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        return train_data, val_data, test_data, full_data
+        return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data):
         # First compute the mean and std of the training data for normalization
@@ -706,6 +743,7 @@ if __name__ == '__main__':
         "early_stop_patience": 20, # TODO: Could be smaller for default dataset
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
+        "n_vis_seq": 8, # Number of sequences to visualize during training
         # Network Parameters
         'd_model': 12,
         'num_heads': 2,
