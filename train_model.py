@@ -314,10 +314,10 @@ class FigureCallback(pl.Callback):
     def on_validation_epoch_end(self, trainer, pl_module):
         # log the plots
         dataset_type='Validation'
-        # log_data = pl_module.validation_log_data
-        # vis_trainer = pl.Trainer(logger=False)
         dataloader = pl_module.val_vis_dataloader(shuffle=False)
         preds = []
+        # Performing the prediction loop this way is necessary because calling the predict function
+        # directly causes errors with the weights being on the different devices
         with torch.no_grad():
             for i, batch in enumerate(dataloader):
                 # this will move the batch to device using the LM or LDM
@@ -325,14 +325,13 @@ class FigureCallback(pl.Callback):
                 # manually run the predict step
                 out = pl_module.predict_step(batch, i)
                 preds.append(out)
-                # print(i, out)
         self.log_plots(trainer, pl_module, preds, dataset_type)
 
         # free up the memory
         # pl_module.validation_log_data.clear()
         self.state['val_epoch'] += 1
 
-    def log_plots(self, trainer, pl_module, log_data, dataset_type, n_seq=8):
+    def log_plots(self, trainer, pl_module, log_data, dataset_type):
         if dataset_type == 'Validation':
             prefix = 'val'
         elif dataset_type == 'Train':
@@ -343,10 +342,15 @@ class FigureCallback(pl.Callback):
             prefix = 'predict'
         
         log_data = unchunk_data(log_data)
-        # select sequences from the validation set to visualize the predictions
-        n_seq = min(n_seq, len(log_data['input']))
+        max_seq = 10
 
         if len(self.state[prefix+'_vis_seq']) == 0:
+            n_seq = len(log_data['input'])
+            # Assume a small dataset of < max_seq. If larger then want to warn user that this is being used differently than intended
+            if n_seq > max_seq:
+                warnings.warn("More than {} sequences in {} dataset. Only plotting {} random sequences".format(max_seq, dataset_type, max_seq))
+                n_seq = max_seq
+            # select sequences from the set to visualize the predictions
             self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
         
         force_figs, fee_figs = generate_plots(pl_module, log_data, self.state[prefix+'_vis_seq'])
@@ -361,10 +365,19 @@ class FigureCallback(pl.Callback):
                                 global_step=self.state[prefix+'_epoch'] )
     
     def on_train_epoch_end(self, trainer, pl_module):
-        # self.generate_plots(trainer, pl_module, pl_module.train_log_data, dataset_type='Train')
-
-        # # free up the memory
-        # pl_module.train_log_data.clear()
+        dataset_type='Train'
+        dataloader = pl_module.train_vis_dataloader(shuffle=False)
+        preds = []
+        # Performing the prediction loop this way is necessary because calling the predict function
+        # directly causes errors with the weights being on the different devices
+        with torch.no_grad():
+            for i, batch in enumerate(dataloader):
+                # this will move the batch to device using the LM or LDM
+                batch = pl_module._apply_batch_transfer_handler(batch)
+                # manually run the predict step
+                out = pl_module.predict_step(batch, i)
+                preds.append(out)
+            self.log_plots(trainer, pl_module, preds, dataset_type)
         self.state['train_epoch'] += 1
     
     def on_val_batch_end(self, trainer, pl_module):
