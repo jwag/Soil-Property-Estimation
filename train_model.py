@@ -407,6 +407,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         train, val, test, full = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'),
                                     test_fraction = self.hparams.get("test_fraction", 0.3),
+                                    val_fraction_of_train = self.hparams.get("val_fraction_of_train", 0.1),
                                     soil_type_test_holdout=hparams['soil_type_test_holdout'])
         
         # Annoying long number of return args. IDK if this is the best way to make this clean
@@ -732,7 +733,8 @@ if __name__ == '__main__':
         'remove_gravity': remove_gravity,
         'dataset_shorthand': dataset_shorthand,
         'test_fraction': 0.1,
-        'soil_type_test_holdout': [None],
+        'val_fraction_of_train': 0.1,
+        'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug

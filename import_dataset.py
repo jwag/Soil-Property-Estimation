@@ -9,7 +9,7 @@ import warnings
 import copy
 from DozerSoilPropEstNet import extract_FEE_params
 
-def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_type_test_holdout=['Clay']):
+def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay']):
     if type(soil_type_test_holdout) is not list:
         raise ValueError('soil_type_test_holdout must be a list')
     dataset = np.array([])
@@ -63,10 +63,22 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, soil_
     # To get a desired test train split do this
     holdout_fraction = len(test_data)/(len(dataset)+len(test_data))
     test_size = (test_fraction - holdout_fraction)/(1-holdout_fraction)
-    train_dataset, test_dataset, train_strat, test_strat = train_test_split(dataset, stratify_classes, test_size=test_size, stratify=stratify_classes, random_state=1)
-    test_dataset = np.append(test_dataset, test_data)
+    if test_size <= 0:
+        # Note: test_data may be empty or may have data related to the holdout soil types
+        warnings.warn('test_fraction is too small. No additional data will be held out for testing')
+        train_dataset = dataset
+        train_strat  = stratify_classes
+        test_dataset = test_data
+    else:
+        train_dataset, test_dataset, train_strat, test_strat = train_test_split(dataset, stratify_classes, test_size=test_size, stratify=stratify_classes, random_state=1)
+        test_dataset = np.append(test_dataset, test_data)
     # Now split the train into train and validation
-    train_dataset, val_dataset, train_strat, val_strat = train_test_split(train_dataset, train_strat, test_size=0.1, stratify=train_strat, random_state=1)
+    if val_fraction_of_train <= 0:
+        train_dataset = train_dataset
+        val_dataset = np.array([])
+    else:
+        train_dataset, val_dataset, train_strat, val_strat = train_test_split(train_dataset, train_strat, test_size=val_fraction_of_train, stratify=train_strat, random_state=1)
+    
     total_size = len(train_dataset) + len(val_dataset) + len(test_dataset)
     print("Total Dataset Size: {}".format(total_size))
     print("Fraction of Full Dataset - train: {:.2f}, test: {:.2f}, val: {:.2f}".format(len(train_dataset)/total_size, len(test_dataset)/total_size, len(val_dataset)/total_size))
