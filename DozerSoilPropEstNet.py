@@ -7,6 +7,9 @@ from torch.nn import functional as F
 from torch.nn.modules import MultiheadAttention, Linear, Dropout, BatchNorm1d, TransformerEncoderLayer
 import warnings
 
+from Jacobians import FEE_jacobian
+from Jacobians import J_keys
+
 ''' 
 Much of this code was copied from the mvts_transformers repository and modified:
 https://github.com/gzerveas/mvts_transformer
@@ -383,12 +386,13 @@ class FEE(nn.Module):
         # This may cause issues because the blade is not terribly stiffly connected to the chassis
         v = torch.vstack((vx, vz))
         vbw = torch.sum(ib*v, dim=0)
-        scale = torch.tanh(-C1*vbw)
+        s = torch.tanh(-C1*vbw)
 
-        delta_prime = scale*delta
-        c_a_prime = scale*c_a
+        delta_prime = s*delta
+        c_a_prime = s*c_a
 
         angsum = delta_prime + rho + phi + beta
+        angsum_no_limits = angsum.clone()
         angsum_beta = delta_prime.detach() + rho.detach() + phi.detach() + beta # used for minimization of N_gamma wrt beta
 
         angsum = torch.clamp(angsum, min=self.FEE_bounds['angsum'][0], max=self.FEE_bounds['angsum'][1])
@@ -404,6 +408,7 @@ class FEE(nn.Module):
             return 1/torch.sin(x)
 
         D = torch.sin(angsum) # Partial deominator to make the below code faster
+        A = 1/D # Useful for derivative simplification
         # Weight of soil wedge coeficient
         N_gamma = ( (cot(rho) + cot(beta)) * torch.sin(alpha + phi + beta) ) / (2 *  D )
         # Also compute N_gamma where all gradients will only flow through beta.
@@ -455,10 +460,12 @@ class FEE(nn.Module):
 
         # Break up the Force into X and Z components
         ang = torch.pi/2-rho-delta_prime+alpha
-        F = torch.unsqueeze(F,dim=1)*torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
-        # TODO: Resume here.
+        fxz_ = torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
+        F_ = torch.unsqueeze(F,dim=1)*fxz_
+        
+        J = FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, vz, C1, N_gamma, N_c, N_Q, N_a, fxz_, delta_prime, c_a_prime, s, D, A, F, J_keys)
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
-        return F, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi # TODO: Consider returning params here instead of directly from transformer and include limits...
+        return F_, N_gamma_beta, dN_gamma_beta, N_c, angsum_no_limits, delta_leq_phi, J # TODO: Consider returning params here instead of directly from transformer and include limits...
 
 class DozerSoilPropEstNet(nn.Module):
 
@@ -583,13 +590,14 @@ class DozerSoilPropEstNet(nn.Module):
             fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
             fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
-            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
 
             if self.add_end2end:
                 f_un += f_end2end_un # Disabling for sanity check
             
             # Normalize the output forces
             f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'angsum': angsum, 'delta_leq_phi': delta_leq_phi, 'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device)}}
+            f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_n = self.normalize(f_dict_un)
 
             f_dict_n['metadata']['FEE_params'] = est_params_n
