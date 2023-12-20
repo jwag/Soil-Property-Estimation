@@ -688,13 +688,14 @@ class MAE_reg(nn.Module):
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self, physics_infused, add_end2end, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params):
+    def __init__(self, physics_infused, add_end2end, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params, loss_weights):
         super(CuttingForceLoss, self).__init__()
         self.physics_infused = physics_infused
         self.add_end2end = add_end2end
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
         self.l1_loss = nn.L1Loss(reduction='none')
+        self.loss_weights = loss_weights # Might not need it here outisde of init.
         # FEE_bounds should be FEERegBounds here
 
         # Build regularization terms for FEE
@@ -730,40 +731,37 @@ class CuttingForceLoss(nn.Module):
                 self.FEE_bounds_n[param] = [p_n_min, p_n_max]
 
             self.FEE_regularization_losses = {}
-            for param in self.unknown_FEE_params:
+            def get_range_reg_weight(param):
                 if param in self.invalidate_mse_params:
-                    weight = 10.0
+                    weight = loss_weights['fee_param_range_reg_invalidate']
                 else:
-                    weight = 1.0
-                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=weight)
+                    weight = loss_weights['fee_param_range_reg']
+                return weight
+            for param in self.unknown_FEE_params:
+                range_reg_weight = get_range_reg_weight(param)
+                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=range_reg_weight)
                 # If we are estimating diff_d we want to add regularization for d as well
                 if param == 'diff_d':
-                    if param in self.invalidate_mse_params:
-                        weight = 10.0
-                    else:
-                        weight = 1.0
-                    self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=weight)
+                    self.FEE_regularization_losses['d'] = ReLU_bound(self.FEE_bounds_n['d'][0], self.FEE_bounds_n['d'][1], weight=range_reg_weight)
                     # Also add mse loss for d to keep it small
-                    param = 'diff_d'
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
-                    weight = 0.05 # This may need to be tuned
+                    weight = loss_weights['diff_d_mse_reg']
                     self.FEE_regularization_losses[param+'_mse'] = MSE_reg(setpoint=setpoint_n, weight=weight)
                 elif param == 'c':
                     # Add loss to try and keep c small since it is more of a free parameter in the model and tends to be overestimated
-                    param = 'c'
-                    weight = 0.03 # This may need to be tuned
+                    weight = loss_weights['c_mse_reg']
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
                 elif param == 'beta': # Unjustifed regularization for beta, but hoping it makes phi bigger and c smaller
-                    weight = 1.0 # This may need to be tuned
+                    weight = loss_weights['beta_mse_reg']
                     setpoint_un = 0.0
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
                 elif param == 'phi': # Trying to encourage phi to be bigger
-                    weight = 0.01
-                    setpoint_un = 1.0
+                    weight = loss_weights['phi_mse_reg']
+                    setpoint_un = 1.0 # this is arbitrary and sketch
                     setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
                     self.FEE_regularization_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
             
@@ -771,32 +769,29 @@ class CuttingForceLoss(nn.Module):
             # Add regularization for delta being smaller and phi
             if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
                 param = 'delta_leq_phi'
-                weight = 1.0
+                range_reg_weight = get_range_reg_weight(param)
                 # phi - delta >= 0
-                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=weight)
+                self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=range_reg_weight)
 
             # Also add loss for angsum
             # TODO: make angsum computed as part of output so we don't have to do it here
             self.angsum_keys = ['delta', 'rho', 'phi', 'beta']
             param = 'angsum'
-            if param in self.invalidate_mse_params:
-                weight = 10.0
-            else:
-                weight = 1.0
-            self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=weight)
+            range_reg_weight = get_range_reg_weight(param)
+            self.FEE_regularization_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=range_reg_weight)
 
             # Add loss for beta based on minimizing N_gamma
             # TODO: This should actually be based on having the derivative of N_gamma wrt beta be zero
             # Not just N_gamma being small. 
             param = 'N_gamma_beta'
-            weight = 1 # This may need to be tuned # Setting to 1 to enable better understanding of loss value for debugging
+            weight = loss_weights['N_gamma_beta_mae_reg']
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
 
             # Add loss for dN_gamma_beta
             param = 'dN_gamma_beta'
-            weight = 0.2 # TODO: Might need to move back to 0.1
+            weight = loss_weights['dN_gamma_beta_mae_reg']
             setpoint_un = 0.0
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             max_n = 1.0 # Should correspond to the limits of the derivative of N_gamma wrt beta
@@ -804,7 +799,7 @@ class CuttingForceLoss(nn.Module):
 
             # Add loss for N_c
             param = 'N_c'
-            weight = 0.1 # This may need to be tuned
+            weight = loss_weights['N_c_mae_reg']
             setpoint_un = 10.0 # Could try switching this to 0 and making the weight negative and putting a max on it
             setpoint_n = self.normalize.apply_range_normalization(setpoint_un, param)
             self.FEE_regularization_losses[param] = MAE_reg(setpoint=setpoint_n, weight=weight)
@@ -812,8 +807,7 @@ class CuttingForceLoss(nn.Module):
             if self.add_end2end:
                 # Add loss for end2end
                 param = 'end2end'
-                # weight = 0.06 # This may need to be tuned (improved upon with creg enabled)
-                weight = 0.03
+                weight = loss_weights['end2end_mae_reg']
                 setpoint_un = 0.0
                 # TODO: This shoudl be done in a function not here
                 norm_key = self.normalize.same_norm_keys_dict[param]['same_norm_key'] # Should be cuttingForce
@@ -962,7 +956,8 @@ class CuttingForceLoss(nn.Module):
 
                 # Only apply regularization when d is valid. Otherwise let this model be free to do whatever it wants
                 # See if valid is doing what it should
-                rl = torch.mean(reg_loss_fn(out_n[param][d_valid])*torch.tensor([1, 0.2]).to(out_n[param].device), dim=0) # Think about weighting x and z differently
+                en2endxz_mae_weight = torch.tensor([self.loss_weights['end2endx_mae_reg'], self.loss_weights['end2endz_mae_reg']]).to(out_n[param].device, dim=0)
+                rl = torch.mean(reg_loss_fn(out_n[param][d_valid])*en2endxz_mae_weight)
                 mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
                 rl = mean_factor*torch.sum(rl)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
@@ -971,20 +966,25 @@ class CuttingForceLoss(nn.Module):
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
 
+        # TODO: Turn this into a loss functions and select the one to use in init
         valid_frac = torch.mean(valid.float())
         if valid_frac == 0:
             weighted_mse_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
             weighted_mae_loss = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         else:
             mean_factor = 1.0/2.0 # This basically makes this computation the same as just doing the mean on all the dimensions instead of summing
-            weight = 1.0 # Make the model care more about mae than regularization
-            weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*torch.tensor([1, 0.1]).to(out_n[loss_key].device), dim=0)
-            weighted_mse_loss = mean_factor*torch.sum(weighted_mse_loss)*weight
-            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*torch.tensor([1, 0.2]).to(out_n[loss_key].device), dim=0)
-            weighted_mae_loss = mean_factor*torch.sum(weighted_mae_loss)*weight
+            F_mag_mae_weight = self.loss_weights['F_mag_mae_reg']
+            F_mag_mse_weight = self.loss_weights['F_mag_mse_reg']
+            Fxz_mae_weight = torch.tensor([self.loss_weights['Fx_mae_reg'], self.loss_weights['Fz_mae_reg']]).to(out_n[loss_key].device)
+            Fxz_mse_weight = torch.tensor([self.loss_weights['Fx_mse_reg'], self.loss_weights['Fz_mse_reg']]).to(out_n[loss_key].device)
+            # Make the model care more about mae than regularization
+            weighted_mse_loss = torch.mean((out_n[loss_key][valid] - truth_n[loss_key][valid]).pow(2)*Fxz_mse_weight, dim=0)
+            weighted_mse_loss = mean_factor*torch.sum(weighted_mse_loss)*F_mag_mse_weight
+            weighted_mae_loss = torch.mean(torch.abs(out_n[loss_key][valid] - truth_n[loss_key][valid])*Fxz_mae_weight, dim=0)
+            weighted_mae_loss = mean_factor*torch.sum(weighted_mae_loss)*F_mag_mae_weight
 
-        metrics['FEE/weighted_mse'] = weighted_mse_loss/weight
-        metrics['FEE/weighted_mae'] = weighted_mae_loss/weight
+        metrics['FEE/weighted_mse'] = weighted_mse_loss/F_mag_mse_weight
+        metrics['FEE/weighted_mae'] = weighted_mae_loss/F_mag_mae_weight
         metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop

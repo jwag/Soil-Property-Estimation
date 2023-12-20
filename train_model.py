@@ -588,7 +588,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEERegBounds, self.metadata_transform.get_metadata_FEE_param_names(),
-                                self.hparams["unknown_FEE_params"])
+                                self.hparams["unknown_FEE_params"], self.hparams["loss_weights"])
 
     def _build_trainer(self):
         # Try catch block to determine if the trainer is already defined
@@ -724,6 +724,25 @@ if __name__ == '__main__':
     # dataset_shorthand = 'Vortex-default'
     # dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
+    loss_weights = {'fee_param_range_reg_invalidate': 10.0,
+                    'fee_param_range_reg': 1.0,
+                    'diff_d_mse_reg': 0.05,
+                    'c_mse_reg': 0.03, # Not Used
+                    'beta_mse_reg': 1.0, # Not Used
+                    'phi_mse_reg': 0.01, # Not Used
+                    'N_gamma_beta_mae_reg': 1.0, # Not Used
+                    'dN_gamma_beta_mae_reg': 0.2,
+                    'N_c_mae_reg': 0.1, # Not Used
+                    'end2end_mae_reg': 0.03,
+                    'end2endx_mae_reg': 1.0,
+                    'end2endz_mae_reg': 0.2,
+                    'Fx_mae_reg': 1.0,
+                    'Fz_mae_reg': 0.2,
+                    'Fx_mse_reg': 1.0, # Not Used
+                    'Fz_mse_reg': 0.1, # Not Used
+                    'F_mag_mae_reg': 1.0,
+                    'F_mag_mse_reg': 1.0, # Not Used
+                    }
 
     hparams = hparams = {
         # Required hparams
@@ -778,7 +797,9 @@ if __name__ == '__main__':
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],#'c', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
+        'loss_weights': loss_weights,
         'Note': """
+                v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet
                 v14 FEE - Testing that it all still works before modifying
                 v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper
                 v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
