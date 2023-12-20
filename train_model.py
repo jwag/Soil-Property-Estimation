@@ -575,7 +575,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Now build the transforms
         if self.hparams.get("add_end2end", False):
-            same_norm_keys_dict = {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1}} #TODO: Make this a parameter
+            same_norm_keys_dict = {'end2end': {'same_norm_key': 'cuttingForce',
+                                                'scale': self.hparams.get("end2end_norm_scale", 0.1)}}
         else:
             same_norm_keys_dict = {}
         normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
@@ -588,7 +589,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEERegBounds, self.metadata_transform.get_metadata_FEE_param_names(),
-                                self.hparams["unknown_FEE_params"], self.hparams["loss_weights"])
+                                self.hparams["unknown_FEE_params"], self.hparams["loss_type"], self.hparams["loss_weights"])
 
     def _build_trainer(self):
         # Try catch block to determine if the trainer is already defined
@@ -727,21 +728,18 @@ if __name__ == '__main__':
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'diff_d_mse_reg': 0.05,
-                    'c_mse_reg': 0.03, # Not Used
-                    'beta_mse_reg': 1.0, # Not Used
-                    'phi_mse_reg': 0.01, # Not Used
+                    'c_mae_reg': 0.03, # Not Used
+                    'beta_mae_reg': 1.0, # Not Used
+                    'phi_mae_reg': 0.01, # Not Used
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
                     'end2end_mae_reg': 0.03,
-                    'end2endx_mae_reg': 1.0,
-                    'end2endz_mae_reg': 0.2,
-                    'Fx_mae_reg': 1.0,
-                    'Fz_mae_reg': 0.2,
-                    'Fx_mse_reg': 1.0, # Not Used
-                    'Fz_mse_reg': 0.1, # Not Used
-                    'F_mag_mae_reg': 1.0,
-                    'F_mag_mse_reg': 1.0, # Not Used
+                    'end2endxz_mae_reg': [1.0, 0.2],
+                    'F_mag_mae_loss': 1.0,
+                    'Fxz_mae_loss': [1.0, 0.2],
+                    'F_mag_mse_loss': 1.0, # Not Used
+                    'Fxz_mse_loss': [1.0, 0.1], # Not Used
                     }
 
     hparams = hparams = {
@@ -794,11 +792,14 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],#'c', 'diff_d'],
+        'end2end_norm_scale': 0.1, # Scale the Force normalization by this value to get a scaled end2end normalization. This will affect the loss 
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
         # 'unknown_FEE_params': ['beta'],
         'loss_weights': loss_weights,
+        'loss_type': 'mae',
         'Note': """
+                v17 FEE - Testing with fee dataset with changes to loss structure.
                 v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet
                 v14 FEE - Testing that it all still works before modifying
                 v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper
