@@ -321,7 +321,9 @@ class FEE(nn.Module):
         for i, param_ind in enumerate(self.FEE_params_partial):
             param = self.metadata_FEE_param_names[param_ind]
             if param != 'beta':
-                fee_input[:,param_ind] = input[:,i]
+                fee_input[:,param_ind] = input[:,i] # This line is key to overriding the metadata FEE parameters with those that we want to estimate
+                                                    # It is taking the input variable that is in the order specified by FEE_params_partial
+                                                    # and putting it into the fee_input variable in the order specified by metadata_FEE_param_names
             else:
                 # This should be gaurenteed to exist
                 beta = input[:,i]
@@ -473,7 +475,8 @@ class DozerSoilPropEstNet(nn.Module):
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
-                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True):
+                 unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
+                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True, add_uncertainty=True):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -496,11 +499,12 @@ class DozerSoilPropEstNet(nn.Module):
         # 3. Transformer encoder
         # 4. FEE Physics model
 
-        dim_out = 2 # will need to change this if we start estimating uncertainty
+        self.dim_out = 2 # Dimensionality of the output of the model (should be 2 for x and z forces)
 
         self.feat_keys = feat_keys
         self.physics_infused = physics_infused
         self.add_end2end = add_end2end
+        self.add_uncertainty = add_uncertainty
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
@@ -517,16 +521,34 @@ class DozerSoilPropEstNet(nn.Module):
         self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
         n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
         self.n_unknown_fee = len(self.unknown_FEE_params)
+        # Where FEE_params_partial is the indices of the FEE params that are being estimated
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
-        self.FEE_params_partial.sort() # May need to remove this so that we preserver the order that the partial params are accessed in
+        self.FEE_params_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
+
+        if self.add_uncertainty:
+            self.unknown_FEE_params_logvars = unknown_FEE_params_logvars
+            self.known_FEE_params_logvars = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params_logvars))
+            n_known_fee_uncertainty = len(self.known_FEE_params_logvars)  # TODO: Should this be used in integration network?
+            # TODO: Deal with d and diff_d thing. Only really need one of them.
+            self.n_unknown_fee_logvars = len(self.unknown_FEE_params_logvars)
+            self.FEE_params_logvars_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params_logvars]
+            self.FEE_params_logvars_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
+
+            self.n_end2end_uncertainty = self.dim_out*(self.dim_out-1.0)/2.0 # Triangle rule used to get number of unique elements in a symmetric matrix
 
         if self.physics_infused:
             self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
             n_out = self.n_unknown_fee
             if add_end2end: # Add an additional force that sums with FEE force
-                n_out += dim_out
+                n_out += self.dim_out
+            if add_uncertainty:
+                n_out += self.n_unknown_fee_logvars
+                if add_end2end: # Add uncertainty for the additional force that sums with FEE force
+                    n_out += self.dim_out + self.n_end2end_uncertainty
         else:
-            n_out = dim_out
+            n_out = self.dim_out
+            if add_uncertainty:
+                n_out += self.dim_out + self.n_end2end_uncertainty
 
         self.conv_proj_inp = torch.nn.Conv1d(self.feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
         self.transformer = TSTransformerEncoderClassiregressor(max_len, d_model,
@@ -538,8 +560,9 @@ class DozerSoilPropEstNet(nn.Module):
         act_layer = _get_activation_layer(activation)
         norm_layer = _get_norm_layer(norm)
         
+        # This is the integration network
         self.fc = nn.Sequential(
-            nn.Linear(d_model * max_len + n_known_fee, dim_feedforward),
+            nn.Linear(d_model * max_len + n_known_fee + n_known_fee_uncertainty, dim_feedforward),
             act_layer(),
             # nn.Dropout(dropout*(1.0 - freeze)),
             norm_layer(dim_feedforward, eps=1e-5),
@@ -558,6 +581,8 @@ class DozerSoilPropEstNet(nn.Module):
         batch_sz = inp.shape[0]
         inp_device = inp.device
         fee_inp_n = input['metadata']['FEE_params']
+        if self.add_uncertainty:
+            fee_inp_logvars_n = input['metadata']['FEE_params_logvars']
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
         inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
@@ -566,55 +591,151 @@ class DozerSoilPropEstNet(nn.Module):
         out = self.transformer(out)
         # Concatenate the known FEE metadata params to the output of the transformer
         param_subset = self.get_known_FEE_params(torch.clone(fee_inp_n))
+        # Also concatenate the known FEE metadata params uncertainties to the output of the transformer
+        if self.add_uncertainty:
+            param_subset_logvars = self.get_known_FEE_params_uncertianties(torch.clone(fee_inp_logvars_n))
+            param_subset = torch.cat((param_subset, param_subset_logvars), dim=1)
         out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
         out = self.fc(out)
 
         # TODO: Consider moving all of this normalization logic into the FEE model
+         # Define dict that we will construct for normalization purposes
+        _norm_dict = {'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
+        _unnorm_dict = {'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device)}}
+        estimates_n = _norm_dict.deepcopy()
         if self.physics_infused:
             # Making est_params out of fc net be normalized param values.
             # This may make learning the params a little easier as the scale is already correct
             if self.add_end2end:
-                est_params_n = torch.clone(out[:, :-2])
-                f_end2end_n = torch.clone(out[:, -2:]) # TODO: Double check indexing here
-                # Get unnormalized end2end force
-                f_end2end_dict_n = {'end2end': f_end2end_n, 'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
-                f_end2end_dict_un = self.inverse_normalize(f_end2end_dict_n)
-                f_end2end_un = f_end2end_dict_un['end2end']
+                if self.add_uncertainty:
+                    start_ind = 0
+                    end_ind = self.n_unknown_fee
+                    est_params_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['metadata']['FEE_params'] = est_params_n
+                    estimates_n['metadata']['FEE_params_partial'] = self.FEE_params_partial
+
+                    start_ind = end_ind
+                    end_ind += self.n_unknown_fee_logvars
+                    est_params_logvars_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['metadata']['FEE_params_logvars'] = est_params_logvars_n
+                    estimates_n['metadata']['FEE_params_logvars_partial'] = self.FEE_params_logvars_partial
+
+                    start_ind = end_ind
+                    end_ind += self.dim_out
+                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['end2end'] = f_end2end_n
+
+                    start_ind = end_ind
+                    end_ind += self.n_end2end_uncertainty
+                    # TODO: Double check end_ind is same as final size of out
+                    f_end2end_logvars_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['end2end_logvars'] = f_end2end_logvars_n
+                else:
+                    start_ind = 0
+                    end_ind = self.n_unknown_fee
+                    est_params_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['metadata']['FEE_params'] = est_params_n
+                    estimates_n['metadata']['FEE_params_partial'] = self.FEE_params_partial
+
+                    start_ind = end_ind
+                    end_ind += self.dim_out
+                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['end2end'] = f_end2end_n
             else:
-                est_params_n = torch.clone(out)
-            # Can't normalize beta as we don't have a measurement of it in the metadata
-            est_param_dict = {'metadata': {'FEE_params': est_params_n, 'FEE_params_partial': self.FEE_params_partial, 'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
+                if self.add_uncertainty:
+                    est_params_n = torch.clone(out[:, :self.n_unknown_fee])
+                    estimates_n['metadata']['FEE_params'] = est_params_n
+                    estimates_n['metadata']['FEE_params_partial'] = self.FEE_params_partial
+
+                    est_params_logvars_n = torch.clone(out[:, self.n_unknown_fee:])
+                    estimates_n['metadata']['FEE_params_logvars'] = est_params_logvars_n
+                    estimates_n['metadata']['FEE_params_logvars_partial'] = self.FEE_params_logvars_partial
+                else:
+                    est_params_n = torch.clone(out)
+                    estimates_n['metadata']['FEE_params'] = est_params_n
+                    estimates_n['metadata']['FEE_params_partial'] = self.FEE_params_partial
+
             # Instead of making this dict might just be able to call this function directly
             # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
-            est_params_un = self.inverse_normalize(est_param_dict)['metadata']['FEE_params']
-            fee_inp_dict = {'metadata': {'FEE_params': fee_inp_n, 'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
-            fee_inp_un = self.inverse_normalize(fee_inp_dict)['metadata']['FEE_params']
+            estimates_un = self.inverse_normalize(estimates_n)
+            fee_inp_dict_n = _norm_dict.deepcopy()
+            fee_inp_dict_n['metadata']['FEE_params'] =  fee_inp_n
+            fee_inp_dict_un = self.inverse_normalize(fee_inp_dict_n)
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
-            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J = self.FEE(est_params_un, fee_inp_un) # Could add normalization of forces here instead of in the loss...
+            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J = self.FEE(estimates_un['metadata']['FEE_params'], fee_inp_dict_un['metadata']['FEE_params']) # Could add normalization of forces here instead of in the loss...
+
+            # TODO: Double check that we have correctly indexed J
+            have_checked = False
+            assert have_checked, 'Need to check that J is indexed correctly. Also check that FEE params line up'
+            Jx = J[:,0,:]
+            Jz = J[:,1,:]
+            FEE_params_vars = estimates_un['metadata']['FEE_params_logvars'].exp()
+            Sigma_Fxx = pow(Jx, 2) * FEE_params_vars[:,0]
+            Sigma_Fzz = pow(Jz, 2) * FEE_params_vars[:,1]
+            Sigma_Fxz = Jx * Jz * FEE_params_vars[:,2]
+            Sigma_F_FEE = torch.zeros(self.dim_out, self.dim_out)
+            Sigma_F_FEE[0,0] = Sigma_Fxx
+            Sigma_F_FEE[1,1] = Sigma_Fzz
+            Sigma_F_FEE[0,1] = Sigma_Fxz
+            Sigma_F_FEE[1,0] = Sigma_Fxz
 
             if self.add_end2end:
-                f_un += f_end2end_un # Disabling for sanity check
+                f_un += estimates_un['end2end']
+                if self.add_uncertainty:
+                    end2end_var_un = estimates_un['end2end_logvars'].exp()
+                    Sigma_F_end2end = torch.zeros(self.dim_out, self.dim_out)
+                    Sigma_F_end2end[0,0] = end2end_var_un[:,0]
+                    Sigma_F_end2end[1,1] = end2end_var_un[:,1]
+                    Sigma_F_end2end[0,1] = end2end_var_un[:,2]
+                    Sigma_F_end2end[1,0] = end2end_var_un[:,2]
+                    # Could do something like this if we switched ordering of the end2end logvar components, but I think it is unnecessarily complicated
+                    # i, j = torch.triu_indices(self.dim_out, self.dim_out)
+                    # Sigma_F_end2end[i, j] = end2end_var_un
+                    # Sigma_F_end2end.T[i, j] = end2end_var_un
             
             # Normalize the output forces
-            f_dict_un = {'cuttingForce': f_un, 'N_gamma_beta': N_gamma_beta, 'dN_gamma_beta': dN_gamma_beta, 'N_c': N_c, 'angsum': angsum, 'delta_leq_phi': delta_leq_phi, 'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device)}}
+            f_dict_un = _unnorm_dict.deepcopy()
+            f_dict_un['cuttingForce'] = f_un
+            f_dict_un['N_gamma_beta'] = N_gamma_beta
+            f_dict_un['dN_gamma_beta'] = dN_gamma_beta
+            f_dict_un['N_c'] = N_c
+            f_dict_un['angsum'] = angsum
+            f_dict_un['delta_leq_phi'] = delta_leq_phi
             f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_n = self.normalize(f_dict_un)
 
-            f_dict_n['metadata']['FEE_params'] = est_params_n
+            f_dict_n.update(estimates_n)
             # This shouldn't be necessary. We are just duplicating this data
             f_dict_n['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([batch_sz, -1])
-            f_dict_n['metadata']['normalized'] = torch.ones(batch_sz, dtype=torch.bool, device=inp_device) # Shouldn't be necessary, but not going to fight it right now
-
-            if self.add_end2end:
-                f_dict_n['end2end'] = f_end2end_n
+            f_dict_n.update(_norm_dict) # Shouldn't be necessary, but not going to fight it right now
 
         else:
-            f_dict_n = {'cuttingForce': out, 'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
+            if self.add_uncertainty:
+                start_ind = 0
+                end_ind = self.dim_out
+                F_n = torch.clone(out[:, start_ind:end_ind])
+                estimates_n['cuttingForce'] = F_n
 
+                start_ind = end_ind
+                end_ind += self.n_end2end_uncertainty
+                F_uncertainty_n = torch.clone(out[:, start_ind:end_ind])
+                estimates_n['cuttingForce_logvars'] = F_uncertainty_n
+            else:
+                F_n = torch.clone(out)
+                estimates_n['cuttingForce'] = F_n
+
+            f_dict_n = estimates_n
+    
         return f_dict_n
     
     def get_known_FEE_params(self, params):
         inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params]
+        inds.sort()
+        param_subset = params[:, inds]
+        return param_subset
+    
+    def get_known_FEE_params_uncertianties(self, params):
+        inds = [self.metadata_FEE_param_names.index(param) for param in self.known_FEE_params_uncertainties]
         inds.sort()
         param_subset = params[:, inds]
         return param_subset

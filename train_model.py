@@ -10,10 +10,11 @@ import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import numpy as np
 from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch_std_mean, build_FEELimits, \
+                                        build_FEE_Metadata_std, build_end2end_ranges, build_force_logvar_ranges, get_metadata_FEE_param_names, \
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata, CorrectDataset
+                                        TransformMetadata, TransformMetadataWithVariances, CorrectDataset
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
 import warnings
 from FEE import FEE
@@ -564,23 +565,29 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data):
-        # First compute the mean and std of the training data for normalization
-        metadata_transform = TransformMetadata(correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+        # Create temporary datasets and dataloders to compute the mean and std of the data
+        metadata_FEE_param_names = get_metadata_FEE_param_names()
+        FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
-        metadata_FEE_param_names = metadata_transform.get_metadata_FEE_param_names()
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
-        FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
-        # Now build the transforms
+        # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
+        # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
+        if self.hparams.get("add_uncertainty", False):
+            FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+        # Add in the end2end parameter normalizations if we are using them
         if self.hparams.get("add_end2end", False):
-            same_norm_keys_dict = {'end2end': {'same_norm_key': 'cuttingForce',
-                                                'scale': self.hparams.get("end2end_norm_scale", 0.1)}}
-        else:
-            same_norm_keys_dict = {}
-        normalize_transform = NormalizeDozerSoil(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
-        inverse_normalize_transform = InverseNormalize(mean, std, FEERanges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
+            std, mean, end2end_logvar_ranges = build_end2end_ranges(std,mean, add_uncertainty=self.hparams.get("add_uncertainty", False))
+            ranges = {**FEERanges, **end2end_logvar_ranges}
+        if self.hparams.get("add_uncertainty", False) and not self.hparams.get("physics_infused", False): # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
+            force_logvar_ranges = build_force_logvar_ranges(std,mean)
+        # Now build the transforms
+        normalize_transform = NormalizeDozerSoil(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
+        inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
         data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
@@ -588,7 +595,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
-                                self.FEERegBounds, self.metadata_transform.get_metadata_FEE_param_names(),
+                                self.FEERegBounds, get_metadata_FEE_param_names(),
                                 self.hparams["unknown_FEE_params"], self.hparams["loss_type"], self.hparams["loss_weights"])
 
     def _build_trainer(self):
@@ -681,7 +688,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         temp_dataloader = DataLoader(self.train_data,
                                     batch_size=self.hparams.get("batch_size", 4), 
                                     num_workers=self.hparams.get("num_workers", 16))
-        metadata_FEE_param_names = self.metadata_transform.get_metadata_FEE_param_names()
+        metadata_FEE_param_names = get_metadata_FEE_param_names()
         return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
                         self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
                         self.hparams['num_layers'], self.hparams['dim_feedforward'],
@@ -689,8 +696,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
+                        unknown_FEE_params_uncertainty=self.hparams['unknown_FEE_params_uncertainty'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
-                        FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'])
+                        FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],)
 
 def logpath_helper(phys_inf, dataset_shorthand, version):
     if phys_inf:
@@ -759,7 +767,7 @@ if __name__ == '__main__':
         "devices": 1,
         "lr": 1e-2,
         "limit_train_batches": None,
-        "max_epochs": 100,
+        "max_epochs": 5,
         "n_gpu": 1,
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
@@ -792,10 +800,9 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'end2end_norm_scale': 0.1, # Scale the Force normalization by this value to get a scaled end2end normalization. This will affect the loss 
+        'add_uncertainty': True,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
-        # 'unknown_FEE_params': ['phi','beta', 'c', 'delta', 'c_a', 'd', 'gamma', 'Q', 'alpha', 'rho', 'w'], # enabling all to look more like previous config
-        # 'unknown_FEE_params': ['beta'],
+        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'Note': """

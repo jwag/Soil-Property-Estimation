@@ -9,6 +9,14 @@ import warnings
 import copy
 from DozerSoilPropEstNet import extract_FEE_params
 
+# Defining here because I'm not sure where else to put it
+metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
+                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
+
+# Useful for decoding the metadata tensor into the params in the FEE network
+def get_metadata_FEE_param_names():
+    return metadata_FEE_param_names
+
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay']):
     if type(soil_type_test_holdout) is not list:
         raise ValueError('soil_type_test_holdout must be a list')
@@ -365,7 +373,7 @@ def batch_std_mean(loader, metadata_FEE_param_names):
                 reduce_dims = [0]
                 moment_shp = shp[1]
                 # Make new key for fee params that will be in the same dictionary as the other features, not nested
-                key = key + '*' + metadata_fee_key
+                key = key + '*' + metadata_fee_key # metadata*FEE_params
             else:
                 # Converting to float64 to ensure precision
                 samp = sample[key].to(torch.float64)
@@ -421,6 +429,47 @@ def batch_std_mean(loader, metadata_FEE_param_names):
 
 def ceildiv(a, b):
     return -(a // -b)
+
+
+def compute_std_from_range(range, method='uniform'):
+    # range: [min, max]
+    # returns: standard deviation
+
+    assert method in ['uniform', 'normal'], "Invalid method: {}".format(method)
+    if method=='normal':
+        # Compute the standard deviation of a normal distribution given where the range corresponds to the 99% confidence interval (i.e. +-3 sigma)
+        stddev =  abs(range[1] - range[0]) / (2*3)
+    elif method=='uniform':
+        # Assume a uniform distribution over the range
+        # and then compute the standard deviation
+        # The variance is 1/12*(b-a)^2
+        # Compute the standard deviation of a uniform distribution given the range and the number of standard deviations
+        stddev =  abs(range[1] - range[0]) / (2*math.sqrt(3))
+
+    return stddev
+
+def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0, method='uniform'):
+    # Compute uncertainty (log variance) range based on the range of the parameter and the scaling factors
+    # These ranges are used for normalization of predicted uncertainties to help with training stability
+    # range: [min, max]
+    # min_range_scale: Used to produce the minimum variance/stddev.
+    #                  Equivalent to scaling of the FEE_range by this value before computing the minimum uncertainty range.
+    #                  Also equivalent to simply scaling the standard deviation by this value.
+    # max_range_scale: Used to produce the maximum variance/stddev.
+    #                  Equivalent to scaling of the FEE_range by this value before computing the maximum uncertainty range.
+    #                  Also equivalent to simply scaling the standard deviation by this value.
+    # Returns: list of tensors containing the uncertainty ranges for the specified parameter
+
+    assert min_range_scale < max_range_scale, "min_range_scale must be <= max_range_scale"
+    std_rng = compute_std_from_range(range, method=method)
+    std_max = std_rng*max_range_scale
+    std_min = std_rng*min_range_scale
+    var_max = std_max**2
+    var_min = std_min**2
+
+    # Since we want our network to output ln(var) we need to take the log of the variance
+    return [torch.log(var_min), torch.log(var_max)]
+
 
 def build_FEELimits( metadata_FEE_param_names):
     # Dict that hold bounds for the metadata fee_params that is used for clipping, (and regularization)
@@ -521,8 +570,18 @@ def build_FEELimits( metadata_FEE_param_names):
     # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
     key = 'metadata*FEE_params'
     FEERanges[key] = np.zeros((2, len(metadata_FEE_param_names)))
-    for i, param_name in enumerate(metadata_FEE_param_names):
+    for i, param_name in enumerate(metadata_FEE_param_names): # Has the same order as metadata_FEE_param_names
         FEERanges[key][:,i] = FEERanges[param_name]
+
+    # Make a dict entry for the combined FEE_params_uncertainty vector to make normalizaion transform cleaner
+    key = 'metadata*FEE_params_logvars'
+    FEERanges[key] = np.zeros((2, len(metadata_FEE_param_names)))
+    # Use FEERanges for determining a reasonable normalization range for the FEE_param uncertainties
+    # This is used for the loss function
+    # These will have the same keys as FEERanges, but with _logvar appended
+    for i, param_name in enumerate(metadata_FEE_param_names): # Has the same order as metadata_FEE_param_names
+        FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.05, max_range_scale=1.0, method='uniform')
+        FEERanges[key][:,i] = FEERanges[param_name+'_logvar']
 
     # Convert to tensors
     # for key in FEEClipBounds.keys():
@@ -534,6 +593,51 @@ def build_FEELimits( metadata_FEE_param_names):
 
     return FEEClipBounds, FEERegBounds, FEERanges
 
+def build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names):
+    # Dict that hold standard deviations for the metadata fee_params that is used for default values for the uncertainties
+    # Many of these will be overriden by the network or the data, but this will allow us to control the variances
+    # of the parameters that we don't want the network to estimate the uncertainty for.
+
+    FEE_Metadata_std = {}
+    # None means we want to force the network to estimate the uncertainty
+    # This is somewhat arbitrary and may require tuning
+    range_scale = 0.05 # 5% of the range of the parameter is considered the default uncertainty, i.e. fairly accurate
+    method = 'uniform'
+    for key in metadata_FEE_param_names:
+        FEE_Metadata_std[key] = compute_std_from_range(FEERanges[key], method=method)*range_scale
+
+    return FEE_Metadata_std
+
+def build_end2end_ranges(std, mean, add_uncertainty=True):
+    # Don't use same norm keys for end2end as cuttingForce as the mean will be non-zero, and it doesn't make sense to assume a non-zero mean
+    end2end_norm_scale = 0.1 # the end2end values are assumed to have a std of 10% of the cuttingForce (i.e. the cuttingForce is 10x larger than the end2end)
+    std['end2end'] = std['cuttingForce'] * end2end_norm_scale
+    mean['end2end'] = torch.zeros_like(mean['end2end']) # Assume zero mean for end2end
+
+    # Compute the range of the end2end log variance for normalizing the end2end logvars using a range method
+    # Assume that the +-3*end2end_std (i.e. the scaled cuttingForce std) represents the 99% confidence interval (3sigma) for an estimated end2end value
+    if add_uncertainty:
+        min_range_scale=0.05
+        max_range_scale=1.0
+        end2end_logvar_min = torch.log(torch.pow(std['end2end'] * min_range_scale, 2))
+        end2end_logvar_max = torch.log(torch.pow(std['end2end'] * max_range_scale, 2))
+        # Compute the offdiag logvar range too
+        end2end_logvar_min_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*torch.pow(min_range_scale, 2))
+        end2end_logvar_max_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*torch.pow(max_range_scale, 2))
+        # Combine the on and off diag ranges inserting the offdiag range at the end
+        end2end_logvar_min = torch.cat((end2end_logvar_min, end2end_logvar_min_offdiag), dim=0)
+        end2end_logvar_max = torch.cat((end2end_logvar_max, end2end_logvar_max_offdiag), dim=0)
+        # Add the end2end logvar range to the ranges dictionary
+        end2end_logvar_ranges = {'end2end_logvars' :[end2end_logvar_min, end2end_logvar_max]}
+    else:
+        end2end_logvar_ranges = {}
+    
+    return std, mean, end2end_logvar_ranges
+
+def build_force_logvar_ranges(std, mean):
+    # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
+    raise NotImplementedError("build_force_ranges not implemented yet")
+    return force_logvar_ranges
 
 class TransformMetadata(object):
     """Apply any fixes to metadata that may be required
@@ -541,17 +645,33 @@ class TransformMetadata(object):
         Compute soil tool angle from blade angle
     """
 
-    def __init__(self, correct_friction_angles=True):
+    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, avg_window=10):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
-        self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
+        # self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
+        #                       'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
+        self.metadata_FEE_param_names = metadata_FEE_param_names
 
-    def __call__(self, data):
-        metadata = data['metadata']
+        self.avg_window = avg_window
+
+    def assert_processed(self,metadata):
         key = 'metadata_processed'
         if key in metadata:
             raise Exception("Metadata already processed")
+        return
+
+    def __call__(self, data):
+        self.assert_processed(data['metadata'])
+        metadata = self.transform_data(data)
+
+        # Set metadata_processed to true
+        metadata['metadata_processed'] = True
+
+        return metadata
+
+
+    def transform_data(self, data):
+        metadata = data['metadata']
         if self.correct_friction_angles:
             # Interpolation of the soil params from the soil tables int the vortex .vxr files should be done after atan
             # not before. This means that for larger angles the values will be incorrect because atan is only linear with a slope of 1
@@ -577,23 +697,48 @@ class TransformMetadata(object):
         soil_surface_height = metadata['cut_depth_offset']
         # if metadata['starting_position'][:,2] != 0:
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
+        # TODO: Consider using avg_window for d, Q, etc.
         metadata['FEE_params'][self.metadata_FEE_param_names.index('d')] = -(data['position'][-1,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['FEE_params'][self.metadata_FEE_param_names.index('beta')] = None
         metadata['FEE_params'][self.metadata_FEE_param_names.index('diff_d')] = 0.0
-        avg_window = 10
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('vx')] = np.mean(data['velocity'][-avg_window,0]) # could do averagin here to avoid noise
-        metadata['FEE_params'][self.metadata_FEE_param_names.index('vz')] = np.mean(data['velocity'][-avg_window:,2])
-
-
-        # Set metadata_processed to true
-        metadata[key] = True
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vx')] = np.mean(data['velocity'][-self.avg_window,0]) # averaging here to avoid noise
+        metadata['FEE_params'][self.metadata_FEE_param_names.index('vz')] = np.mean(data['velocity'][-self.avg_window:,2])
 
         return metadata
-    
-    # Useful for decoding the metadata tensor into the params in the FEE network
-    def get_metadata_FEE_param_names(self):
-        return self.metadata_FEE_param_names
-    
+
+class TransformMetadataWithVariances(TransformMetadata):
+    """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
+
+    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, avg_window=10):
+        super().__init__(metadata_FEE_param_names, avg_window=avg_window, correct_friction_angles=correct_friction_angles)
+        self.metadata_std = metadata_std
+        self.metadata_logvar = {}
+        for key in metadata_std.keys():
+            self.metadata_logvar[key] = torch.log(metadata_std[key]**2)
+
+    def __call__(self, data):
+        self.assert_processed(data['metadata'])
+        metadata = super().transform_data(data)
+        # Add the logvariances of the FEE parameters. Some may come from the metadata_std
+        # and some may come from the the data from this frame if it varies over time
+        # A porition of these uncertainties will be overwritten by the network estimates
+        metadata['FEE_params_logvars'] = np.zeros(len(self.metadata_FEE_param_names), dtype=np.float32)
+        for i, param_name in enumerate(self.metadata_FEE_param_names):
+            if param_name in self.metadata_logvar.keys():
+                metadata['FEE_params_logvars'][i] = self.metadata_logvar[param_name]
+            else:
+                metadata['FEE_params_logvars'][i] = None
+            
+        # Override any logvars here that we want to be a function of the data (variable over time)
+        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vx')] = np.log(np.std(data['velocity'][-self.avg_window,0])**2)
+        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vz')] = np.log(np.std(data['velocity'][-self.avg_window:,2])**2)
+        # TODO: Consider adding logvars for d, Q, etc.
+
+        # Set metadata_processed to true
+        metadata['metadata_processed'] = True
+
+        return metadata
+
 class CorrectDataset(object):
     """Apply any corrections required to the non-metadata portion of the dataset
     """
@@ -618,8 +763,8 @@ class NormalizeDozerSoil(object):
         self.mean = mean
         self.std = std
         self.keys = list(self.mean.keys())
-        self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
-        self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
+        self.ranges = ranges # Ranges dictionary. Includes metadata*FEE_params, metadata*FEE_params_logvars, individual fee param ranges and param logvar ranges
+        self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian' # I don't think gaussain is working right now
         # Has the following format: {'new_key_name': {'same_norm_key': 'existing_norm_key', 'scale': scalar}}
         # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
         self.same_norm_keys_dict = same_norm_keys_dict 
@@ -636,16 +781,26 @@ class NormalizeDozerSoil(object):
         keys = list(sample.keys())
         for key in keys:
             if key == 'metadata':
-                if 'FEE_params' not in sample[key]:
-                    continue
-                elif 'metadata_processed' not in sample[key]:
+                if 'metadata_processed' not in sample[key]:
                     raise Exception("Metadata has not been processed yet")
+                
+                # Now normalize the FEE_params
                 partial_fee_key = 'FEE_params_partial'
                 if partial_fee_key in sample[key]:
                     raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
                 metadata_fee_key = 'FEE_params'
-                norm_key = key + '*' + metadata_fee_key
+                norm_key = key + '*' + metadata_fee_key # metadata*FEE_params
                 sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
+
+                # Now normalize the FEE_params_logvars if they exist
+                metadata_fee_key = 'FEE_params_logvars'
+                if metadata_fee_key in sample[key]:
+                    partial_fee_key = 'FEE_params_logvars_partial'
+                    if partial_fee_key in sample[key]:
+                        raise Exception("FEE_params_logvars_partial not yet supported for normalization. Could add if needed")
+                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params_logvars
+                    sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
+
             elif key in self.keys:
                 norm_key = key
                 sample[key] = self.apply_normalization(sample[key], norm_key)
@@ -689,7 +844,7 @@ class NormalizeDozerSoil(object):
     def apply_normalization(self, samp, norm_key, scale=1.0):
         # if type(samp) is not torch.Tensor:
         #     samp = torch.tensor(samp)
-        if norm_key == 'metadata*FEE_params':
+        if norm_key == 'metadata*FEE_params' or norm_key == 'metadata*FEE_params_logvars':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_range_normalization(samp, norm_key, scale=scale)
             elif self.FEE_metadata_norm_method == 'gaussian':
@@ -709,7 +864,7 @@ class InverseNormalize(object):
         self.mean = mean
         self.std = std
         self.keys = list(mean.keys())
-        self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params and individual fee params, but could be extended
+        self.ranges = ranges # Ranges dictionary.Only includes metadata*FEE_params, metadata*FEE_params_logvars, individual fee param ranges and param logvar ranges
         self.FEE_metadata_norm_method = FEE_metadata_norm_method # 'range' or 'gaussian'
         # Has the following format: {'new_key_name': {'same_norm_key': 'existing_norm_key', 'scale': scalar}}
         # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
@@ -728,18 +883,33 @@ class InverseNormalize(object):
         for key in keys:
             if key == 'metadata*FEE_params':
                 raise Exception('Should be [metadata][FEE_params]')
+            if key == 'metadata*FEE_params_logvars':
+                raise Exception('Should be [metadata][FEE_params_logvars]')
             if key == 'metadata':
-                partial_fee_key = 'FEE_params_partial'
-                if partial_fee_key in sample[key]:
-                    param_inds = sample['metadata'][partial_fee_key]
-                else:
-                    param_inds = None # Use all params
+                # Inverse normalize the FEE_params
                 metadata_fee_key = 'FEE_params'
-                if metadata_fee_key not in sample[key]:
-                    continue
-                norm_key = key + '*' + metadata_fee_key
-                samp = sample[key][metadata_fee_key]
-                sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
+                if metadata_fee_key in sample[key]:
+                    partial_fee_key = 'FEE_params_partial'
+                    if partial_fee_key in sample[key]:
+                        param_inds = sample['metadata'][partial_fee_key]
+                    else:
+                        param_inds = None # Use all params
+                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params
+                    samp = sample[key][metadata_fee_key]
+                    sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
+                
+                # Inverse normalize the FEE_params_logvars if they exist
+                metadata_fee_key = 'FEE_params_logvars'
+                if metadata_fee_key in sample[key]:
+                    partial_fee_key = 'FEE_params_logvars_partial'
+                    if partial_fee_key in sample[key]:
+                        param_inds = sample['metadata'][partial_fee_key]
+                    else:
+                        param_inds = None
+                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params_logvars
+                    samp = sample[key][metadata_fee_key]
+                    sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
+
             elif key in self.keys:
                 norm_key = key
                 samp = sample[key]
@@ -794,7 +964,7 @@ class InverseNormalize(object):
     def apply_inverse_normalization(self, samp, norm_key, param_inds=None, scale=1.0):
         # if type(samp) is not torch.Tensor:
         #     samp = torch.tensor(samp)
-        if norm_key == 'metadata*FEE_params':
+        if norm_key == 'metadata*FEE_params' or norm_key == 'metadata*FEE_params_logvars':
             if self.FEE_metadata_norm_method == 'range':
                 return self.apply_inverse_range_normalization(samp, norm_key, param_inds, scale=scale)
             elif self.FEE_metadata_norm_method == 'gaussian':
@@ -802,7 +972,10 @@ class InverseNormalize(object):
             else:
                 raise Exception("Invalid metadata normalization method")
         else:
-            return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
+            if norm_key in self.keys:
+                return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
+            elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
+                return self.apply_inverse_range_normalization(samp, norm_key, param_inds, scale=scale)
     
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position
