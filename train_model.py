@@ -696,7 +696,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        unknown_FEE_params_uncertainty=self.hparams['unknown_FEE_params_uncertainty'],
+                        unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],)
 

@@ -124,13 +124,13 @@ def unchunk_data(data):
             input_new[-1]['metadata'] = {}
             for key in in_metadata_keys:
                 inp = input['metadata'][key][batch_idx]
-                if key == 'chunk' or key =='FEE_params':
+                if key == 'chunk' or key =='FEE_params' or key == 'FEE_params_logvars':
                     inp = torch.unsqueeze(inp,dim=0)
                 input_new[-1]['metadata'][key] = inp
             output_new[-1]['metadata'] = {}
             for key in out_metadata_keys:
                 out = output['metadata'][key][batch_idx]
-                if key == 'chunk' or key == 'FEE_params':
+                if key == 'chunk' or key == 'FEE_params' or key == 'FEE_params_logvars':
                     out = torch.unsqueeze(out,dim=0)
                 output_new[-1]['metadata'][key] = out
         else:
@@ -145,6 +145,10 @@ def unchunk_data(data):
                 input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
             if 'FEE_params' in out_metadata_keys:
                 output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
+            if 'FEE_params_logvars' in in_metadata_keys:
+                input_new[-1]['metadata']['FEE_params_logvars'] = torch.cat((input_new[-1]['metadata']['FEE_params_logvars'], torch.unsqueeze(input['metadata']['FEE_params_logvars'][batch_idx],dim=0)))
+            if 'FEE_params_logvars' in out_metadata_keys:
+                output_new[-1]['metadata']['FEE_params_logvars'] = torch.cat((output_new[-1]['metadata']['FEE_params_logvars'], torch.unsqueeze(output['metadata']['FEE_params_logvars'][batch_idx],dim=0)))
             if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
                 raise ValueError('Inconsistent normalization within input data chunks')
             if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
@@ -458,7 +462,7 @@ def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0,
     # max_range_scale: Used to produce the maximum variance/stddev.
     #                  Equivalent to scaling of the FEE_range by this value before computing the maximum uncertainty range.
     #                  Also equivalent to simply scaling the standard deviation by this value.
-    # Returns: list of tensors containing the uncertainty ranges for the specified parameter
+    # Returns: numpy array of [min_logvar, max_logvar]
 
     assert min_range_scale < max_range_scale, "min_range_scale must be <= max_range_scale"
     std_rng = compute_std_from_range(range, method=method)
@@ -468,7 +472,7 @@ def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0,
     var_min = std_min**2
 
     # Since we want our network to output ln(var) we need to take the log of the variance
-    return [torch.log(var_min), torch.log(var_max)]
+    return [math.log(var_min), math.log(var_max)]
 
 
 def build_FEELimits( metadata_FEE_param_names):
@@ -612,18 +616,34 @@ def build_end2end_ranges(std, mean, add_uncertainty=True):
     # Don't use same norm keys for end2end as cuttingForce as the mean will be non-zero, and it doesn't make sense to assume a non-zero mean
     end2end_norm_scale = 0.1 # the end2end values are assumed to have a std of 10% of the cuttingForce (i.e. the cuttingForce is 10x larger than the end2end)
     std['end2end'] = std['cuttingForce'] * end2end_norm_scale
-    mean['end2end'] = torch.zeros_like(mean['end2end']) # Assume zero mean for end2end
+    if std['end2end'][0] == 0.0 or std['end2end'][1] == 0.0:
+        raise ValueError("std['end2end'] is 0.0. This will result in a nan when we normalize the end2end logvars.")
+    mean['end2end'] = torch.zeros_like(mean['cuttingForce']) # Assume zero mean for end2end
+
 
     # Compute the range of the end2end log variance for normalizing the end2end logvars using a range method
     # Assume that the +-3*end2end_std (i.e. the scaled cuttingForce std) represents the 99% confidence interval (3sigma) for an estimated end2end value
     if add_uncertainty:
         min_range_scale=0.05
         max_range_scale=1.0
-        end2end_logvar_min = torch.log(torch.pow(std['end2end'] * min_range_scale, 2))
-        end2end_logvar_max = torch.log(torch.pow(std['end2end'] * max_range_scale, 2))
+        end2end_logvar_min = torch.log((std['end2end'] * min_range_scale)**2)
+        end2end_logvar_max = torch.log((std['end2end'] * max_range_scale)**2)
         # Compute the offdiag logvar range too
-        end2end_logvar_min_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*torch.pow(min_range_scale, 2))
-        end2end_logvar_max_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*torch.pow(max_range_scale, 2))
+        # Note that we aren't actually using the covariance of the cuttingForce to compute the covariance of the end2end logvars
+        # This is just used for normalization, so it doesn't really matter as long as we choose a reasonable range
+        # and the covariance matrix is symmetric positive semidefinite
+        # By cauchy-schwarz the covariance of the end2end logvars is bounded by the product of the stds
+        # |E{(X-E(X))(Y-E(Y))}|^2 <= E{(X-E(X))^2}*E{(Y-E(Y))^2} = var(X)*var(Y)
+        # Taking the square root of both sides gives us the upper bound of the covariance
+        # Now the covariance may actually be negative, but given that we are estimating the logvariances, we can't have a negative covariance....
+        # We will choose this maximum theoertical value to compute both the min and max offdiag values
+        end2end_logvar_min_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*min_range_scale**2)
+        end2end_logvar_max_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*max_range_scale**2)
+        # Convert zero-dimensional tensors to one-dimensional tensors
+        if end2end_logvar_min_offdiag.dim() == 0:
+            end2end_logvar_min_offdiag = end2end_logvar_min_offdiag.unsqueeze(0)
+        if end2end_logvar_max_offdiag.dim() == 0:
+            end2end_logvar_max_offdiag = end2end_logvar_max_offdiag.unsqueeze(0)
         # Combine the on and off diag ranges inserting the offdiag range at the end
         end2end_logvar_min = torch.cat((end2end_logvar_min, end2end_logvar_min_offdiag), dim=0)
         end2end_logvar_max = torch.cat((end2end_logvar_max, end2end_logvar_max_offdiag), dim=0)
@@ -714,6 +734,8 @@ class TransformMetadataWithVariances(TransformMetadata):
         self.metadata_std = metadata_std
         self.metadata_logvar = {}
         for key in metadata_std.keys():
+            if metadata_std[key] == 0.0 :
+                raise Exception("Metadata std for {} is 0.0. This will result in a nan logvar".format(key))
             self.metadata_logvar[key] = torch.log(metadata_std[key]**2)
 
     def __call__(self, data):
@@ -730,8 +752,11 @@ class TransformMetadataWithVariances(TransformMetadata):
                 metadata['FEE_params_logvars'][i] = None
             
         # Override any logvars here that we want to be a function of the data (variable over time)
-        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vx')] = np.log(np.std(data['velocity'][-self.avg_window,0])**2)
-        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vz')] = np.log(np.std(data['velocity'][-self.avg_window:,2])**2)
+        min_v_std = 0.001 # 0.1 cm/s
+        vx_std = np.clip(np.std(data['velocity'][-self.avg_window,0]), a_min=min_v_std, a_max=None)
+        vz_std = np.clip(np.std(data['velocity'][-self.avg_window:,2]), a_min=min_v_std, a_max=None)
+        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vx')] = np.log(vx_std**2)
+        metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vz')] = np.log(vz_std**2)
         # TODO: Consider adding logvars for d, Q, etc.
 
         # Set metadata_processed to true
@@ -781,7 +806,9 @@ class NormalizeDozerSoil(object):
         keys = list(sample.keys())
         for key in keys:
             if key == 'metadata':
-                if 'metadata_processed' not in sample[key]:
+                if 'FEE_params' not in sample[key]: # Only raise exception if we are normalizing the FEE_params
+                    continue
+                elif 'metadata_processed' not in sample[key]:
                     raise Exception("Metadata has not been processed yet")
                 
                 # Now normalize the FEE_params

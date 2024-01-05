@@ -130,9 +130,10 @@ def FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, 
 	dF_dw = N_a*c_a_prime*d + N_c*c*d + N_gamma*d.pow(2)*gamma
 	J_w = (dF_dw*fxz_.T).T
 	J['w'] = J_w
-	assert (sorted(J.keys()) == J_keys), "Jacobian keys do not match"
-	J_tensor = torch.cat([J[key] for key in J_keys], dim=1) # might need to be dim=0
-	return J_tensor
+	# assert (sorted(J.keys()) == J_keys), "Jacobian keys do not match"
+	# J_tensor = torch.stack([J[key] for key in J_keys], dim=2)
+	# return J_tensor
+	return J
 
 
 ########################### Jacobian Keys ###########################
