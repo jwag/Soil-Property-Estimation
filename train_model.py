@@ -800,12 +800,15 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'add_uncertainty': True,
+        'add_uncertainty': False,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'Note': """
+                v20 FEE - still on stash but with a couple of minor changes
+                v19 FEE - Reverted to 3f034dbd92f9c7c54cb80cfef06679f8ce66e7ca (stash)
+                v18 FEE - Reverted to 3aa83a738f1d0bed551169873fe66718853b7622
                 v17 FEE - Testing with fee dataset with changes to loss structure.
                 v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet
                 v14 FEE - Testing that it all still works before modifying

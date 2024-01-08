@@ -15,7 +15,7 @@ metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
 
 # Useful for decoding the metadata tensor into the params in the FEE network
 def get_metadata_FEE_param_names():
-    return metadata_FEE_param_names
+    return metadata_FEE_param_names.copy()
 
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay']):
     if type(soil_type_test_holdout) is not list:

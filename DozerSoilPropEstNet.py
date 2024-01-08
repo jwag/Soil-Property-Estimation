@@ -538,19 +538,21 @@ class DozerSoilPropEstNet(nn.Module):
             self.FEE_params_logvars_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
 
             self.n_end2end_uncertainty = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
+        else:
+            n_known_fee_uncertainty = 0
 
         if self.physics_infused:
             self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
             n_out = self.n_unknown_fee
             if add_end2end: # Add an additional force that sums with FEE force
                 n_out += self.dim_out
-            if add_uncertainty:
+            if self.add_uncertainty:
                 n_out += self.n_unknown_fee_logvars
                 if add_end2end: # Add uncertainty for the additional force that sums with FEE force
                     n_out += self.dim_out + self.n_end2end_uncertainty
         else:
             n_out = self.dim_out
-            if add_uncertainty:
+            if self.add_uncertainty:
                 n_out += self.dim_out + self.n_end2end_uncertainty
 
         self.conv_proj_inp = torch.nn.Conv1d(self.feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
@@ -670,43 +672,44 @@ class DozerSoilPropEstNet(nn.Module):
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
             f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J_dict = self.FEE(estimates_un['metadata']['FEE_params'], fee_inp_dict_un['metadata']['FEE_params']) # Could add normalization of forces here instead of in the loss...
 
-            # Combine the known and unknown FEE params logvars
-            FEE_params_logvars = self.combine_known_unknown_FEE_params_logvars(fee_inp_dict_un['metadata']['FEE_params_logvars'], estimates_un['metadata']['FEE_params_logvars'])
-            d_ind = self.metadata_FEE_param_names.index('d')
-            diff_d_ind = self.metadata_FEE_param_names.index('diff_d')
-            if 'diff_d' in self.unknown_FEE_params_logvars:
-                # Use diff_d instead of d for the variance of d
-                FEE_params_logvars[:,d_ind] = FEE_params_logvars[:,diff_d_ind]
-                # This means that if estimating diff_d_logvars that the variance of d will be overridden with the variance of diff_d
-                # If not estimating diff_d_logvars then the variance of d will come either from estimated d_logvars or from the metadata
-            
-            # Remove diff_d from the logvars because we are computing the jacobian wrt d not diff_d
-            # Create a list of indices that are not diff_d
-            logvars_inds = [i for i in range(FEE_params_logvars.shape[1]) if i != diff_d_ind]
-            FEE_params_logvars = FEE_params_logvars[:,logvars_inds]
-            
-            # Now formulate the Jacobian vector taking care to ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
-            J_keys = self.metadata_FEE_param_names.copy()
-            # Remove diff_d from J_keys as we compute the jacobian wrt d not diff_d
-            J_keys.remove('diff_d')
-            J = torch.stack([J_dict[key] for key in J_keys], dim=2) # This will ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
+            if self.add_uncertainty:
+                # Combine the known and unknown FEE params logvars
+                FEE_params_logvars = self.combine_known_unknown_FEE_params_logvars(fee_inp_dict_un['metadata']['FEE_params_logvars'], estimates_un['metadata']['FEE_params_logvars'])
+                d_ind = self.metadata_FEE_param_names.index('d')
+                diff_d_ind = self.metadata_FEE_param_names.index('diff_d')
+                if 'diff_d' in self.unknown_FEE_params_logvars:
+                    # Use diff_d instead of d for the variance of d
+                    FEE_params_logvars[:,d_ind] = FEE_params_logvars[:,diff_d_ind]
+                    # This means that if estimating diff_d_logvars that the variance of d will be overridden with the variance of diff_d
+                    # If not estimating diff_d_logvars then the variance of d will come either from estimated d_logvars or from the metadata
+                
+                # Remove diff_d from the logvars because we are computing the jacobian wrt d not diff_d
+                # Create a list of indices that are not diff_d
+                logvars_inds = [i for i in range(FEE_params_logvars.shape[1]) if i != diff_d_ind]
+                FEE_params_logvars = FEE_params_logvars[:,logvars_inds]
+                
+                # Now formulate the Jacobian vector taking care to ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
+                J_keys = self.metadata_FEE_param_names.copy()
+                # Remove diff_d from J_keys as we compute the jacobian wrt d not diff_d
+                J_keys.remove('diff_d')
+                J = torch.stack([J_dict[key] for key in J_keys], dim=2) # This will ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
 
-            # Compute the variance of the FEE force propogated from the variance of the FEE params
-            # TODO: Document this math from my photo and add to paper
-            Jx = J[:,0,:]
-            Jz = J[:,1,:]
-            FEE_params_vars = FEE_params_logvars.exp() # Reverse the log to get the variances
-            Sigma_Fxx = torch.linalg.vecdot(pow(Jx, 2), FEE_params_vars, dim=1)
-            Sigma_Fzz = torch.linalg.vecdot(pow(Jz, 2), FEE_params_vars, dim=1)
-            Sigma_Fxz = torch.linalg.vecdot(Jx * Jz, FEE_params_vars, dim=1)
-            Sigma_F_FEE = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
-            Sigma_F_FEE[:,0,0] = Sigma_Fxx
-            Sigma_F_FEE[:,1,1] = Sigma_Fzz
-            Sigma_F_FEE[:,0,1] = Sigma_Fxz
-            Sigma_F_FEE[:,1,0] = Sigma_Fxz
+                # Compute the variance of the FEE force propogated from the variance of the FEE params
+                # TODO: Document this math from my photo and add to paper
+                Jx = J[:,0,:]
+                Jz = J[:,1,:]
+                FEE_params_vars = FEE_params_logvars.exp() # Reverse the log to get the variances
+                Sigma_Fxx = torch.linalg.vecdot(pow(Jx, 2), FEE_params_vars, dim=1)
+                Sigma_Fzz = torch.linalg.vecdot(pow(Jz, 2), FEE_params_vars, dim=1)
+                Sigma_Fxz = torch.linalg.vecdot(Jx * Jz, FEE_params_vars, dim=1)
+                Sigma_F_FEE = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
+                Sigma_F_FEE[:,0,0] = Sigma_Fxx
+                Sigma_F_FEE[:,1,1] = Sigma_Fzz
+                Sigma_F_FEE[:,0,1] = Sigma_Fxz
+                Sigma_F_FEE[:,1,0] = Sigma_Fxz
 
 
-            Sigma_F = Sigma_F_FEE
+                Sigma_F = Sigma_F_FEE
 
             if self.add_end2end:
                 f_un += estimates_un['end2end']
@@ -730,20 +733,22 @@ class DozerSoilPropEstNet(nn.Module):
             # Normalize the output forces
             f_dict_un = copy.deepcopy(_unnorm_dict)
             f_dict_un['cuttingForce'] = f_un
-            f_dict_un['cuttingForce_covar'] = Sigma_F # NOTE: This is not normalized and the below call to normalize will not normalize it
+            if self.add_uncertainty:
+                f_dict_un['cuttingForce_covar'] = Sigma_F # NOTE: This is not normalized and the below call to normalize will not normalize it
+                f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_un['N_gamma_beta'] = N_gamma_beta
             f_dict_un['dN_gamma_beta'] = dN_gamma_beta
             f_dict_un['N_c'] = N_c
             f_dict_un['angsum'] = angsum
             f_dict_un['delta_leq_phi'] = delta_leq_phi
-            f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_n = self.normalize(f_dict_un)
 
             f_dict_n.update(estimates_n)
             # This shouldn't be necessary. We are just duplicating this data
             f_dict_n['metadata']['FEE_params_partial'] = torch.tensor(self.FEE_params_partial).expand([batch_sz, -1])
-            f_dict_n['metadata']['FEE_params_logvars_partial'] = torch.tensor(self.FEE_params_partial).expand([batch_sz, -1])
-            f_dict_n['metadata']['normalized'] = _norm_dict['metadata']['normalized'] # Shouldn't be necessary, but not going to fight it right now
+            if self.add_uncertainty:
+                f_dict_n['metadata']['FEE_params_logvars_partial'] = torch.tensor(self.FEE_params_logvars_partial).expand([batch_sz, -1])
+            f_dict_n['metadata']['normalized'] = _norm_dict['metadata']['normalized'].clone() # Shouldn't be necessary, but not going to fight it right now
 
         else:
             if self.add_uncertainty:
@@ -769,7 +774,8 @@ class DozerSoilPropEstNet(nn.Module):
                 Sigma_F[1,0] = F_vars[:,2]
 
             f_dict_n = estimates_n
-            f_dict_n['cuttingForce_covar'] = Sigma_F
+            if self.add_uncertainty:
+                f_dict_n['cuttingForce_covar'] = Sigma_F
     
         return f_dict_n
     
