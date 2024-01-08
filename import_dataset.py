@@ -1002,6 +1002,7 @@ class InverseNormalize(object):
             if norm_key in self.keys:
                 return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
             elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
+                raise Exception("No current use case for why you should be here.")
                 return self.apply_inverse_range_normalization(samp, norm_key, param_inds, scale=scale)
     
 class MakePositionRelative(object):

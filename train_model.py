@@ -405,6 +405,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
+        # Set seed for reproducibility
+        self._set_seed(self.hparams.get("random_state", 42))
         train, val, test, full = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'),
                                     test_fraction = self.hparams.get("test_fraction", 0.3),
@@ -583,6 +585,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         if self.hparams.get("add_end2end", False):
             std, mean, end2end_logvar_ranges = build_end2end_ranges(std,mean, add_uncertainty=self.hparams.get("add_uncertainty", False))
             ranges = {**FEERanges, **end2end_logvar_ranges}
+        else:
+            ranges = FEERanges
         if self.hparams.get("add_uncertainty", False) and not self.hparams.get("physics_infused", False): # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
             force_logvar_ranges = build_force_logvar_ranges(std,mean)
         # Now build the transforms
@@ -799,13 +803,18 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'add_end2end': True,
+        'add_end2end': False,
         'add_uncertainty': False,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'Note': """
+                v26 FEE - Trying without end2end
+                v25 FEE - debugging now
+                v24 FEE - double checking this still matches up with new code
+                v 22-23 FEE - now these are same with addition of set seed
+                v21 FEE - testing to see if it aligns with v18. orders should be same...
                 v20 FEE - still on stash but with a couple of minor changes
                 v19 FEE - Reverted to 3f034dbd92f9c7c54cb80cfef06679f8ce66e7ca (stash)
                 v18 FEE - Reverted to 3aa83a738f1d0bed551169873fe66718853b7622
