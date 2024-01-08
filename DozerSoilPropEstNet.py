@@ -479,7 +479,7 @@ class DozerSoilPropEstNet(nn.Module):
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
                  unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
-                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True, add_uncertainty=True):
+                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True, add_uncertainty=False):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in

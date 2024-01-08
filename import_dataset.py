@@ -803,6 +803,8 @@ class NormalizeDozerSoil(object):
         if nkey in sample['metadata'] and torch.any(sample['metadata'][nkey]):
             raise Exception("Sample already normalized")
         
+        norm_sample = {'metadata': {}}
+        
         keys = list(sample.keys())
         for key in keys:
             if key == 'metadata':
@@ -810,40 +812,46 @@ class NormalizeDozerSoil(object):
                     continue
                 elif 'metadata_processed' not in sample[key]:
                     raise Exception("Metadata has not been processed yet")
-                
-                # Now normalize the FEE_params
-                partial_fee_key = 'FEE_params_partial'
-                if partial_fee_key in sample[key]:
-                    raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
-                metadata_fee_key = 'FEE_params'
-                norm_key = key + '*' + metadata_fee_key # metadata*FEE_params
-                sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
-
-                # Now normalize the FEE_params_logvars if they exist
-                metadata_fee_key = 'FEE_params_logvars'
-                if metadata_fee_key in sample[key]:
-                    partial_fee_key = 'FEE_params_logvars_partial'
-                    if partial_fee_key in sample[key]:
-                        raise Exception("FEE_params_logvars_partial not yet supported for normalization. Could add if needed")
-                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params_logvars
-                    sample[key][metadata_fee_key] = self.apply_normalization(sample[key][metadata_fee_key], norm_key)
+                for metadata_key in sample[key].keys():
+                    # Now normalize the FEE_params
+                    partial_fee_key = 'FEE_params_partial'
+                    if metadata_key == partial_fee_key:
+                        raise Exception("FEE_params_partial not yet supported for normalization. Could add if needed")
+                    
+                    if metadata_key == 'FEE_params':
+                        norm_key = key + '*' + metadata_key # metadata*FEE_params
+                        norm_sample[key][metadata_key] = self.apply_normalization(sample[key][metadata_key], norm_key)
+                    elif metadata_key == 'FEE_params_logvars':
+                        # Now normalize the FEE_params_logvars if they exist
+                        partial_fee_key = 'FEE_params_logvars_partial'
+                        if metadata_key == partial_fee_key:
+                            raise Exception("FEE_params_logvars_partial not yet supported for normalization. Could add if needed")
+                        norm_key = key + '*' + metadata_key # metadata*FEE_params_logvars
+                        norm_sample[key][metadata_key] = self.apply_normalization(sample[key][metadata_key], norm_key)
+                    else:
+                        # Don't normalize this key
+                        norm_sample[key][metadata_key] = sample[key][metadata_key]
 
             elif key in self.keys:
                 norm_key = key
-                sample[key] = self.apply_normalization(sample[key], norm_key)
+                norm_sample[key] = self.apply_normalization(sample[key], norm_key)
             elif key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
                 norm_key = key
-                sample[key] = self.apply_normalization(sample[key], norm_key)
+                norm_sample[key] = self.apply_normalization(sample[key], norm_key)
             elif key in self.same_norm_keys:
                 norm_key = self.same_norm_keys_dict[key]['same_norm_key']
                 scale = self.same_norm_keys_dict[key]['scale']
-                sample[key] = self.apply_normalization(sample[key], norm_key, scale=scale)
+                norm_sample[key] = self.apply_normalization(sample[key], norm_key, scale=scale)
             else:
-                continue
+                # Don't normalize this key
+                norm_sample[key] = sample[key]
         
         # Set normalized to true
-        sample['metadata'][nkey] = True
-        return sample
+        if nkey in norm_sample['metadata']:
+            norm_sample['metadata'][nkey] = torch.ones_like(norm_sample['metadata'][nkey], dtype=torch.bool, device=norm_sample['metadata'][nkey].device)
+        else:
+            norm_sample['metadata'][nkey] = True
+        return norm_sample
     
     def apply_gaussian_normalization(self, samp, norm_key, scale=1.0):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
@@ -904,6 +912,8 @@ class InverseNormalize(object):
         if torch.any(torch.logical_not(sample['metadata'][nkey])):
             raise Exception("Sample not normalized")
         
+        inv_sample = {'metadata': {}}
+        
         keys = list(sample.keys())
         # if 'metadata' in keys:
         #     keys.remove('metadata')
@@ -913,45 +923,53 @@ class InverseNormalize(object):
             if key == 'metadata*FEE_params_logvars':
                 raise Exception('Should be [metadata][FEE_params_logvars]')
             if key == 'metadata':
-                # Inverse normalize the FEE_params
-                metadata_fee_key = 'FEE_params'
-                if metadata_fee_key in sample[key]:
-                    partial_fee_key = 'FEE_params_partial'
-                    if partial_fee_key in sample[key]:
-                        param_inds = sample['metadata'][partial_fee_key]
+
+                for metadata_key in sample[key].keys():
+                    # Inverse normalize the FEE_params if they exist
+                    if metadata_key == 'FEE_params': 
+                        partial_fee_key = 'FEE_params_partial'
+                        if partial_fee_key in sample[key]:
+                            param_inds = sample['metadata'][partial_fee_key]
+                        else:
+                            param_inds = None # Use all params
+                        norm_key = key + '*' + metadata_key # metadata*FEE_params
+                        samp = sample[key][metadata_key]
+                        inv_sample[key][metadata_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
+                    elif metadata_key == 'FEE_params_logvars':                
+                        # Inverse normalize the FEE_params_logvars if they exist
+                        partial_fee_key = 'FEE_params_logvars_partial'
+                        if partial_fee_key in sample[key]:
+                            param_inds = sample['metadata'][partial_fee_key]
+                        else:
+                            param_inds = None
+                        norm_key = key + '*' + metadata_key # metadata*FEE_params_logvars
+                        samp = sample[key][metadata_key]
+                        inv_sample[key][metadata_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
                     else:
-                        param_inds = None # Use all params
-                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params
-                    samp = sample[key][metadata_fee_key]
-                    sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
-                
-                # Inverse normalize the FEE_params_logvars if they exist
-                metadata_fee_key = 'FEE_params_logvars'
-                if metadata_fee_key in sample[key]:
-                    partial_fee_key = 'FEE_params_logvars_partial'
-                    if partial_fee_key in sample[key]:
-                        param_inds = sample['metadata'][partial_fee_key]
-                    else:
-                        param_inds = None
-                    norm_key = key + '*' + metadata_fee_key # metadata*FEE_params_logvars
-                    samp = sample[key][metadata_fee_key]
-                    sample[key][metadata_fee_key] = self.apply_inverse_normalization(samp, norm_key, param_inds)
+                        # Don't inverse normalize this key
+                        inv_sample[key][metadata_key] = sample[key][metadata_key]
 
             elif key in self.keys:
                 norm_key = key
                 samp = sample[key]
-                sample[key] = self.apply_inverse_normalization(samp, norm_key)
+                inv_sample[key] = self.apply_inverse_normalization(samp, norm_key)
             elif key in self.same_norm_keys:
                 norm_key = self.same_norm_keys_dict[key]['same_norm_key']
                 scale = self.same_norm_keys_dict[key]['scale']
                 samp = sample[key]
-                sample[key] = self.apply_inverse_normalization(samp, norm_key, scale=scale)
+                inv_sample[key] = self.apply_inverse_normalization(samp, norm_key, scale=scale)
             else:
-                continue
+                # Don't inverse normalize this key
+                inv_sample[key] = sample[key]
         
         # Set normalized to false
-        sample['metadata'][nkey] = False
-        return sample
+        if nkey in inv_sample['metadata']:
+            inv_sample['metadata'][nkey] = torch.zeros_like(inv_sample['metadata'][nkey], dtype=torch.bool, device=inv_sample['metadata'][nkey].device)
+        else:
+            inv_sample['metadata'][nkey] = False
+            # TODO: Possibly return elementwise normalization status... how to figure out size...
+            # sample['metadata'][nkey] = torch.zeros_like(sample['metadata'][nkey], dtype=torch.bool, device=sample['metadata'][nkey].device)
+        return inv_sample
     
     def apply_inverse_gaussian_normalization(self, samp, norm_key, param_inds=None, scale=1.0):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
