@@ -226,7 +226,8 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
             if FEEClipBounds[param][1] is not None:
                 v = (FEE_params_clipped[param] <= FEEClipBounds[param][1])
                 valid = torch.logical_and(valid, v)
-            FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
+            if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
+                FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
         else:
             warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
     
@@ -510,8 +511,8 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
-    allowed_diff_d_ = 0.05 # 10 cm
-    FEEClipBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    # We are not clipping diff_d because it is added to d in the network prior to clipping d
+    FEEClipBounds['diff_d'] = [None, None]
     # Max commanded velocity is 1 m/s, but system is a bit oscillatory sometimes resulting in higher velocities. 
     FEEClipBounds['vx'] = [-2, 2]
     FEEClipBounds['vz'] = [-2, 2] 
@@ -522,6 +523,9 @@ def build_FEELimits( metadata_FEE_param_names):
     # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
     # as there are some cases where our blade actually goes above ground level. 
     FEERegBounds['d'][0] = None
+    # We do want to regularize diff_d to stay small even though we don't want to clip it
+    allowed_diff_d_ = 0.05 # 10 cm
+    FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
 
     # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params

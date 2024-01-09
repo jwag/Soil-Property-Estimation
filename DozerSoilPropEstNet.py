@@ -373,7 +373,8 @@ class FEE(nn.Module):
         rho = torch.clamp(rho, min=self.FEE_bounds['rho'][0], max=self.FEE_bounds['rho'][1])
         w = torch.clamp(w, min=self.FEE_bounds['w'][0], max=self.FEE_bounds['w'][1])
         Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
-        # Don't clamp diff_d just clamp d
+        # Not actually be clamping diff_d as it may be bigger than its bounds sometimes (see build_FEELimits())
+        # Also doesn't matter here because diff_d is added to d before clamping and not used after that
         # diff_d = torch.clamp(diff_d, min=self.FEE_bounds['diff_d'][0], max=self.FEE_bounds['diff_d'][1])
         d = torch.clamp(d, min=self.FEE_bounds['d'][0], max=self.FEE_bounds['d'][1])
         # Adding clamping here for completeness, but they shouldn't be clamped as they are not being estimated
@@ -522,7 +523,10 @@ class DozerSoilPropEstNet(nn.Module):
         self.metadata_FEE_param_names = metadata_FEE_param_names
         self.unknown_FEE_params = unknown_FEE_params
         self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
-        n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
+        if self.physics_infused:
+            n_known_fee = len(self.known_FEE_params)  # Note that we don't have beta in our known params
+        else:
+            n_known_fee = 0
         self.n_unknown_fee = len(self.unknown_FEE_params)
         # Where FEE_params_partial is the indices of the FEE params that are being estimated
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
@@ -585,22 +589,24 @@ class DozerSoilPropEstNet(nn.Module):
         inp = self.pack_input(input)
         batch_sz = inp.shape[0]
         inp_device = inp.device
-        fee_inp_n = input['metadata']['FEE_params']
-        if self.add_uncertainty:
-            fee_inp_logvars_n = input['metadata']['FEE_params_logvars']
+        if self.physics_infused:
+            fee_inp_n = input['metadata']['FEE_params']
+            if self.add_uncertainty:
+                fee_inp_logvars_n = input['metadata']['FEE_params_logvars']
         # permute because pytorch convention for 1D conv is [batch_size, feat_dim, seq_len] but input is [batch_size, seq_len, feat_dim]
         inp = inp.permute(0, 2, 1)
         out = self.conv_proj_inp(inp)
         # Flip back to [batch_size, reduced_seq_len, d_model]
         out = out.permute(0, 2, 1)
         out = self.transformer(out)
-        # Concatenate the known FEE metadata params to the output of the transformer
-        param_subset = self.get_known_FEE_params(torch.clone(fee_inp_n))
-        # Also concatenate the known FEE metadata params uncertainties to the output of the transformer
-        if self.add_uncertainty:
-            param_subset_logvars = self.get_known_FEE_params_logvars(torch.clone(fee_inp_logvars_n))
-            param_subset = torch.cat((param_subset, param_subset_logvars), dim=1)
-        out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
+        if self.physics_infused:
+            # Concatenate the known FEE metadata params to the output of the transformer
+            param_subset = self.get_known_FEE_params(torch.clone(fee_inp_n))
+            # Also concatenate the known FEE metadata params uncertainties to the output of the transformer
+            if self.add_uncertainty:
+                param_subset_logvars = self.get_known_FEE_params_logvars(torch.clone(fee_inp_logvars_n))
+                param_subset = torch.cat((param_subset, param_subset_logvars), dim=1)
+            out = torch.cat((torch.flatten(out, start_dim=1), param_subset), dim=1)
         out = self.fc(out)
 
         # TODO: Consider moving all of this normalization logic into the FEE model
@@ -734,6 +740,9 @@ class DozerSoilPropEstNet(nn.Module):
             f_dict_un = copy.deepcopy(_unnorm_dict)
             f_dict_un['cuttingForce'] = f_un
             if self.add_uncertainty:
+                f_dict_un['cuttingForce_FEE_covar'] = Sigma_F_FEE # Not normalized
+                if self.add_end2end:
+                    f_dict_un['cuttingForce_end2end_covar'] = Sigma_F_end2end # Not normalized
                 f_dict_un['cuttingForce_covar'] = Sigma_F # NOTE: This is not normalized and the below call to normalize will not normalize it
                 f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_un['N_gamma_beta'] = N_gamma_beta

@@ -352,8 +352,7 @@ class FigureCallback(pl.Callback):
                 warnings.warn("More than {} sequences in {} dataset. Only plotting {} random sequences".format(max_seq, dataset_type, max_seq))
                 n_seq = max_seq
             # select sequences from the set to visualize the predictions
-            self.state[prefix+'_vis_seq'] = random.sample(range(len(log_data['input'])), n_seq)
-        
+            self.state[prefix+'_vis_seq'] = pl_module.rnd_vis_seq_gen.sample(range(len(log_data['input'])), n_seq)
         force_figs, fee_figs = generate_plots(pl_module, log_data, self.state[prefix+'_vis_seq'])
 
         for seq in self.state[prefix+'_vis_seq']:
@@ -405,8 +404,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         
         super(DozerSoilPropEstModel,self).__init__()
         self.save_hyperparameters(hparams)
-        # Set seed for reproducibility
-        self._set_seed(self.hparams.get("random_state", 42))
+        # Create random number generator for selecting the sequences to visualize
+        self.rnd_vis_seq_gen = random.Random()
+        self.rnd_vis_seq_gen.seed(self.hparams.get("random_vis_state", 42))
+        # Set seed for reproducibility if desired
+        if self.hparams.get("random_state", None) is not None:
+            self._set_seed(self.hparams["random_state"])
         train, val, test, full = create_splits(data_dir=
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'),
                                     test_fraction = self.hparams.get("test_fraction", 0.3),
@@ -532,14 +535,14 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return optimizer
     
     ## Convenience Methods ##
-    def fit(self):
-        self._set_seed(self.hparams.get("random_state", 42))
+    def fit(self): #TODO: Evaluate if this had an effect
+        # self._set_seed(self.hparams.get("random_state", 42))
         self._build_trainer()
         # self.logger.log_graph(self)
         self.trainer.fit(self)
 
     def test(self):
-        self._set_seed(self.hparams.get("random_state", 42))
+        # self._set_seed(self.hparams.get("random_state", 42))
         self._build_trainer()
         self.trainer.test(self)
 
@@ -553,15 +556,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def _build_datasets(self, train, val, test, full_data, n_vis_seq):
         train_data = DozerSoilDataset(train, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_train_vis_seq = min(n_vis_seq, len(train))
-        train_vis = train[random.sample(range(len(train)), n_train_vis_seq)]
+        train_vis = train[self.rnd_vis_seq_gen.sample(range(len(train)), n_train_vis_seq)]
         train_vis_data = DozerSoilDataset(train_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         val_data = DozerSoilDataset(val, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_val_vis_seq = min(n_vis_seq, len(test))
-        test_vis = test[random.sample(range(len(test)), n_val_vis_seq)]
+        test_vis = test[self.rnd_vis_seq_gen.sample(range(len(test)), n_val_vis_seq)]
         test_vis_data = DozerSoilDataset(test_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         test_data = DozerSoilDataset(test, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_test_vis_seq = min(n_vis_seq, len(val))
-        val_vis = val[random.sample(range(len(val)), n_test_vis_seq)]
+        val_vis = val[self.rnd_vis_seq_gen.sample(range(len(val)), n_test_vis_seq)]
         val_vis_data = DozerSoilDataset(val_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         full_data = DozerSoilDataset(full_data, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
@@ -765,6 +768,8 @@ if __name__ == '__main__':
         'val_fraction_of_train': 0.1,
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
+        'random_vis_state': 42, # For selecting Visualization ranges
+        'random_state': 42, # For Making training deterministic
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -803,68 +808,78 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True,
-        'add_end2end': False,
+        'add_end2end': True,
         'add_uncertainty': False,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
-        'Note': """
-                v26 FEE - Trying without end2end
-                v25 FEE - debugging now
-                v24 FEE - double checking this still matches up with new code
-                v 22-23 FEE - now these are same with addition of set seed
-                v21 FEE - testing to see if it aligns with v18. orders should be same...
-                v20 FEE - still on stash but with a couple of minor changes
-                v19 FEE - Reverted to 3f034dbd92f9c7c54cb80cfef06679f8ce66e7ca (stash)
-                v18 FEE - Reverted to 3aa83a738f1d0bed551169873fe66718853b7622
-                v17 FEE - Testing with fee dataset with changes to loss structure.
-                v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet
-                v14 FEE - Testing that it all still works before modifying
-                v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper
-                v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.
-                v17 set end2end weight back to .03
-                v16 Fixed bug in using normalized not unnormalized dn to determine if d<0
-                v15 THIN - made end2end reg gain 5 times large from .03 to .15. X end2end was very large this last run. tHis makes sense that this would be large because the model is not penalized as often for making it large.
-                v14 THIN - testing same change to d_valid worked well on fee dataset.
-                v12 FEE dataset - testing change to d_valid.
-                v11 FEE dataset - testing thin dataset without c reg. just want to see if it works. if not that is ok.It still works pretty well. Force plot is a tad worse, but phi is better, c is worse... 
-                v13 (best!!!) I think v12 was a bit better than v12, but had x end2end collapse to 0 meaning error is worse during good times too. but trying turning of c reg and setting end2end reg back to .03 to compare
-                v12 c is underestimated for loam and clay. Going to first try upping end2end reg weight to .1 
-                v11 THIN (BEST!) - Trying with same config that was good for FEE dataset. Including full dataset to begin with.
-                v10(BEST! - creg, dN_gamma_beta reg, diff_d, full dataset) (v9) was ok, but the force for loam drops and high density. add back in diff_d
-                v9 (v8) looked like v1 still. I think it is the c reg. setting dN_gamma_beta=.2 and enabling creg. still no rd>60 thing.
-                v8 Thinking more methodically/clearly: Getting rid of rd>60 thing, setting dN_gamma_beta back to .1 from .2. Want to get back to looking more like v0
-                v7 Adding delta back in to see if it breaks anything.
-                v6 adding back end2end to see if that will help phi. removing diff_d didn't help.
-                v5 try without diff_d to see if phi will be estimated more correctly
-                v4 trying again but with averaging over 10 samples for vx and vz
-                v3 (should have been v3 last time) adding dNgamma back in to see if Vortex-fee still works with our changes
-                v2 trying to determine if there is a bug in the way delta is calculated. trying on fee dataset.
-                v10 (v9) didn't hurt, but didn't change much either. going to try disabling end2end
-                v9 (v8) didn't have right valid condition. Now making it doesn't penalize when d isn't valid.
-                v8 (v7) made beta a bit smaller and I think phi a tad bit smaller, but hard to tell. Going to try not penalizing end2end when model is invalid. Hope it doesn't converge to making model invalid intentionally.
-                v7 (v6) was better the force plot looks ok, but the params are not great. Turning of dN_gamma_beta to see if that allows beta to vary more and allows phi and c to be more reasonable.
-                v6 Got rid of c reg again. now removing gravel and sand above 80 and nothing else. also had to remove stratification of dataset wrt relative density
-                v5 Add in c reg to see if we can get it to go down a bit.
-                v4 Not terribly helpful. delta is collapsing to 0. could add c reg, but trying without delta first.
-                v2 That was worse. I think that we need to remove just the clay and sand for those, but I think that will break plotting. For now add back in, and set surcharge contribution factor to .5.
-                v1 that wasn't great... Trying removing relative densities > 60% to see if that helps. Idea is that those samples are contaminating the dataset and are not representative of real soil physics.
-                v0 First run with Vortex-default-thin dataset. 
-                v1 Testing out with FEE dataset to see if I broke anything. I think this config is the same as v6, but I'm not sure. I think this is the best config so far.
-                v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2
-                v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta. 
-                v7 (v6) worked pretty well, but still having issues where depth of cut is smalll. Add back in c reg with .03 weight as test. Need to test other dataset again soon.
-                v6 Adding delta<=phi reg with weight of 1. This is to combat phi getting too small and delta getting large. This is also more justifiable than c reg. 
-                v5 Last run was maybe and improvement, hard to tell. Now going to try and get rid of c reg to see if that will allow better est of phi. 
-                ( I was confused about the versions review. v1 not v2 is best based on looking at param figs)
-                v4Changing weights back for end2end. .03 for overall and .2 for z. Then moving dNgamma_beta to .2 Hope is to get dN_gamma beta to look more like v1(was typo here before). if this doesn' work try setting end2end weights like v2.
-                v3Trying to get x end2ed loss to be smaller. Upped end2end weight from .05 to .08 and chagned z weight to .075 to keep it the same contribution as before the overall weight change.
-                v2Changing z end2ed weight to 0.12 to allow model to use z as much as it did before changing the end2end overall weight to .05.
-                v1(best)Upping end2end weight from .03 to .05 to see if we can get better param estimation for soils where we can penetrate the ground.
-                v0Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).
-                Now trying out default/old dataset to see if performance holds up with the new scaling of end2end and the increase of dN_beta_gamma weight.
-                """
+        'notes' : (
+            "v37 FEE - unreverted random changes after verifying that was the cause of the difference. That is ok for now.\n" +
+            "v36 FEE - v35 was different (seems to be network initialization) verifying by revertting random changes mostly\n" +
+            "v35 FEE - Testing with changes to random, other minor changes\n" +
+            "v34 FEE - Testing with end2end, and uncertainty\n" +
+            "v33 FEE - Testing with end2end, no uncertainty (still worked!)\n" +
+            "v32 trying out with the latest code and bug norm bug fixed (worked!)\n" +
+            "v31 working with DozerSoilPropEstNet_working_revertedsome.py (fixed normalization bug)\n" +
+            "v29 FEE - trying to isolate problem. debugging.\n" +
+            "v28 FEE - trying to isolate problem. less reverted\n" +
+            "v27 FEE - Reverting changes to network forward function. still no end2end\n" +
+            "v26 FEE - Trying without end2end\n" +
+            "v25 FEE - debugging now\n" +
+            "v24 FEE - double checking this still matches up with new code\n" +
+            "v 22-23 FEE - now these are same with addition of set seed\n" +
+            "v21 FEE - testing to see if it aligns with v18. orders should be same...\n" +
+            "v20 FEE - still on stash but with a couple of minor changes\n" +
+            "v19 FEE - Reverted to 3f034dbd92f9c7c54cb80cfef06679f8ce66e7ca (stash)\n" +
+            "v18 FEE - Reverted to 3aa83a738f1d0bed551169873fe66718853b7622\n" +
+            "v17 FEE - Testing with fee dataset with changes to loss structure.\n" +
+            "v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet\n" +
+            "v14 FEE - Testing that it all still works before modifying\n" +
+            "v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper\n" +
+            "v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.\n" +
+            "v17 set end2end weight back to .03\n" +
+            "v16 Fixed bug in using normalized not unnormalized dn to determine if d<0\n" +
+            "v15 THIN - made end2end reg gain 5 times large from .03 to .15. X end2end was very large this last run. tHis makes sense that this would be large because the model is not penalized as often for making it large.\n" +
+            "v14 THIN - testing same change to d_valid worked well on fee dataset.\n" +
+            "v12 FEE dataset - testing change to d_valid.\n" +
+            "v11 FEE dataset - testing thin dataset without c reg. just want to see if it works. if not that is ok.It still works pretty well. Force plot is a tad worse, but phi is better, c is worse...\n" +
+            "v13 (best!!!) I think v12 was a bit better than v12, but had x end2end collapse to 0 meaning error is worse during good times too. but trying turning of c reg and setting end2end reg back to .03 to compare\n" +
+            "v12 c is underestimated for loam and clay. Going to first try upping end2end reg weight to .1\n" +
+            "v11 THIN (BEST!) - Trying with same config that was good for FEE dataset. Including full dataset to begin with.\n" +
+            "v10(BEST! - creg, dN_gamma_beta reg, diff_d, full dataset) (v9) was ok, but the force for loam drops and high density. add back in diff_d\n" +
+            "v9 (v8) looked like v1 still. I think it is the c reg. setting dN_gamma_beta=.2 and enabling creg. still no rd>60 thing.\n" +
+            "v8 Thinking more methodically/clearly: Getting rid of rd>60 thing, setting dN_gamma_beta back to .1 from .2. Want to get back to looking more like v0\n" +
+            "v7 Adding delta back in to see if it breaks anything.\n" +
+            "v6 adding back end2end to see if that will help phi. removing diff_d didn't help.\n" +
+            "v5 try without diff_d to see if phi will be estimated more correctly\n" +
+            "v4 trying again but with averaging over 10 samples for vx and vz\n" +
+            "v3 (should have been v3 last time) adding dNgamma back in to see if Vortex-fee still works with our changes\n" +
+            "v2 trying to determine if there is a bug in the way delta is calculated. trying on fee dataset.\n" +
+            "v10 (v9) didn't hurt, but didn't change much either. going to try disabling end2end\n" +
+            "v9 (v8) didn't have right valid condition. Now making it doesn't penalize when d isn't valid.\n" +
+            "v8 (v7) made beta a bit smaller and I think phi a tad bit smaller, but hard to tell. Going to try not penalizing end2end when model is invalid. Hope it doesn't converge to making model invalid intentionally.\n" +
+            "v7 (v6) was better the force plot looks ok, but the params are not great. Turning of dN_gamma_beta to see if that allows beta to vary more and allows phi and c to be more reasonable.\n" +
+            "v6 Got rid of c reg again. now removing gravel and sand above 80 and nothing else. also had to remove stratification of dataset wrt relative density\n" +
+            "v5 Add in c reg to see if we can get it to go down a bit.\n" +
+            "v4 Not terribly helpful. delta is collapsing to 0. could add c reg, but trying without delta first.\n" +
+            "v2 That was worse. I think that we need to remove just the clay and sand for those, but I think that will break plotting. For now add back in, and set surcharge contribution factor to .5.\n" +
+            "v1 that wasn't great... Trying removing relative densities > 60% to see if that helps. Idea is that those samples are contaminating the dataset and are not representative of real soil physics.\n" +
+            "v0 First run with Vortex-default-thin dataset.\n" +
+            "v1 Testing out with FEE dataset to see if I broke anything. I think this config is the same as v6, but I'm not sure. I think this is the best config so far.\n" +
+            "v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2\n" +
+            "v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta.\n" +
+            "v7 (v6) worked pretty well, but still having issues where depth of cut is smalll. Add back in c reg with .03 weight as test. Need to test other dataset again soon.\n" +
+            "v6 Adding delta<=phi reg with weight of 1. This is to combat phi getting too small and delta getting large. This is also more justifiable than c reg.\n" +
+            "v5 Last run was maybe and improvement, hard to tell. Now going to try and get rid of c reg to see if that will allow better est of phi.\n" +
+            "( I was confused about the versions review. v1 not v2 is best based on looking at param figs)\n" +
+            "v4 Changing weights back for end2end. .03 for overall and .2 for z. Then moving dNgamma_beta to .2 Hope is to get dN_gamma beta to look more like v1(was typo here before). if this doesn' work try setting end2end weights like v2.\n" +
+            "v3 Trying to get x end2ed loss to be smaller. Upped end2end weight from .05 to .08 and chagned z weight to .075 to keep it the same contribution as before the overall weight change.\n" +
+            "v2 Changing z end2ed weight to 0.12 to allow model to use z as much as it did before changing the end2end overall weight to .05.\n" +
+            "v1(best) Upping end2end weight from .03 to .05 to see if we can get better param estimation for soils where we can penetrate the ground.\n" +
+            "v0 Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).\n" +
+            "Now trying out default/old dataset to see if performance holds up with the new scaling of end2end and the increase of dN_beta_gamma weight."
+        )
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
@@ -938,8 +953,11 @@ if __name__ == '__main__':
             f_v_rd_fig.savefig(filepath+'.svg')
         
         n_seq = 3
-        random.seed(0)
-        seqs = random.sample(range(len(preds['input'])), n_seq)
+        rnd_vis_gen = random.Random()
+        # Could use dz.rnd_vis_gen here, but that might result in different sequences being visualized run to run if training differs
+        # rnd_vis_gen.seed(dz.hparams.get("random_vis_state", 42))
+        rnd_vis_gen.seed(0)
+        seqs = rnd_vis_gen.sample(range(len(preds['input'])), n_seq)
         force_figs, fee_figs = generate_plots(dz, preds, seqs)
         # Save figures in log directory
         for seq in force_figs.keys():
