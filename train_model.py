@@ -131,17 +131,18 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
         fig, axs = plt.subplots(len(param_names), 1)
         for i, param_name in enumerate(param_names):
             est_vals_stats, rd_stats = compute_FEE_param_stats(est_FEE_params_dict, soil_key, param_name)
-            vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
 
             ylabel = latex_FEE_params[param_name]
             if param_name == 'end2endx':
                 est_vals_stats['mean'] = est_vals_stats['mean']/ f_x_max * 100
                 est_vals_stats['std'] = est_vals_stats['std']/ f_x_max * 100
                 ylabel += ' (%)'
-            if param_name == 'end2endz':
+            elif param_name == 'end2endz':
                 est_vals_stats['mean'] = est_vals_stats['mean']/ f_z_max * 100
                 est_vals_stats['std'] = est_vals_stats['std']/ f_z_max * 100
                 ylabel += ' (%)'
+            else:
+                vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
             # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
             axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='$\hat{\Theta}_u$')
             axs[i]
@@ -809,12 +810,13 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True,
         'add_end2end': True,
-        'add_uncertainty': False,
+        'add_uncertainty': True,
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'notes' : (
+            "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet."
             "v37 FEE - unreverted random changes after verifying that was the cause of the difference. That is ok for now.\n" +
             "v36 FEE - v35 was different (seems to be network initialization) verifying by revertting random changes mostly\n" +
             "v35 FEE - Testing with changes to random, other minor changes\n" +

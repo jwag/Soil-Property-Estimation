@@ -228,7 +228,7 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
                 valid = torch.logical_and(valid, v)
             if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
                 FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
-        else:
+        elif param not in ['end2endx', 'end2endz']: # Don't warn for end2end as it is not in the FEEClipBounds
             warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
     
     # Remove the parameters that are not in the original FEE_params dicth that we are clipping
