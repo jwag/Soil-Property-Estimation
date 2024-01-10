@@ -616,7 +616,52 @@ def build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names):
 
     return FEE_Metadata_std
 
-def build_end2end_ranges(std, mean, add_uncertainty=True):
+def compute_covar_ranges(std, param, min_range_scale=0.05, max_range_scale=1.0):
+    # Compute normalization ranges for covariance matrix based on the range of the parameter and the scaling factors
+    # The std deviation for param represents the variation of the parameter itself, but
+    # we want to find the range for the estimated covariance matrix for that parameter
+    # Since we don't have any measurements of the covariance matrix we must find a way to estimate its range
+    # for normalization purposes. To do this, we assume that since the parameter itself has a variance of std^2
+    # Then the variance of the paramter std dev estimate will range between a scaled version of the parameter variance.
+    # i.e. the variance of the std dev estimate will be between std^2*min_range_scale^2 and std^2*max_range_scale^2
+    # Assumed 2x2 covariance for now
+    var_min = (std[param] * min_range_scale)**2
+    var_max = (std[param] * max_range_scale)**2
+    # Compute the offdiag variance range too
+    # Note that we aren't actually using the covariance of the cuttingForce to compute the covariance of the end2end logvars
+    # This is just used for normalization, so it doesn't really matter as long as we choose a reasonable range
+    # and the covariance matrix is symmetric positive semidefinite
+    # By cauchy-schwarz the covariance of the end2end variance is bounded by the product of the stds
+    # |E{(X-E(X))(Y-E(Y))}|^2 <= E{(X-E(X))^2}*E{(Y-E(Y))^2} = var(X)*var(Y)
+    # Taking the square root of both sides gives us the upper bound of the covariance
+    # Now the covariance may actually be negative, and we need to accomodate that.
+    # Therefore the minimum and maximum correspond to positive and negative covariance of the maximum magnitude
+    # We will choose this maximum theoertical value to compute both the min and max offdiag values
+    var_max_offdiag = torch.abs(std[param][0]*std[param][1]*max_range_scale**2)
+    var_min_offdiag = -var_max_offdiag
+    # Convert zero-dimensional tensors to one-dimensional tensors
+    if var_min_offdiag.dim() == 0:
+        var_min_offdiag = var_min_offdiag.unsqueeze(0)
+    if var_max_offdiag.dim() == 0:
+        var_max_offdiag = var_max_offdiag.unsqueeze(0)
+    # Combine the on and off diag ranges inserting the offdiag range in the middle to enable use of the 
+    # triu_indicies functions to generate the covariance matrix
+    idx = 1
+    covar_triu_min = torch.cat([var_min[:idx], var_min_offdiag, var_min[idx:]], dim=0)
+    covar_triu_max = torch.cat([var_max[:idx], var_max_offdiag, var_max[idx:]], dim=0)
+    covar_min = torch.zeros((2,2), dtype=torch.float32)
+    covar_max = torch.zeros((2,2), dtype=torch.float32)
+    row_inds, col_inds = torch.triu_indices(2,2)
+    # Fill in the covariance matrix
+    covar_min[row_inds, col_inds] = covar_triu_min
+    covar_min.T[row_inds, col_inds] = covar_triu_min
+    covar_max[row_inds, col_inds] = covar_triu_max
+    covar_max.T[row_inds, col_inds] = covar_triu_max
+    # Add the end2end covariance range to the ranges dictionary
+    covar_range = torch.stack([covar_min, covar_max])
+    return covar_range
+
+def build_end2end_norms(std, mean, add_uncertainty=True):
     # Don't use same norm keys for end2end as cuttingForce as the mean will be non-zero, and it doesn't make sense to assume a non-zero mean
     end2end_norm_scale = 0.1 # the end2end values are assumed to have a std of 10% of the cuttingForce (i.e. the cuttingForce is 10x larger than the end2end)
     std['end2end'] = std['cuttingForce'] * end2end_norm_scale
@@ -624,44 +669,30 @@ def build_end2end_ranges(std, mean, add_uncertainty=True):
         raise ValueError("std['end2end'] is 0.0. This will result in a nan when we normalize the end2end logvars.")
     mean['end2end'] = torch.zeros_like(mean['cuttingForce']) # Assume zero mean for end2end
 
-
-    # Compute the range of the end2end log variance for normalizing the end2end logvars using a range method
-    # Assume that the +-3*end2end_std (i.e. the scaled cuttingForce std) represents the 99% confidence interval (3sigma) for an estimated end2end value
+    # Compute the range of the end2end covariance for normalizing the end2end covariance matrix using a range method
     if add_uncertainty:
         min_range_scale=0.05
         max_range_scale=1.0
-        end2end_logvar_min = torch.log((std['end2end'] * min_range_scale)**2)
-        end2end_logvar_max = torch.log((std['end2end'] * max_range_scale)**2)
-        # Compute the offdiag logvar range too
-        # Note that we aren't actually using the covariance of the cuttingForce to compute the covariance of the end2end logvars
-        # This is just used for normalization, so it doesn't really matter as long as we choose a reasonable range
-        # and the covariance matrix is symmetric positive semidefinite
-        # By cauchy-schwarz the covariance of the end2end logvars is bounded by the product of the stds
-        # |E{(X-E(X))(Y-E(Y))}|^2 <= E{(X-E(X))^2}*E{(Y-E(Y))^2} = var(X)*var(Y)
-        # Taking the square root of both sides gives us the upper bound of the covariance
-        # Now the covariance may actually be negative, but given that we are estimating the logvariances, we can't have a negative covariance....
-        # We will choose this maximum theoertical value to compute both the min and max offdiag values
-        end2end_logvar_min_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*min_range_scale**2)
-        end2end_logvar_max_offdiag = torch.log(std['end2end'][0]*std['end2end'][1]*max_range_scale**2)
-        # Convert zero-dimensional tensors to one-dimensional tensors
-        if end2end_logvar_min_offdiag.dim() == 0:
-            end2end_logvar_min_offdiag = end2end_logvar_min_offdiag.unsqueeze(0)
-        if end2end_logvar_max_offdiag.dim() == 0:
-            end2end_logvar_max_offdiag = end2end_logvar_max_offdiag.unsqueeze(0)
-        # Combine the on and off diag ranges inserting the offdiag range at the end
-        end2end_logvar_min = torch.cat((end2end_logvar_min, end2end_logvar_min_offdiag), dim=0)
-        end2end_logvar_max = torch.cat((end2end_logvar_max, end2end_logvar_max_offdiag), dim=0)
-        # Add the end2end logvar range to the ranges dictionary
-        end2end_logvar_ranges = {'end2end_logvars' :[end2end_logvar_min, end2end_logvar_max]}
+        range = compute_covar_ranges(std, 'end2end', min_range_scale=min_range_scale, max_range_scale=max_range_scale)
+        # Add the end2end covariance range to the ranges dictionary
+        end2end_covar_ranges = {'end2end_covar' : range}
     else:
-        end2end_logvar_ranges = {}
+        end2end_covar_ranges = {}
     
-    return std, mean, end2end_logvar_ranges
+    return std, mean, end2end_covar_ranges
 
-def build_force_logvar_ranges(std, mean):
+def build_force_covar_ranges(std, physics_infused=False):
     # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
-    raise NotImplementedError("build_force_ranges not implemented yet")
-    return force_logvar_ranges
+    min_range_scale=0.05
+    max_range_scale=1.0
+    range = compute_covar_ranges(std, 'cuttingForce', min_range_scale=min_range_scale, max_range_scale=max_range_scale)
+    # Add the cuttingForce covariance range to the ranges dictionary
+    force_covar_ranges = {'cuttingForce_covar' : range}
+    if physics_infused:
+        force_covar_ranges['cuttingForce_FEE_covar'] = range
+
+    return force_covar_ranges
+
 
 class TransformMetadata(object):
     """Apply any fixes to metadata that may be required
@@ -957,6 +988,10 @@ class InverseNormalize(object):
                 norm_key = key
                 samp = sample[key]
                 inv_sample[key] = self.apply_inverse_normalization(samp, norm_key)
+            elif key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
+                norm_key = key
+                samp = sample[key]
+                inv_sample[key] = self.apply_inverse_normalization(samp, norm_key)
             elif key in self.same_norm_keys:
                 norm_key = self.same_norm_keys_dict[key]['same_norm_key']
                 scale = self.same_norm_keys_dict[key]['scale']
@@ -1023,8 +1058,7 @@ class InverseNormalize(object):
         else:
             if norm_key in self.keys:
                 return self.apply_inverse_gaussian_normalization(samp, norm_key, param_inds, scale=scale)
-            elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
-                raise Exception("No current use case for why you should be here.")
+            elif norm_key in self.ranges.keys(): # For all non-FEE parameters that are in the ranges dict, e.g. end2end_covar
                 return self.apply_inverse_range_normalization(samp, norm_key, param_inds, scale=scale)
     
 class MakePositionRelative(object):

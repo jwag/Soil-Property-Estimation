@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import numpy as np
 from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch_std_mean, build_FEELimits, \
-                                        build_FEE_Metadata_std, build_end2end_ranges, build_force_logvar_ranges, get_metadata_FEE_param_names, \
+                                        build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, get_metadata_FEE_param_names, \
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
@@ -582,17 +582,17 @@ class DozerSoilPropEstModel(pl.LightningModule):
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
         # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
         # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
+        ranges = FEERanges
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
             metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+            force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
+            ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
         if self.hparams.get("add_end2end", False):
-            std, mean, end2end_logvar_ranges = build_end2end_ranges(std,mean, add_uncertainty=self.hparams.get("add_uncertainty", False))
-            ranges = {**FEERanges, **end2end_logvar_ranges}
-        else:
-            ranges = FEERanges
-        if self.hparams.get("add_uncertainty", False) and not self.hparams.get("physics_infused", False): # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
-            force_logvar_ranges = build_force_logvar_ranges(std,mean)
+            std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_uncertainty=self.hparams.get("add_uncertainty", False))
+            ranges = {**ranges, **end2end_covar_ranges}
+
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
@@ -816,6 +816,7 @@ if __name__ == '__main__':
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'notes' : (
+            "v39 FEE - Testing out cholesky decomposition for uncertainty."
             "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet."
             "v37 FEE - unreverted random changes after verifying that was the cause of the difference. That is ok for now.\n" +
             "v36 FEE - v35 was different (seems to be network initialization) verifying by revertting random changes mostly\n" +

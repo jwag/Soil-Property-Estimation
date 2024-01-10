@@ -542,6 +542,8 @@ class DozerSoilPropEstNet(nn.Module):
             self.FEE_params_logvars_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
 
             self.n_end2end_uncertainty = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
+            # Define a small value to add to the diagonal of the covariance matrix to ensure it is positive definite
+            self.chol_eps = 1e-6
         else:
             n_known_fee_uncertainty = 0
 
@@ -553,11 +555,11 @@ class DozerSoilPropEstNet(nn.Module):
             if self.add_uncertainty:
                 n_out += self.n_unknown_fee_logvars
                 if add_end2end: # Add uncertainty for the additional force that sums with FEE force
-                    n_out += self.dim_out + self.n_end2end_uncertainty
+                    n_out += self.n_end2end_uncertainty
         else:
             n_out = self.dim_out
             if self.add_uncertainty:
-                n_out += self.dim_out + self.n_end2end_uncertainty
+                n_out += self.n_end2end_uncertainty
 
         self.conv_proj_inp = torch.nn.Conv1d(self.feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
         self.transformer = TSTransformerEncoderClassiregressor(max_len, d_model,
@@ -639,8 +641,15 @@ class DozerSoilPropEstNet(nn.Module):
                     start_ind = end_ind
                     end_ind += self.n_end2end_uncertainty
                     # TODO: Double check end_ind is same as final size of out
-                    f_end2end_logvars_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['end2end_logvars'] = f_end2end_logvars_n
+                    # This is the the lower triangular matrix L that represents the
+                    # cholesky decomposition of the covariance matrix of the end2end force
+                    # We will use this to compute the covariance matrix of the FEE force
+                    f_end2end_chol_n = torch.clone(out[:, start_ind:end_ind])
+                    Lt = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
+                    row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
+                    Lt[:,row_inds, col_inds] = f_end2end_chol_n
+                    L = torch.transpose(Lt, 1, 2) # Make L lower triangular
+                    estimates_n['end2end_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
                 else:
                     start_ind = 0
                     end_ind = self.n_unknown_fee
@@ -720,17 +729,7 @@ class DozerSoilPropEstNet(nn.Module):
             if self.add_end2end:
                 f_un += estimates_un['end2end']
                 if self.add_uncertainty:
-                    end2end_var_un = estimates_un['end2end_logvars'].exp()
-                    Sigma_F_end2end = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
-                    # TODO: This is not correct and will not result in PSD matrix. Need to use Choelsky decomposition to get the correct matrix
-                    Sigma_F_end2end[:,0,0] = end2end_var_un[:,0]
-                    Sigma_F_end2end[:,1,1] = end2end_var_un[:,1]
-                    Sigma_F_end2end[:,0,1] = end2end_var_un[:,2]
-                    Sigma_F_end2end[:,1,0] = end2end_var_un[:,2]
-                    # Could do something like this if we switched ordering of the end2end logvar components, but I think it is unnecessarily complicated
-                    # i, j = torch.triu_indices(self.dim_out, self.dim_out)
-                    # Sigma_F_end2end[i, j] = end2end_var_un
-                    # Sigma_F_end2end.T[i, j] = end2end_var_un
+                    Sigma_F_end2end = estimates_un['end2end_covar']
                     # Assume that the end2end force is independent of the FEE force
                     # This is probably not true, but is a good approximation for now
                     # Assuming independence, we can just add the variances: https://en.wikipedia.org/wiki/Sum_of_normally_distributed_random_variables
@@ -740,9 +739,9 @@ class DozerSoilPropEstNet(nn.Module):
             f_dict_un = copy.deepcopy(_unnorm_dict)
             f_dict_un['cuttingForce'] = f_un
             if self.add_uncertainty:
-                f_dict_un['cuttingForce_FEE_covar'] = Sigma_F_FEE # Not normalized
-                if self.add_end2end:
-                    f_dict_un['cuttingForce_end2end_covar'] = Sigma_F_end2end # Not normalized
+                f_dict_un['cuttingForce_FEE_covar'] = Sigma_F_FEE
+                # end2end_covar is already in estimates_n so we don't need to add it here
+                # It is actually normalized, and uses a slightly different naming convention
                 f_dict_un['cuttingForce_covar'] = Sigma_F # NOTE: This is not normalized and the below call to normalize will not normalize it
                 f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_un['N_gamma_beta'] = N_gamma_beta
@@ -768,23 +767,17 @@ class DozerSoilPropEstNet(nn.Module):
 
                 start_ind = end_ind
                 end_ind += self.n_end2end_uncertainty
-                F_uncertainty_n = torch.clone(out[:, start_ind:end_ind])
-                estimates_n['cuttingForce_logvars'] = F_uncertainty_n
+                F_chol_n = torch.clone(out[:, start_ind:end_ind])
+                Lt = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
+                row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
+                Lt[row_inds, col_inds] = F_chol_n
+                L = torch.transpose(Lt, 1, 2) # Make L lower triangular
+                estimates_n['cuttingForce_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
             else:
                 F_n = torch.clone(out)
                 estimates_n['cuttingForce'] = F_n
 
-            if self.add_uncertainty:
-                F_vars = estimates_n['cuttingForce_logvars'].exp()
-                Sigma_F = torch.zeros(self.dim_out, self.dim_out)
-                Sigma_F[0,0] = F_vars[:,0]
-                Sigma_F[1,1] = F_vars[:,1]
-                Sigma_F[0,1] = F_vars[:,2]
-                Sigma_F[1,0] = F_vars[:,2]
-
             f_dict_n = estimates_n
-            if self.add_uncertainty:
-                f_dict_n['cuttingForce_covar'] = Sigma_F
     
         return f_dict_n
     
