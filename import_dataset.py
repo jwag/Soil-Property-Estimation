@@ -788,7 +788,7 @@ class TransformMetadataWithVariances(TransformMetadata):
             
         # Override any logvars here that we want to be a function of the data (variable over time)
         min_v_std = 0.001 # 0.1 cm/s
-        vx_std = np.clip(np.std(data['velocity'][-self.avg_window,0]), a_min=min_v_std, a_max=None)
+        vx_std = np.clip(np.std(data['velocity'][-self.avg_window:,0]), a_min=min_v_std, a_max=None)
         vz_std = np.clip(np.std(data['velocity'][-self.avg_window:,2]), a_min=min_v_std, a_max=None)
         metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vx')] = np.log(vx_std**2)
         metadata['FEE_params_logvars'][self.metadata_FEE_param_names.index('vz')] = np.log(vz_std**2)
