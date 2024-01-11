@@ -661,7 +661,7 @@ def compute_covar_ranges(std, param, min_range_scale=0.05, max_range_scale=1.0):
     covar_range = torch.stack([covar_min, covar_max])
     return covar_range
 
-def build_end2end_norms(std, mean, add_uncertainty=True):
+def build_end2end_norms(std, mean, add_end2end_uncertainty=True):
     # Don't use same norm keys for end2end as cuttingForce as the mean will be non-zero, and it doesn't make sense to assume a non-zero mean
     end2end_norm_scale = 0.1 # the end2end values are assumed to have a std of 10% of the cuttingForce (i.e. the cuttingForce is 10x larger than the end2end)
     std['end2end'] = std['cuttingForce'] * end2end_norm_scale
@@ -670,7 +670,7 @@ def build_end2end_norms(std, mean, add_uncertainty=True):
     mean['end2end'] = torch.zeros_like(mean['cuttingForce']) # Assume zero mean for end2end
 
     # Compute the range of the end2end covariance for normalizing the end2end covariance matrix using a range method
-    if add_uncertainty:
+    if add_end2end_uncertainty:
         min_range_scale=0.05
         max_range_scale=1.0
         range = compute_covar_ranges(std, 'end2end', min_range_scale=min_range_scale, max_range_scale=max_range_scale)

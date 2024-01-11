@@ -480,7 +480,8 @@ class DozerSoilPropEstNet(nn.Module):
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
                  unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
-                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True, add_uncertainty=False):
+                 NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True,
+                 add_uncertainty=False, add_end2end_uncertainty=False):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -509,6 +510,9 @@ class DozerSoilPropEstNet(nn.Module):
         self.physics_infused = physics_infused
         self.add_end2end = add_end2end
         self.add_uncertainty = add_uncertainty
+        self.add_end2end_uncertainty = add_end2end_uncertainty
+        assert not (self.add_end2end_uncertainty and not self.add_end2end), 'Cannot add end2end uncertainty without adding end2end forces'
+        assert not (not self.physics_infused and self.add_end2end), 'Cannot add end2end forces without physics infused model'
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
@@ -532,6 +536,7 @@ class DozerSoilPropEstNet(nn.Module):
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
         self.FEE_params_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
 
+        n_known_fee_uncertainty = 0
         if self.add_uncertainty:
             self.unknown_FEE_params_logvars = unknown_FEE_params_logvars
             self.known_FEE_params_logvars = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params_logvars))
@@ -540,26 +545,25 @@ class DozerSoilPropEstNet(nn.Module):
             self.n_unknown_fee_logvars = len(self.unknown_FEE_params_logvars)
             self.FEE_params_logvars_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params_logvars]
             self.FEE_params_logvars_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
-
-            self.n_end2end_uncertainty = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
+        
+        if self.add_end2end_uncertainty or (self.add_uncertainty and not self.physics_infused):
+            self.n_F_covar = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
             # Define a small value to add to the diagonal of the covariance matrix to ensure it is positive definite
             self.chol_eps = 1e-6
-        else:
-            n_known_fee_uncertainty = 0
 
         if self.physics_infused:
             self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
             n_out = self.n_unknown_fee
-            if add_end2end: # Add an additional force that sums with FEE force
+            if self.add_end2end: # Add an additional force that sums with FEE force
                 n_out += self.dim_out
             if self.add_uncertainty:
                 n_out += self.n_unknown_fee_logvars
-                if add_end2end: # Add uncertainty for the additional force that sums with FEE force
-                    n_out += self.n_end2end_uncertainty
+            if self.add_end2end_uncertainty: # Add uncertainty for the additional force that sums with FEE force
+                n_out += self.n_F_covar
         else:
             n_out = self.dim_out
             if self.add_uncertainty:
-                n_out += self.n_end2end_uncertainty
+                n_out += self.n_F_covar
 
         self.conv_proj_inp = torch.nn.Conv1d(self.feat_dim, d_model, t_reduction, stride=t_reduction, bias=True)
         self.transformer = TSTransformerEncoderClassiregressor(max_len, d_model,
@@ -632,24 +636,6 @@ class DozerSoilPropEstNet(nn.Module):
                     est_params_logvars_n = torch.clone(out[:, start_ind:end_ind])
                     estimates_n['metadata']['FEE_params_logvars'] = est_params_logvars_n
                     estimates_n['metadata']['FEE_params_logvars_partial'] = self.FEE_params_logvars_partial
-
-                    start_ind = end_ind
-                    end_ind += self.dim_out
-                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['end2end'] = f_end2end_n
-
-                    start_ind = end_ind
-                    end_ind += self.n_end2end_uncertainty
-                    # TODO: Double check end_ind is same as final size of out
-                    # This is the the lower triangular matrix L that represents the
-                    # cholesky decomposition of the covariance matrix of the end2end force
-                    # We will use this to compute the covariance matrix of the FEE force
-                    f_end2end_chol_n = torch.clone(out[:, start_ind:end_ind])
-                    Lt = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
-                    row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
-                    Lt[:,row_inds, col_inds] = f_end2end_chol_n
-                    L = torch.transpose(Lt, 1, 2) # Make L lower triangular
-                    estimates_n['end2end_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
                 else:
                     start_ind = 0
                     end_ind = self.n_unknown_fee
@@ -661,6 +647,25 @@ class DozerSoilPropEstNet(nn.Module):
                     end_ind += self.dim_out
                     f_end2end_n = torch.clone(out[:, start_ind:end_ind])
                     estimates_n['end2end'] = f_end2end_n
+
+                if self.add_end2end_uncertainty:
+                    start_ind = end_ind
+                    end_ind += self.dim_out
+                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
+                    estimates_n['end2end'] = f_end2end_n
+
+                    start_ind = end_ind
+                    end_ind += self.n_F_covar
+                    # TODO: Double check end_ind is same as final size of out
+                    # This is the the lower triangular matrix L that represents the
+                    # cholesky decomposition of the covariance matrix of the end2end force
+                    # We will use this to compute the covariance matrix of the FEE force
+                    f_end2end_chol_n = torch.clone(out[:, start_ind:end_ind])
+                    Lt = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
+                    row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
+                    Lt[:,row_inds, col_inds] = f_end2end_chol_n
+                    L = torch.transpose(Lt, 1, 2) # Make L lower triangular
+                    estimates_n['end2end_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
             else:
                 if self.add_uncertainty:
                     est_params_n = torch.clone(out[:, :self.n_unknown_fee])
@@ -728,7 +733,7 @@ class DozerSoilPropEstNet(nn.Module):
 
             if self.add_end2end:
                 f_un += estimates_un['end2end']
-                if self.add_uncertainty:
+                if self.add_end2end_uncertainty:
                     Sigma_F_end2end = estimates_un['end2end_covar']
                     # Assume that the end2end force is independent of the FEE force
                     # This is probably not true, but is a good approximation for now
@@ -742,7 +747,7 @@ class DozerSoilPropEstNet(nn.Module):
                 f_dict_un['cuttingForce_FEE_covar'] = Sigma_F_FEE
                 # end2end_covar is already in estimates_n so we don't need to add it here
                 # It is actually normalized, and uses a slightly different naming convention
-                f_dict_un['cuttingForce_covar'] = Sigma_F # NOTE: This is not normalized and the below call to normalize will not normalize it
+                f_dict_un['cuttingForce_covar'] = Sigma_F
                 f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_un['N_gamma_beta'] = N_gamma_beta
             f_dict_un['dN_gamma_beta'] = dN_gamma_beta
@@ -766,7 +771,7 @@ class DozerSoilPropEstNet(nn.Module):
                 estimates_n['cuttingForce'] = F_n
 
                 start_ind = end_ind
-                end_ind += self.n_end2end_uncertainty
+                end_ind += self.n_F_covar
                 F_chol_n = torch.clone(out[:, start_ind:end_ind])
                 Lt = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
                 row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)

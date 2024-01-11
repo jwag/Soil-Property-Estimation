@@ -590,7 +590,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
         if self.hparams.get("add_end2end", False):
-            std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_uncertainty=self.hparams.get("add_uncertainty", False))
+            std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_end2end_uncertainty=self.hparams.get("add_end2end_uncertainty", False))
             ranges = {**ranges, **end2end_covar_ranges}
 
         # Now build the transforms
@@ -706,7 +706,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
                         unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
-                        FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],)
+                        FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
+                        add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'])
 
 def logpath_helper(phys_inf, dataset_shorthand, version):
     if phys_inf:
@@ -808,16 +809,18 @@ if __name__ == '__main__':
         # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
-        'physics_infused': True,
-        'add_end2end': True,
-        'add_uncertainty': True,
+        'physics_infused': True, # Enable physics infused model
+        'add_end2end': True, # Add end2end/residual force
+        'add_uncertainty': True, # Enable uncertainty for FEE params
+        'add_end2end_uncertainty': True, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae',
         'notes' : (
-            "v39 FEE - Testing out cholesky decomposition for uncertainty."
-            "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet."
+            "v40 FEE - Testing out adding independent end2end uncertainty.\n"+
+            "v39 FEE - Testing out cholesky decomposition for uncertainty.\n"+
+            "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet.\n"+
             "v37 FEE - unreverted random changes after verifying that was the cause of the difference. That is ok for now.\n" +
             "v36 FEE - v35 was different (seems to be network initialization) verifying by revertting random changes mostly\n" +
             "v35 FEE - Testing with changes to random, other minor changes\n" +
