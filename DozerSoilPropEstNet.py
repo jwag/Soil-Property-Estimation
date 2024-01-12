@@ -643,17 +643,12 @@ class DozerSoilPropEstNet(nn.Module):
                     estimates_n['metadata']['FEE_params'] = est_params_n
                     estimates_n['metadata']['FEE_params_partial'] = self.FEE_params_partial
 
-                    start_ind = end_ind
-                    end_ind += self.dim_out
-                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['end2end'] = f_end2end_n
+                start_ind = end_ind
+                end_ind += self.dim_out
+                f_end2end_n = torch.clone(out[:, start_ind:end_ind])
+                estimates_n['end2end'] = f_end2end_n
 
                 if self.add_end2end_uncertainty:
-                    start_ind = end_ind
-                    end_ind += self.dim_out
-                    f_end2end_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['end2end'] = f_end2end_n
-
                     start_ind = end_ind
                     end_ind += self.n_F_covar
                     # TODO: Double check end_ind is same as final size of out
@@ -948,6 +943,21 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
         out = self.forward_valid(z, all_valid)
         return out
 
+# Multivariate Gaussian Negative Log Likelihood loss ( for Maximum Likelihood Estimation)
+class MVGaussianNLLLoss(nn.Module):
+    def __init__(self, weight):
+        self.weight = weight
+    
+    def forward(self, mean, covar, target):
+        F_cent = target - mean # row vector
+        F_cent = torch.unsqueeze(F_cent, dim=1)
+        F_cent_t = torch.transpose(F_cent, 1, 2) # column vector
+        # TODO: Possibly enforce that covar is PSD here.... clamp to small value? or compute eigenvalues
+        out = 1/2*((F_cent.bmm(covar.inverse())@F_cent_t).squeeze() + torch.logdet(covar))
+        out = torch.mean(out)*self.weight
+        return out
+        
+
 
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
@@ -973,9 +983,11 @@ class CuttingForceLoss(nn.Module):
             weight = loss_weights['F_mag_mse_loss']
             xz_weight = loss_weights['Fxz_mse_loss']
             self.FEE_losses[param] = MSE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
-        elif self.loss_type == 'MLE': # Negative Log Likelihood loss (Maximum Likelihood Estimation)
-            raise NotImplementedError('Negative Log Likelihood loss not implemented yet')
-            pass
+        elif self.loss_type == 'nll': # Negative Log Likelihood loss (Maximum Likelihood Estimation)
+            weight = loss_weights['F_mag_nll_loss']
+            self.FEE_losses[param] = MVGaussianNLLLoss(weight=weight)
+        else:
+            raise Exception('Invalid loss type: ' + self.loss_type)
 
         # Build regularization terms for FEE
         if self.physics_infused:
@@ -1250,7 +1262,10 @@ class CuttingForceLoss(nn.Module):
             out = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         param = 'F_loss' + '_' + self.loss_type
         F_loss_fn = self.FEE_losses[param]
-        F_loss = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
+        if self.loss_type == 'nll':
+            F_loss = F_loss_fn.forward(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key])
+        else:
+            F_loss = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
         metrics['FEE/weighted_F_'+self.loss_type] = F_loss/F_loss_fn.weight
         metrics['FEE/valid_frac'] = valid_frac
         

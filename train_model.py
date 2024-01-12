@@ -738,9 +738,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+    dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -757,6 +757,7 @@ if __name__ == '__main__':
                     'Fxz_mae_loss': [1.0, 0.2],
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
+                    'F_mag_nll_loss': 0.1, # Will need tuned
                     }
 
     hparams = hparams = {
@@ -778,7 +779,7 @@ if __name__ == '__main__':
         "devices": 1,
         "lr": 1e-2,
         "limit_train_batches": None,
-        "max_epochs": 5,
+        "max_epochs": 50,
         "n_gpu": 1,
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
@@ -816,8 +817,14 @@ if __name__ == '__main__':
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
-        'loss_type': 'mae',
+        'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
         'notes' : (
+            "v19 - defualt-thin - test"
+            "v46 FEE - correcting use of weight in nll loss"
+            "v45 FEE - adding end2end and end2end uncertainty back in. running for 50 epochs."
+            "v44 FEE - Trying without end2end at all"
+            "v43 FEE - Testing out removing independent end2end uncertainty.\n"
+            "v41-42 FEE - Beginiging to test NLL loss."
             "v40 FEE - Testing out adding independent end2end uncertainty.\n"+
             "v39 FEE - Testing out cholesky decomposition for uncertainty.\n"+
             "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet.\n"+
