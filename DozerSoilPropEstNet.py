@@ -948,13 +948,26 @@ class MVGaussianNLLLoss(nn.Module):
     def __init__(self, weight):
         self.weight = weight
     
-    def forward(self, mean, covar, target):
+    def forward(self, mean, covar, target, no_mean=False):
         F_cent = target - mean # row vector
         F_cent = torch.unsqueeze(F_cent, dim=1)
         F_cent_t = torch.transpose(F_cent, 1, 2) # column vector
         # TODO: Possibly enforce that covar is PSD here.... clamp to small value? or compute eigenvalues
-        out = 1/2*((F_cent.bmm(covar.inverse())@F_cent_t).squeeze() + torch.logdet(covar))
-        out = torch.mean(out)*self.weight
+        out = 1/2*((F_cent.bmm(covar.inverse())@F_cent_t).squeeze() + torch.logdet(covar))*self.weight
+        if not no_mean:
+            out = torch.mean(out)
+        return out
+    
+class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
+    def __init__(self, weight):
+        super(MVGaussianNLLLoss_invalidate, self).__init__(weight)
+    
+    def forward_valid(self, mean, covar, target, valid):
+        valid_frac = torch.mean(valid.float())
+        if valid_frac == 0:
+            out = torch.tensor(0, dtype=torch.float, device=mean.device)
+        else:
+            out = super(MVGaussianNLLLoss_invalidate, self).forward(mean[valid], covar[valid], target[valid], no_mean=False)
         return out
         
 
@@ -985,7 +998,7 @@ class CuttingForceLoss(nn.Module):
             self.FEE_losses[param] = MSE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
         elif self.loss_type == 'nll': # Negative Log Likelihood loss (Maximum Likelihood Estimation)
             weight = loss_weights['F_mag_nll_loss']
-            self.FEE_losses[param] = MVGaussianNLLLoss(weight=weight)
+            self.FEE_losses[param] = MVGaussianNLLLoss_invalidate(weight=weight)
         else:
             raise Exception('Invalid loss type: ' + self.loss_type)
 
@@ -1189,9 +1202,12 @@ class CuttingForceLoss(nn.Module):
                 warnings.warn('Neither d or diff_d is an unknown parameter, but d is being used for regularization.')
             
             # Want d to be regularized to be within the specified range [None, .6ish]
-            # However we want to invalidate the residual Force loss if d is less than 0
+            # However we want to invalidate the residual Force regularization loss if d is less than 0
             # as this indicates the blade is not in the soil and therefore the FEE is invalid
             # so we allow for the residual force to be large in this case to make up for the FEE being invalid.
+            # So don't include 'd_gre_0' in the list of params to invalidate the residual force loss as the 
+            # FEE force in this case will be 0 and we want the residula force to compensate without having a
+            # regularization penalty for it.
             param = 'd_gre_0'
             d_valid = d_un > 0
             if param in self.invalidate_mse_params:
@@ -1257,16 +1273,15 @@ class CuttingForceLoss(nn.Module):
 
 
         # Compute the loss for the cutting force
-        valid_frac = torch.mean(valid.float())
-        if valid_frac == 0:
-            out = torch.tensor(0, dtype=torch.float, device=out_n[loss_key].device)
         param = 'F_loss' + '_' + self.loss_type
         F_loss_fn = self.FEE_losses[param]
         if self.loss_type == 'nll':
-            F_loss = F_loss_fn.forward(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key])
+            F_loss = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid)
         else:
             F_loss = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
         metrics['FEE/weighted_F_'+self.loss_type] = F_loss/F_loss_fn.weight
+
+        valid_frac = torch.mean(valid.float())
         metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop

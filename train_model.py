@@ -812,13 +812,17 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True, # Enable physics infused model
         'add_end2end': True, # Add end2end/residual force
-        'add_uncertainty': True, # Enable uncertainty for FEE params
-        'add_end2end_uncertainty': True, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
+        'add_uncertainty': False, # Enable uncertainty for FEE params
+        'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d'],
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
-        'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
+        'loss_type': 'mae', # 'mae' or 'mse' or 'nll'
         'notes' : (
+            "v23 default-thin - testing with no delta estimated."
+            "v22 default-thin - testing with different seed. 43 instead of 42."
+            "v21 default-thin - testing without uncertainty."
+            "v20 default-thin - adding in invalidation of NNL loss"
             "v19 - defualt-thin - test"
             "v46 FEE - correcting use of weight in nll loss"
             "v45 FEE - adding end2end and end2end uncertainty back in. running for 50 epochs."
