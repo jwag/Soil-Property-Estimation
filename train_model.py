@@ -738,9 +738,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -757,7 +757,7 @@ if __name__ == '__main__':
                     'Fxz_mae_loss': [1.0, 0.2],
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
-                    'F_mag_nll_loss': 0.1, # Will need tuned
+                    'F_mag_nll_loss': 0.05, # Will need tuned
                     }
 
     hparams = hparams = {
@@ -812,23 +812,39 @@ if __name__ == '__main__':
         't_reduction': 6,
         'physics_infused': True, # Enable physics infused model
         'add_end2end': True, # Add end2end/residual force
-        'add_uncertainty': False, # Enable uncertainty for FEE params
-        'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'diff_d'],
+        'add_uncertainty': True, # Enable uncertainty for FEE params
+        'add_end2end_uncertainty': True, # Independently enable uncertainty for end2end/residual force
+        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
+        # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
-        'loss_type': 'mae', # 'mae' or 'mse' or 'nll'
+        'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
         'notes' : (
-            "v23 default-thin - testing with no delta estimated."
-            "v22 default-thin - testing with different seed. 43 instead of 42."
-            "v21 default-thin - testing without uncertainty."
-            "v20 default-thin - adding in invalidation of NNL loss"
-            "v19 - defualt-thin - test"
-            "v46 FEE - correcting use of weight in nll loss"
-            "v45 FEE - adding end2end and end2end uncertainty back in. running for 50 epochs."
-            "v44 FEE - Trying without end2end at all"
+            "v59 FEE - upped nll loss again."
+            "v58 FEE - upped nll loss to see if that helps.\n"
+            "v57 FEE -  back to regular nll, but with end2end uncertainty.Worked better, but mae still high\n"
+            "v56 FEE - fixed loss bug, and reduced nll loss weight again.\n"
+            "v55 FEE - Adding mae to nll.\n"
+            "v54 FEE - Trying with uncertainty again.and nnl loss agian, but added some more logging. and made nll loss weight smaller \n"
+            "v53 FEE - Trying with uncertainty again.and nnl loss.\n"
+            "v52 FEE - Trying with uncertainty again.- forgot to switch loss back to nll\n"
+            "v51 FEE - still diff_d mse reg disabled, changed end2end x back and doubled overall end2end mae weight. - made delta worse a bit\n"
+            "v50 FEE - diff_d mse reg disabled, changed end2end x weight from 1 to .2 - Made worse phi est if anything\n "
+            "v49 FEE - Disabled diff_d mse reg. and now estimating params again.\n"
+            "V48 FEE - Trying with just beta and diff_d as unknowns. Seeing what size end2end gets to.\n"
+            "v47 FEE - changing back to FEE. Seeing if c clipping is helping.\n"
+            "v25 default-thin - adding back in delta.\n"
+            "v24 default-thin - testing with added c clipping of 15e3\n"
+            "v23 default-thin - testing with no delta estimated.\n"
+            "v22 default-thin - testing with different seed. 43 instead of 42.\n"
+            "v21 default-thin - testing without uncertainty.\n"
+            "v20 default-thin - adding in invalidation of NNL loss\n"
+            "v19 - defualt-thin - test\n"
+            "v46 FEE - correcting use of weight in nll loss\n"
+            "v45 FEE - adding end2end and end2end uncertainty back in. running for 50 epochs.\n"
+            "v44 FEE - Trying without end2end at all\n"
             "v43 FEE - Testing out removing independent end2end uncertainty.\n"
-            "v41-42 FEE - Beginiging to test NLL loss."
+            "v41-42 FEE - Beginiging to test NLL loss.\n"
             "v40 FEE - Testing out adding independent end2end uncertainty.\n"+
             "v39 FEE - Testing out cholesky decomposition for uncertainty.\n"+
             "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet.\n"+

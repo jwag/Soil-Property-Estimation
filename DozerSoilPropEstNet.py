@@ -938,9 +938,13 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
     def forward_valid_subtraction(self, x, y, valid):
         # setpoint should be 0.0 for difference MAE
         assert self.setpoint == 0.0, 'Subtraction argument MAE_reg_invalidate_xzweight does not support setpoint other than 0.0'
-        z = x[valid] - y[valid]
-        all_valid = torch.ones(z.shape[0], dtype=torch.bool, device=z[0].device)
-        out = self.forward_valid(z, all_valid)
+        valid_frac = torch.mean(valid.float())
+        if valid_frac == 0:
+            out = torch.tensor(0, dtype=torch.float, device=x.device)
+        else:
+            z = x[valid] - y[valid]
+            all_valid = torch.ones(z.shape[0], dtype=torch.bool, device=z[0].device)
+            out = self.forward_valid(z, all_valid)
         return out
 
 # Multivariate Gaussian Negative Log Likelihood loss ( for Maximum Likelihood Estimation)
@@ -986,20 +990,20 @@ class CuttingForceLoss(nn.Module):
         self.FEE_losses = {}
         # FEE_bounds should be FEERegBounds here
 
-        param = 'F_loss' + '_' + self.loss_type
-        if self.loss_type == 'mae': # Mean Absolute Error loss
-            # Add main MAE loss component for the cutting force
-            weight = loss_weights['F_mag_mae_loss']
-            xz_weight = loss_weights['Fxz_mae_loss']
-            self.FEE_losses[param] = MAE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
-        elif self.loss_type == 'mse': # Mean Squared Error loss
-            weight = loss_weights['F_mag_mse_loss']
-            xz_weight = loss_weights['Fxz_mse_loss']
-            self.FEE_losses[param] = MSE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
-        elif self.loss_type == 'nll': # Negative Log Likelihood loss (Maximum Likelihood Estimation)
-            weight = loss_weights['F_mag_nll_loss']
-            self.FEE_losses[param] = MVGaussianNLLLoss_invalidate(weight=weight)
-        else:
+        
+        # Mean Absolute Error loss
+        # Add main MAE loss component for the cutting force
+        weight = loss_weights['F_mag_mae_loss']
+        xz_weight = loss_weights['Fxz_mae_loss']
+        self.FEE_losses['F_loss_mae'] = MAE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
+        # Mean Squared Error loss
+        weight = loss_weights['F_mag_mse_loss']
+        xz_weight = loss_weights['Fxz_mse_loss']
+        self.FEE_losses['F_loss_mse'] = MSE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
+        # Negative Log Likelihood loss (Maximum Likelihood Estimation)
+        weight = loss_weights['F_mag_nll_loss']
+        self.FEE_losses['F_loss_nll'] = MVGaussianNLLLoss_invalidate(weight=weight)
+        if self.loss_type not in ['mae', 'mse', 'nll']:
             raise Exception('Invalid loss type: ' + self.loss_type)
 
         # Build regularization terms for FEE
@@ -1173,7 +1177,7 @@ class CuttingForceLoss(nn.Module):
                     rl = reg_loss_fn.forward(out_fee_params_n[param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
-                    reg_loss_sum += rl
+                    # reg_loss_sum += rl # Disabling to see if this is causing issues
                 elif param == 'c':
                     # Add in mae loss for c to keep it small
                     reg_loss_fn =  self.FEE_losses[param+'_mae']
@@ -1275,16 +1279,27 @@ class CuttingForceLoss(nn.Module):
         # Compute the loss for the cutting force
         param = 'F_loss' + '_' + self.loss_type
         F_loss_fn = self.FEE_losses[param]
-        if self.loss_type == 'nll':
-            F_loss = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid)
-        else:
-            F_loss = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
-        metrics['FEE/weighted_F_'+self.loss_type] = F_loss/F_loss_fn.weight
+        if self.loss_type == 'nll': # ONly compute nll loss if we have the covariance matrix
+            F_loss_nll = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid)
+            metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
+        # Compute the other losses for logging purposes even if they aren't used for backprop
+        F_loss_fn = self.FEE_losses['F_loss_mae']
+        F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
+        metrics['FEE/weighted_F_mae'] = F_loss_mae/F_loss_fn.weight
+        F_loss_fn = self.FEE_losses['F_loss_mse']
+        F_loss_mse = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
+        metrics['FEE/weighted_F_mse'] = F_loss_mse/F_loss_fn.weight
 
         valid_frac = torch.mean(valid.float())
         metrics['FEE/valid_frac'] = valid_frac
         
         # Return loss and metrics separately. Loss is what should be used for backprop
+        if self.loss_type == 'nll':
+            F_loss = F_loss_nll # + F_loss_mae
+        elif self.loss_type == 'mae':
+            F_loss = F_loss_mae
+        elif self.loss_type == 'mse':
+            F_loss = F_loss_mse
         loss = F_loss + reg_loss_sum
         return loss, metrics
     
