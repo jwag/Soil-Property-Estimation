@@ -232,7 +232,9 @@ def extract_FEE_params(metadata, metadata_FEE_param_names):
     # TODO: Modify this so that known and unknown params can be passed in so that a full set of params can be returned
     # also calculate angsum, delta_leq_phi, and dN_gamma_beta possibly
     params = {}
+    params_unc = {}
     partial_fee_key = 'FEE_params_partial'
+    partial_fee_logvar_key = 'FEE_params_logvars_partial'
     if partial_fee_key in metadata:
         FEE_params_partial = metadata[partial_fee_key]
         if len(FEE_params_partial.shape) == 1:
@@ -245,7 +247,19 @@ def extract_FEE_params(metadata, metadata_FEE_param_names):
     else:
         for i, param in enumerate(metadata_FEE_param_names):
             params[param] = metadata['FEE_params'][:,i]
-    return params
+    if partial_fee_logvar_key in metadata:
+        FEE_params_logvars_partial = metadata[partial_fee_logvar_key]
+        if len(FEE_params_logvars_partial.shape) == 1:
+            FEE_params_logvars_partial = FEE_params_logvars_partial.unsqueeze(0)
+        for i, param_ind in enumerate(FEE_params_logvars_partial[0]):
+            if torch.any(param_ind != FEE_params_logvars_partial[:,i]):
+                        raise Exception('Inconsistent Partial FEE Param Logvar ordering in batch')
+            param = metadata_FEE_param_names[param_ind]
+            params_unc[param+'_logvar'] = metadata['FEE_params_logvars'][:,i]
+    else:
+        for i, param in enumerate(metadata_FEE_param_names):
+            params_unc[param+'_logvar'] = metadata['FEE_params_logvars'][:,i]
+    return params, params_unc
 
 def clone_dict(dict):
     new_dict = {}
@@ -524,6 +538,7 @@ class DozerSoilPropEstNet(nn.Module):
 
         # Providing FEE params to the model if we are doing physics infused or not
         # This will make the comparison between the two models more fair
+        assert not ('diff_d' in unknown_FEE_params and 'd' in unknown_FEE_params), 'Cannot have both diff_d and d as unknown FEE parameters.'
         self.metadata_FEE_param_names = metadata_FEE_param_names
         self.unknown_FEE_params = unknown_FEE_params
         self.known_FEE_params = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params))
@@ -536,6 +551,7 @@ class DozerSoilPropEstNet(nn.Module):
         self.FEE_params_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params]
         self.FEE_params_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
 
+        assert not ('diff_d' in unknown_FEE_params_logvars and 'd' in unknown_FEE_params_logvars), 'Cannot have both diff_d and d as unknown logvars parameters.'
         n_known_fee_uncertainty = 0
         if self.add_uncertainty:
             self.unknown_FEE_params_logvars = unknown_FEE_params_logvars
@@ -685,7 +701,7 @@ class DozerSoilPropEstNet(nn.Module):
                 fee_inp_dict_n['metadata']['FEE_params_logvars'] = fee_inp_logvars_n
             fee_inp_dict_un = self.inverse_normalize(fee_inp_dict_n)
             # est_params_n = out # I don't think this line is necessary as est_params_n is already a clone of out and the inverse normalize doesn't seem to modify in place
-            f_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J_dict = self.FEE(estimates_un['metadata']['FEE_params'], fee_inp_dict_un['metadata']['FEE_params']) # Could add normalization of forces here instead of in the loss...
+            f_fee_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J_dict = self.FEE(estimates_un['metadata']['FEE_params'], fee_inp_dict_un['metadata']['FEE_params']) # Could add normalization of forces here instead of in the loss...
 
             if self.add_uncertainty:
                 # Combine the known and unknown FEE params logvars
@@ -724,8 +740,9 @@ class DozerSoilPropEstNet(nn.Module):
                 Sigma_F_FEE[:,1,0] = Sigma_Fxz
 
 
-                Sigma_F = Sigma_F_FEE
+                Sigma_F = Sigma_F_FEE.clone()
 
+            f_un = f_fee_un.clone()
             if self.add_end2end:
                 f_un += estimates_un['end2end']
                 if self.add_end2end_uncertainty:
@@ -738,6 +755,7 @@ class DozerSoilPropEstNet(nn.Module):
             # Normalize the output forces
             f_dict_un = copy.deepcopy(_unnorm_dict)
             f_dict_un['cuttingForce'] = f_un
+            f_dict_un['cuttingForce_FEE'] = f_fee_un
             if self.add_uncertainty:
                 f_dict_un['cuttingForce_FEE_covar'] = Sigma_F_FEE
                 # end2end_covar is already in estimates_n so we don't need to add it here
@@ -1144,10 +1162,10 @@ class CuttingForceLoss(nn.Module):
             # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
             reg_loss = {}
 
-            out_fee_params_n = extract_FEE_params(out_n['metadata'], self.metadata_FEE_param_names)
-            out_fee_params_un = extract_FEE_params(out_un['metadata'], self.metadata_FEE_param_names)
-            truth_fee_params_n = extract_FEE_params(truth_n['metadata'], self.metadata_FEE_param_names)
-            truth_fee_params_un = extract_FEE_params(truth_un['metadata'], self.metadata_FEE_param_names)
+            out_fee_params_n, out_fee_params_unc_n = extract_FEE_params(out_n['metadata'], self.metadata_FEE_param_names)
+            out_fee_params_un, out_fee_params_unc_un  = extract_FEE_params(out_un['metadata'], self.metadata_FEE_param_names)
+            truth_fee_params_n, truth_fee_params_unc_n = extract_FEE_params(truth_n['metadata'], self.metadata_FEE_param_names)
+            truth_fee_params_un, truth_fee_params_unc_un = extract_FEE_params(truth_un['metadata'], self.metadata_FEE_param_names)
 
             for param in out_fee_params_n.keys():
                 reg_loss_fn =  self.FEE_losses[param]

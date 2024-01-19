@@ -272,8 +272,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
         soil_key = input['metadata']['soil_type']
         # print("Soil type: {}".format(soil_key))
         rd = input['metadata']['relative_density'].unsqueeze(0)
-        FEE_params_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
-        FEE_params_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
+        FEE_params_vx, FEE_params_unc_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
+        FEE_params_pred, FEE_params_unc_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
         # Add in end2end force if it is enabled
         if dz.hparams['add_end2end']:
             end2end = output['end2end'].detach().cpu()
@@ -434,6 +434,9 @@ def batch_std_mean(loader, metadata_FEE_param_names):
 
 def ceildiv(a, b):
     return -(a // -b)
+
+def logvar_to_std(logvar):
+    return torch.sqrt(torch.exp(logvar))
 
 
 def compute_std_from_range(range, method='uniform'):
@@ -680,6 +683,11 @@ def build_end2end_norms(std, mean, add_end2end_uncertainty=True):
         end2end_covar_ranges = {}
     
     return std, mean, end2end_covar_ranges
+
+def build_same_norm_keys_dict():
+    # For normalizing the fee portion of the cutting force
+    same_norm_keys_dict = {'cuttingForce_FEE': {'same_norm_key': 'cuttingForce', 'scale': 1.0}}
+    return same_norm_keys_dict
 
 def build_force_covar_ranges(std, physics_infused=False):
     # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force

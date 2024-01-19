@@ -9,8 +9,9 @@ from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import numpy as np
-from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, batch_std_mean, build_FEELimits, \
-                                        build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, get_metadata_FEE_param_names, \
+from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logvar_to_std,  batch_std_mean, build_FEELimits, \
+                                        build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, build_same_norm_keys_dict, \
+                                        get_metadata_FEE_param_names, \
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
@@ -39,23 +40,68 @@ def sqrt_inverse(x):
 
 
 def plot_prediction(input, output, seq):
+    use_full_covar = True
+    plot_fee = False
+    use_fee_covar = False
+    use_end2end_covar = True
     f = input['cuttingForce'].detach().cpu()
     f_pred = output['cuttingForce'].detach().cpu()
+    if 'cuttingForce_covar' in output.keys():
+        f_pred_covar = output['cuttingForce_covar'].detach().cpu()
     if 'end2end' in output.keys():
         f_end2end_pred = output['end2end'].detach().cpu()
+        if 'end2end_covar' in output.keys():
+            f_end2end_pred_covar = output['end2end_covar'].detach().cpu()
+    f_pred_fee = output['cuttingForce_FEE'].detach().cpu()
+    if 'cuttingForce_FEE_covar' in output.keys():
+        f_pred_fee_covar = output['cuttingForce_FEE_covar'].detach().cpu()
     f_pred_step = output['step'].detach().cpu()
     # s = input['surchargeForce']
     # simFEE = input['FEEForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
+    ## Actual Force
     f_ax.plot(f[:,0]/f_x_max*100,'-r', label='$F_x$')
     f_ax.plot(f[:,1]/f_z_max*100,'-b', label='$F_z$')
+    ## Predicted Force
+    # Full Force
     f_ax.plot(f_pred_step, f_pred[:,0]/f_x_max*100, '.-r', label='$\hat{F}_x$')
     f_ax.plot(f_pred_step, f_pred[:,1]/f_z_max*100, '.-b', label='$\hat{F}_z$')
+    if 'cuttingForce_covar' in output.keys() and use_full_covar:
+        # 1 sigma confidence interval
+        # Note only plotting the x and z components of the covariance matrix
+        x_std = torch.sqrt(f_pred_covar[:,0,0])
+        z_std = torch.sqrt(f_pred_covar[:,1,1])
+        f_ax.fill_between(f_pred_step, (f_pred[:,0]-x_std)/f_x_max*100, (f_pred[:,0]+x_std)/f_x_max*100, alpha=0.5, color='r')
+        f_ax.fill_between(f_pred_step, (f_pred[:,1]-z_std)/f_z_max*100, (f_pred[:,1]+z_std)/f_z_max*100, alpha=0.5, color='b')
+
+    if plot_fee:
+        # FEE Force
+        # loosely_dashdotdotted
+        # linestyle = (0, (3, 10, 1, 10, 1, 10))
+        linestyle = '--'
+        f_ax.plot(f_pred_step, f_pred_fee[:,0]/f_x_max*100, linestyle=linestyle, color='r', label='$\hat{F}_x^\mathrm{FEE}$')
+        f_ax.plot(f_pred_step, f_pred_fee[:,1]/f_z_max*100, linestyle=linestyle, color='b', label='$\hat{F}_z^\mathrm{FEE}$')
+
+        if 'cuttingForce_FEE_covar' in output.keys() and use_fee_covar:
+            # 1 sigma confidence interval
+            # Note only plotting the x and z components of the covariance matrix
+            x_std = torch.sqrt(f_pred_fee_covar[:,0,0])
+            z_std = torch.sqrt(f_pred_fee_covar[:,1,1])
+            f_ax.fill_between(f_pred_step, (f_pred_fee[:,0]-x_std)/f_x_max*100, (f_pred_fee[:,0]+x_std)/f_x_max*100, alpha=0.5, color='r')
+            f_ax.fill_between(f_pred_step, (f_pred_fee[:,1]-z_std)/f_z_max*100, (f_pred_fee[:,1]+z_std)/f_z_max*100, alpha=0.5, color='b')
+
+    # Residual Force
     if 'end2end' in output.keys():
         f_ax.plot(f_pred_step, f_end2end_pred[:,0]/f_x_max*100, ':r', label='$F_x^r$')
         f_ax.plot(f_pred_step, f_end2end_pred[:,1]/f_z_max*100, ':b', label='$F_z^r$')
-    # f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+        if 'end2end_covar' in output.keys() and use_end2end_covar:
+            # 1 sigma confidence interval
+            # Note only plotting the x and z components of the covariance matrix
+            x_std = torch.sqrt(f_end2end_pred_covar[:,0,0])
+            z_std = torch.sqrt(f_end2end_pred_covar[:,1,1])
+            f_ax.fill_between(f_pred_step, (f_end2end_pred[:,0]-x_std)/f_x_max*100, (f_end2end_pred[:,0]+x_std)/f_x_max*100, alpha=0.5, color='r')
+            f_ax.fill_between(f_pred_step, (f_end2end_pred[:,1]-z_std)/f_z_max*100, (f_end2end_pred[:,1]+z_std)/f_z_max*100, alpha=0.5, color='b')
     # f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
@@ -64,11 +110,11 @@ def plot_prediction(input, output, seq):
     f_fig.set_size_inches(8, 6)
     return f_fig
 
-def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params):
+def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params, add_uncertainty=False):
     # params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
     # est_params = output['metadata']['FEE_params'].detach().cpu()
-    params = extract_FEE_params(input['metadata'], metadata_FEE_param_names)
-    est_params = extract_FEE_params(output['metadata'], metadata_FEE_param_names)
+    params, params_unc = extract_FEE_params(input['metadata'], metadata_FEE_param_names)
+    est_params, est_params_unc = extract_FEE_params(output['metadata'], metadata_FEE_param_names)
     pred_step = output['step'].detach().cpu()
 
     # Create figure with subplot for each parameter
@@ -90,6 +136,23 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
             ylabel = param_name
         est_val = est_val.detach().cpu()
         axs[i].plot(pred_step, est_val, label='Estimated', color='b')
+        if add_uncertainty:
+            # Let d_logvar be used for variance if diff_d uncertainty isn't being estimated
+            if param_name == 'diff_d' and not('diff_d_logvar' in est_params_unc.keys()):
+                unc_param_name = 'd_logvar'
+            else:
+                unc_param_name = param_name+'_logvar'
+            if unc_param_name in est_params_unc.keys():
+                val_std = logvar_to_std(est_params_unc[unc_param_name])
+                color = 'b' # use same color if we are estimating uncertainty
+            else:
+                val_std = logvar_to_std(params_unc[unc_param_name])
+                # use purple if we are not estimating uncertainty
+                color = 'tab:purple'
+            val_std = val_std.detach().cpu()
+            # 1 sigma confidence interval
+            axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
+
         axs[i].set_ylabel(latex_FEE_params[ylabel])
         axs[-1].set_xlabel('Step')
     fig.set_size_inches(8, 6)
@@ -301,7 +364,7 @@ def generate_plots(pl_module, log_data, seqs):
         # ...log a Matplotlib Figure showing the model's predictions on a
         # random mini-batch
         if pl_module.hparams['physics_infused']:
-            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'])
+            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['add_uncertainty'])
             fee_figs[seq] = fig
     return force_figs, fee_figs
 
@@ -592,10 +655,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
         if self.hparams.get("add_end2end", False):
             std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_end2end_uncertainty=self.hparams.get("add_end2end_uncertainty", False))
             ranges = {**ranges, **end2end_covar_ranges}
+        same_norm_keys_dict = build_same_norm_keys_dict()
 
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
-        inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict={})
+        normalize_transform = NormalizeDozerSoil(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
+        inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
@@ -816,11 +880,12 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': True, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
         'notes' : (
-            "v59 FEE - upped nll loss again."
+            "v60+ FEE - Debugging plotting!!!\n"
+            "v59 FEE - upped nll loss again.\n"
             "v58 FEE - upped nll loss to see if that helps.\n"
             "v57 FEE -  back to regular nll, but with end2end uncertainty.Worked better, but mae still high\n"
             "v56 FEE - fixed loss bug, and reduced nll loss weight again.\n"
