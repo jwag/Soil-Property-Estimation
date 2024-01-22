@@ -821,7 +821,7 @@ if __name__ == '__main__':
                     'Fxz_mae_loss': [1.0, 0.2],
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
-                    'F_mag_nll_loss': 0.05, # Will need tuned
+                    'F_mag_nll_loss': 0.5, # Will need tuned
                     }
 
     hparams = hparams = {
@@ -843,7 +843,7 @@ if __name__ == '__main__':
         "devices": 1,
         "lr": 1e-2,
         "limit_train_batches": None,
-        "max_epochs": 50,
+        "max_epochs": 100,
         "n_gpu": 1,
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
@@ -875,15 +875,18 @@ if __name__ == '__main__':
         'sample_len': 60,
         't_reduction': 6,
         'physics_infused': True, # Enable physics infused model
-        'add_end2end': True, # Add end2end/residual force
+        'add_end2end': False, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
-        'add_end2end_uncertainty': True, # Independently enable uncertainty for end2end/residual force
+        'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
         'notes' : (
+            "v92 FEE - Angsum fix helped a bunch running for longer now."
+            "v91 FEE - Trying with angsum fix in Jacobian. also changed rho norm"
+            "upping nll loss weight to 0.5\n"
             "v60+ FEE - Debugging plotting!!!\n"
             "v59 FEE - upped nll loss again.\n"
             "v58 FEE - upped nll loss to see if that helps.\n"

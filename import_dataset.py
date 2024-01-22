@@ -499,7 +499,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEClipBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     rho_buffer_deg = 2
-    FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
+    FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - rho_buffer_deg)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
     FEEClipBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEEClipBounds['Q'] = [0.0, None]
     FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....

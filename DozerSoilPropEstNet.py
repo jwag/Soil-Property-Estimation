@@ -9,7 +9,6 @@ from torch.nn.modules import MultiheadAttention, Linear, Dropout, BatchNorm1d, T
 import warnings
 
 from Jacobians import FEE_jacobian
-from Jacobians import J_keys
 
 ''' 
 Much of this code was copied from the mvts_transformers repository and modified:
@@ -411,7 +410,7 @@ class FEE(nn.Module):
         delta_prime = s*delta
         c_a_prime = s*c_a
 
-        angsum = delta_prime + rho + phi + beta
+        angsum = delta_prime + rho + phi + beta # TODO: Possibly move to before clipping of individual params...
         angsum_no_limits = angsum.clone()
         angsum_beta = delta_prime.detach() + rho.detach() + phi.detach() + beta # used for minimization of N_gamma wrt beta
 
@@ -483,7 +482,7 @@ class FEE(nn.Module):
         fxz_ = torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
         F_ = torch.unsqueeze(F,dim=1)*fxz_
         
-        J = FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, vz, C1, N_gamma, N_c, N_Q, N_a, fxz_, delta_prime, c_a_prime, s, D, A, F, J_keys)
+        J = FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, vz, C1, N_gamma, N_c, N_Q, N_a, fxz_, delta_prime, c_a_prime, s, angsum, D, A, F)
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
         return F_, N_gamma_beta, dN_gamma_beta, N_c, angsum_no_limits, delta_leq_phi, J # TODO: Consider returning params here instead of directly from transformer and include limits...
 
@@ -561,11 +560,13 @@ class DozerSoilPropEstNet(nn.Module):
             self.n_unknown_fee_logvars = len(self.unknown_FEE_params_logvars)
             self.FEE_params_logvars_partial = [self.metadata_FEE_param_names.index(param) for param in self.unknown_FEE_params_logvars]
             self.FEE_params_logvars_partial.sort() # May need to remove this so that we preserve the order that the partial params are accessed in
+            # Define a small value to add to the diagonal of the covariance matrix to ensure it is positive definite
+            self.chol_eps_n = 1.0e-6 # For adding to normalized force
+            self.chol_eps_un = 10.0 # For adding to unnormalized force
         
         if self.add_end2end_uncertainty or (self.add_uncertainty and not self.physics_infused):
             self.n_F_covar = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
-            # Define a small value to add to the diagonal of the covariance matrix to ensure it is positive definite
-            self.chol_eps = 1e-6
+
 
         if self.physics_infused:
             self.FEE = FEE(self.FEE_params_partial, self.metadata_FEE_param_names, self.FEE_bounds)
@@ -676,7 +677,7 @@ class DozerSoilPropEstNet(nn.Module):
                     row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
                     Lt[:,row_inds, col_inds] = f_end2end_chol_n
                     L = torch.transpose(Lt, 1, 2) # Make L lower triangular
-                    estimates_n['end2end_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
+                    estimates_n['end2end_covar'] = L@Lt + self.chol_eps_n*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
             else:
                 if self.add_uncertainty:
                     est_params_n = torch.clone(out[:, :self.n_unknown_fee])
@@ -733,7 +734,10 @@ class DozerSoilPropEstNet(nn.Module):
                 Sigma_Fxx = torch.linalg.vecdot(pow(Jx, 2), FEE_params_vars, dim=1)
                 Sigma_Fzz = torch.linalg.vecdot(pow(Jz, 2), FEE_params_vars, dim=1)
                 Sigma_Fxz = torch.linalg.vecdot(Jx * Jz, FEE_params_vars, dim=1)
-                Sigma_F_FEE = torch.zeros(batch_sz, self.dim_out, self.dim_out, device=inp_device)
+                # If the determinant is negative then the matrix is not positive definite
+                # This can happen due to numerical errors I think...
+                # We will just add a small value to the diagonal to make sure it is positive definite
+                Sigma_F_FEE = self.chol_eps_un*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
                 Sigma_F_FEE[:,0,0] = Sigma_Fxx
                 Sigma_F_FEE[:,1,1] = Sigma_Fzz
                 Sigma_F_FEE[:,0,1] = Sigma_Fxz
@@ -790,7 +794,7 @@ class DozerSoilPropEstNet(nn.Module):
                 row_inds, col_inds = torch.triu_indices(self.dim_out, self.dim_out)
                 Lt[row_inds, col_inds] = F_chol_n
                 L = torch.transpose(Lt, 1, 2) # Make L lower triangular
-                estimates_n['cuttingForce_covar'] = L@Lt + self.chol_eps*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
+                estimates_n['cuttingForce_covar'] = L@Lt + self.chol_eps_n*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
             else:
                 F_n = torch.clone(out)
                 estimates_n['cuttingForce'] = F_n
@@ -976,6 +980,11 @@ class MVGaussianNLLLoss(nn.Module):
         F_cent_t = torch.transpose(F_cent, 1, 2) # column vector
         # TODO: Possibly enforce that covar is PSD here.... clamp to small value? or compute eigenvalues
         out = 1/2*((F_cent.bmm(covar.inverse())@F_cent_t).squeeze() + torch.logdet(covar))*self.weight
+        if torch.isnan(out).any():
+            print('Nan in MVGaussianNLLLoss')
+            warnings.warn('Nan in MVGaussianNLLLoss')
+            # Remove the nan values
+            out = out[~torch.isnan(out)] # Add back in once I figure out hwat is calling this
         if not no_mean:
             out = torch.mean(out)
         return out
@@ -984,12 +993,12 @@ class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
     def __init__(self, weight):
         super(MVGaussianNLLLoss_invalidate, self).__init__(weight)
     
-    def forward_valid(self, mean, covar, target, valid):
+    def forward_valid(self, mean, covar, target, valid, no_mean=False):
         valid_frac = torch.mean(valid.float())
         if valid_frac == 0:
             out = torch.tensor(0, dtype=torch.float, device=mean.device)
         else:
-            out = super(MVGaussianNLLLoss_invalidate, self).forward(mean[valid], covar[valid], target[valid], no_mean=False)
+            out = super(MVGaussianNLLLoss_invalidate, self).forward(mean[valid], covar[valid], target[valid], no_mean=no_mean)
         return out
         
 
@@ -1300,6 +1309,13 @@ class CuttingForceLoss(nn.Module):
         if self.loss_type == 'nll': # ONly compute nll loss if we have the covariance matrix
             F_loss_nll = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid)
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
+            # if torch.isnan(F_loss_nll):
+            #     print('NLL Loss is NaN')
+            #     print('out_un[loss_key]: ' + str(out_un[loss_key]))
+            #     print('out_un[\'cuttingForce_covar\']: ' + str(out_un['cuttingForce_covar']))
+            #     print('truth_un[loss_key]: ' + str(truth_un[loss_key]))
+            #     print('valid: ' + str(valid))
+
         # Compute the other losses for logging purposes even if they aren't used for backprop
         F_loss_fn = self.FEE_losses['F_loss_mae']
         F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
