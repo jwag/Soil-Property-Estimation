@@ -848,7 +848,7 @@ if __name__ == '__main__':
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
+        "gradient_clip_val": 0.5, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/N_mag_mean",
         "checkpoint_monitor_mode": "min",
@@ -880,107 +880,12 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : (
-            "v92 FEE - Angsum fix helped a bunch running for longer now."
-            "v91 FEE - Trying with angsum fix in Jacobian. also changed rho norm"
-            "upping nll loss weight to 0.5\n"
-            "v60+ FEE - Debugging plotting!!!\n"
-            "v59 FEE - upped nll loss again.\n"
-            "v58 FEE - upped nll loss to see if that helps.\n"
-            "v57 FEE -  back to regular nll, but with end2end uncertainty.Worked better, but mae still high\n"
-            "v56 FEE - fixed loss bug, and reduced nll loss weight again.\n"
-            "v55 FEE - Adding mae to nll.\n"
-            "v54 FEE - Trying with uncertainty again.and nnl loss agian, but added some more logging. and made nll loss weight smaller \n"
-            "v53 FEE - Trying with uncertainty again.and nnl loss.\n"
-            "v52 FEE - Trying with uncertainty again.- forgot to switch loss back to nll\n"
-            "v51 FEE - still diff_d mse reg disabled, changed end2end x back and doubled overall end2end mae weight. - made delta worse a bit\n"
-            "v50 FEE - diff_d mse reg disabled, changed end2end x weight from 1 to .2 - Made worse phi est if anything\n "
-            "v49 FEE - Disabled diff_d mse reg. and now estimating params again.\n"
-            "V48 FEE - Trying with just beta and diff_d as unknowns. Seeing what size end2end gets to.\n"
-            "v47 FEE - changing back to FEE. Seeing if c clipping is helping.\n"
-            "v25 default-thin - adding back in delta.\n"
-            "v24 default-thin - testing with added c clipping of 15e3\n"
-            "v23 default-thin - testing with no delta estimated.\n"
-            "v22 default-thin - testing with different seed. 43 instead of 42.\n"
-            "v21 default-thin - testing without uncertainty.\n"
-            "v20 default-thin - adding in invalidation of NNL loss\n"
-            "v19 - defualt-thin - test\n"
-            "v46 FEE - correcting use of weight in nll loss\n"
-            "v45 FEE - adding end2end and end2end uncertainty back in. running for 50 epochs.\n"
-            "v44 FEE - Trying without end2end at all\n"
-            "v43 FEE - Testing out removing independent end2end uncertainty.\n"
-            "v41-42 FEE - Beginiging to test NLL loss.\n"
-            "v40 FEE - Testing out adding independent end2end uncertainty.\n"+
-            "v39 FEE - Testing out cholesky decomposition for uncertainty.\n"+
-            "v38 FEE - enabling uncertainty to see if it has an effect even though loss is not implemented yet.\n"+
-            "v37 FEE - unreverted random changes after verifying that was the cause of the difference. That is ok for now.\n" +
-            "v36 FEE - v35 was different (seems to be network initialization) verifying by revertting random changes mostly\n" +
-            "v35 FEE - Testing with changes to random, other minor changes\n" +
-            "v34 FEE - Testing with end2end, and uncertainty\n" +
-            "v33 FEE - Testing with end2end, no uncertainty (still worked!)\n" +
-            "v32 trying out with the latest code and bug norm bug fixed (worked!)\n" +
-            "v31 working with DozerSoilPropEstNet_working_revertedsome.py (fixed normalization bug)\n" +
-            "v29 FEE - trying to isolate problem. debugging.\n" +
-            "v28 FEE - trying to isolate problem. less reverted\n" +
-            "v27 FEE - Reverting changes to network forward function. still no end2end\n" +
-            "v26 FEE - Trying without end2end\n" +
-            "v25 FEE - debugging now\n" +
-            "v24 FEE - double checking this still matches up with new code\n" +
-            "v 22-23 FEE - now these are same with addition of set seed\n" +
-            "v21 FEE - testing to see if it aligns with v18. orders should be same...\n" +
-            "v20 FEE - still on stash but with a couple of minor changes\n" +
-            "v19 FEE - Reverted to 3f034dbd92f9c7c54cb80cfef06679f8ce66e7ca (stash)\n" +
-            "v18 FEE - Reverted to 3aa83a738f1d0bed551169873fe66718853b7622\n" +
-            "v17 FEE - Testing with fee dataset with changes to loss structure.\n" +
-            "v16 FEE - Testing with fee dataset with added Jacobain. No change to loss yet\n" +
-            "v14 FEE - Testing that it all still works before modifying\n" +
-            "v10 FEE - Testing with fee dataset with bugfix to delta_leq_q reg. Plots for paper\n" +
-            "v18 THIN - Training again with delta_leq_phi normalization bug fix. Updated plots with invalidation fEE params in averaging are invalid e.g. 'remove'.\n" +
-            "v17 set end2end weight back to .03\n" +
-            "v16 Fixed bug in using normalized not unnormalized dn to determine if d<0\n" +
-            "v15 THIN - made end2end reg gain 5 times large from .03 to .15. X end2end was very large this last run. tHis makes sense that this would be large because the model is not penalized as often for making it large.\n" +
-            "v14 THIN - testing same change to d_valid worked well on fee dataset.\n" +
-            "v12 FEE dataset - testing change to d_valid.\n" +
-            "v11 FEE dataset - testing thin dataset without c reg. just want to see if it works. if not that is ok.It still works pretty well. Force plot is a tad worse, but phi is better, c is worse...\n" +
-            "v13 (best!!!) I think v12 was a bit better than v12, but had x end2end collapse to 0 meaning error is worse during good times too. but trying turning of c reg and setting end2end reg back to .03 to compare\n" +
-            "v12 c is underestimated for loam and clay. Going to first try upping end2end reg weight to .1\n" +
-            "v11 THIN (BEST!) - Trying with same config that was good for FEE dataset. Including full dataset to begin with.\n" +
-            "v10(BEST! - creg, dN_gamma_beta reg, diff_d, full dataset) (v9) was ok, but the force for loam drops and high density. add back in diff_d\n" +
-            "v9 (v8) looked like v1 still. I think it is the c reg. setting dN_gamma_beta=.2 and enabling creg. still no rd>60 thing.\n" +
-            "v8 Thinking more methodically/clearly: Getting rid of rd>60 thing, setting dN_gamma_beta back to .1 from .2. Want to get back to looking more like v0\n" +
-            "v7 Adding delta back in to see if it breaks anything.\n" +
-            "v6 adding back end2end to see if that will help phi. removing diff_d didn't help.\n" +
-            "v5 try without diff_d to see if phi will be estimated more correctly\n" +
-            "v4 trying again but with averaging over 10 samples for vx and vz\n" +
-            "v3 (should have been v3 last time) adding dNgamma back in to see if Vortex-fee still works with our changes\n" +
-            "v2 trying to determine if there is a bug in the way delta is calculated. trying on fee dataset.\n" +
-            "v10 (v9) didn't hurt, but didn't change much either. going to try disabling end2end\n" +
-            "v9 (v8) didn't have right valid condition. Now making it doesn't penalize when d isn't valid.\n" +
-            "v8 (v7) made beta a bit smaller and I think phi a tad bit smaller, but hard to tell. Going to try not penalizing end2end when model is invalid. Hope it doesn't converge to making model invalid intentionally.\n" +
-            "v7 (v6) was better the force plot looks ok, but the params are not great. Turning of dN_gamma_beta to see if that allows beta to vary more and allows phi and c to be more reasonable.\n" +
-            "v6 Got rid of c reg again. now removing gravel and sand above 80 and nothing else. also had to remove stratification of dataset wrt relative density\n" +
-            "v5 Add in c reg to see if we can get it to go down a bit.\n" +
-            "v4 Not terribly helpful. delta is collapsing to 0. could add c reg, but trying without delta first.\n" +
-            "v2 That was worse. I think that we need to remove just the clay and sand for those, but I think that will break plotting. For now add back in, and set surcharge contribution factor to .5.\n" +
-            "v1 that wasn't great... Trying removing relative densities > 60% to see if that helps. Idea is that those samples are contaminating the dataset and are not representative of real soil physics.\n" +
-            "v0 First run with Vortex-default-thin dataset.\n" +
-            "v1 Testing out with FEE dataset to see if I broke anything. I think this config is the same as v6, but I'm not sure. I think this is the best config so far.\n" +
-            "v9 Turning c red down to 0.001 and upping dN_gamma_beta reg to .4 from .2\n" +
-            "v8 (v7) Turning c reg down to .01 weight. previous run converged to overestimating phi and underestimating c and delta.\n" +
-            "v7 (v6) worked pretty well, but still having issues where depth of cut is smalll. Add back in c reg with .03 weight as test. Need to test other dataset again soon.\n" +
-            "v6 Adding delta<=phi reg with weight of 1. This is to combat phi getting too small and delta getting large. This is also more justifiable than c reg.\n" +
-            "v5 Last run was maybe and improvement, hard to tell. Now going to try and get rid of c reg to see if that will allow better est of phi.\n" +
-            "( I was confused about the versions review. v1 not v2 is best based on looking at param figs)\n" +
-            "v4 Changing weights back for end2end. .03 for overall and .2 for z. Then moving dNgamma_beta to .2 Hope is to get dN_gamma beta to look more like v1(was typo here before). if this doesn' work try setting end2end weights like v2.\n" +
-            "v3 Trying to get x end2ed loss to be smaller. Upped end2end weight from .05 to .08 and chagned z weight to .075 to keep it the same contribution as before the overall weight change.\n" +
-            "v2 Changing z end2ed weight to 0.12 to allow model to use z as much as it did before changing the end2end overall weight to .05.\n" +
-            "v1(best) Upping end2end weight from .03 to .05 to see if we can get better param estimation for soils where we can penetrate the ground.\n" +
-            "v0 Turning dN_gamma_beta back to 0.1 to see if we can match version 1/131 performance (which isn't great, but wanting to rule out other issues).\n" +
-            "Now trying out default/old dataset to see if performance holds up with the new scaling of end2end and the increase of dN_beta_gamma weight."
-        )
+        'notes' : ["v3 FEE - New version. est diff_d unc, added grad clipping",
+                   "v2 FEE - Old version 92, no end2end with unc.",
+                   "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
