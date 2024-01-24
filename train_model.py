@@ -848,7 +848,7 @@ if __name__ == '__main__':
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
         "accumulate_grad_batches": 1,
-        "gradient_clip_val": 0.5, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
+        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/N_mag_mean",
         "checkpoint_monitor_mode": "min",
@@ -883,7 +883,13 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v3 FEE - New version. est diff_d unc, added grad clipping",
+        'notes' : ["v12 fEE - removing grad clipping."
+                   "v11 FEE - trying with changes to loss limits and eye added to covar matrix properly",
+                   "v4 FEE - debugging large nll loss",
+                   "v2 default - with end2end, no end2end uncertainty",
+                   "v1 default - testing other dataset, no end2end",
+                   "v4 FEE - adding back in end2end no end2end uncertainty",
+                   "v3 FEE - New version. est diff_d unc, added grad clipping",
                    "v2 FEE - Old version 92, no end2end with unc.",
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }

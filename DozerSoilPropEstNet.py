@@ -738,10 +738,12 @@ class DozerSoilPropEstNet(nn.Module):
                 # This can happen due to numerical errors I think...
                 # We will just add a small value to the diagonal to make sure it is positive definite
                 Sigma_F_FEE = self.chol_eps_un*torch.eye(self.dim_out, device=inp_device).repeat((batch_sz,1,1))
-                Sigma_F_FEE[:,0,0] = Sigma_Fxx
-                Sigma_F_FEE[:,1,1] = Sigma_Fzz
-                Sigma_F_FEE[:,0,1] = Sigma_Fxz
-                Sigma_F_FEE[:,1,0] = Sigma_Fxz
+                Sigma_F_FEE[:,0,0] += Sigma_Fxx
+                Sigma_F_FEE[:,1,1] += Sigma_Fzz
+                Sigma_F_FEE[:,0,1] += Sigma_Fxz
+                Sigma_F_FEE[:,1,0] += Sigma_Fxz
+                # if torch.any(torch.linalg.det(Sigma_F_FEE) < 0):
+                #     print('WARNING: Sigma_F_FEE is not positive definite. Adding small value to diagonal to make it positive definite.')
 
 
                 Sigma_F = Sigma_F_FEE.clone()
@@ -971,15 +973,31 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
 
 # Multivariate Gaussian Negative Log Likelihood loss ( for Maximum Likelihood Estimation)
 class MVGaussianNLLLoss(nn.Module):
-    def __init__(self, weight):
+    def __init__(self, weight, scale=1000, loss_limit=1e2):
+        """
+        Initializes the MVGaussianNLLLoss module.
+
+        Args:
+            weight (float): The weight to multiply the loss by.
+            scale (float, optional): The scaling factor for computing NLL in different units (e.g kN instead of N)
+                                     to improve numerical accuracy. Defaults to 1000.
+            loss_limit (float, optional): The maximum value for the loss to avoid numerical issues. Defaults to 1e2.
+        """
         self.weight = weight
+        self.scale = scale
+        self.loss_limit = loss_limit
     
     def forward(self, mean, covar, target, no_mean=False):
-        F_cent = target - mean # row vector
+        F_cent = (target - mean)/self.scale # row vector
         F_cent = torch.unsqueeze(F_cent, dim=1)
         F_cent_t = torch.transpose(F_cent, 1, 2) # column vector
+        covar_copy = covar.clone()/self.scale**2 # Make a copy of the covariance matrix and scale it to avoid numerical issues
         # TODO: Possibly enforce that covar is PSD here.... clamp to small value? or compute eigenvalues
-        out = 1/2*((F_cent.bmm(covar.inverse())@F_cent_t).squeeze() + torch.logdet(covar))*self.weight
+        out = 1/2*((F_cent.bmm(covar_copy.inverse())@F_cent_t).squeeze() + torch.logdet(covar_copy))*self.weight
+        if torch.any(out > self.loss_limit):
+            print('Large value in MVGaussianNLLLoss')
+            warnings.warn('Large value in MVGaussianNLLLoss')
+            out = torch.clamp(out, max=self.loss_limit)
         if torch.isnan(out).any():
             print('Nan in MVGaussianNLLLoss')
             warnings.warn('Nan in MVGaussianNLLLoss')
@@ -990,8 +1008,8 @@ class MVGaussianNLLLoss(nn.Module):
         return out
     
 class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
-    def __init__(self, weight):
-        super(MVGaussianNLLLoss_invalidate, self).__init__(weight)
+    def __init__(self, weight, scale=1000, loss_limit=1e2):
+        super(MVGaussianNLLLoss_invalidate, self).__init__(weight, scale, loss_limit)
     
     def forward_valid(self, mean, covar, target, valid, no_mean=False):
         valid_frac = torch.mean(valid.float())
