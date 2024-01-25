@@ -637,19 +637,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
             torch.cuda.manual_seed_all(seed)
     
     def _build_datasets(self, train, val, test, full_data, n_vis_seq):
-        train_data = DozerSoilDataset(train, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        train_data = DozerSoilDataset(train, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_train_vis_seq = min(n_vis_seq, len(train))
         train_vis = train[self.rnd_vis_seq_gen.sample(range(len(train)), n_train_vis_seq)]
-        train_vis_data = DozerSoilDataset(train_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        val_data = DozerSoilDataset(val, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        train_vis_data = DozerSoilDataset(train_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        val_data = DozerSoilDataset(val, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_val_vis_seq = min(n_vis_seq, len(test))
         test_vis = test[self.rnd_vis_seq_gen.sample(range(len(test)), n_val_vis_seq)]
-        test_vis_data = DozerSoilDataset(test_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        test_data = DozerSoilDataset(test, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        test_vis_data = DozerSoilDataset(test_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        test_data = DozerSoilDataset(test, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         n_test_vis_seq = min(n_vis_seq, len(val))
         val_vis = val[self.rnd_vis_seq_gen.sample(range(len(val)), n_test_vis_seq)]
-        val_vis_data = DozerSoilDataset(val_vis, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        full_data = DozerSoilDataset(full_data, metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        val_vis_data = DozerSoilDataset(val_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data):
@@ -659,7 +659,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
-        train_data_unnorm = DozerSoilDataset(data, metadata_transform=metadata_transform, data_transform=data_transform)
+        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], metadata_transform=metadata_transform, data_transform=data_transform)
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
         # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
@@ -942,13 +942,14 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v3 default - testing with different dataset and the losss changes"
-                   "v6 FEE - Testing with new plot scaling, changes to phi and c ranges"
-                   "v5 FEE - Changed loss limit on NLL to 10 down from 100."
+        'notes' : ["v3 default - enabling en2end.",
+                   "v2 default - testing with different dataset and the losss changes",
+                   "v6 FEE - Testing with new plot scaling, changes to phi and c ranges",
+                   "v5 FEE - Changed loss limit on NLL to 10 down from 100.",
                    "v4 FEE - Accounting for validaiton/invalidation better. added back in diff_d_mse. "
                    "v3 FEE - New version. est diff_d unc, added grad clipping",
-                   "v2 FEE - Old version 92, no end2end with unc.",
-                   "v1 FEE - Old version 49 end2end, no uncertainty"]
+                   "v1 FEE - Old version 92, no end2end with unc.",
+                   "v0 FEE - Old version 49 end2end, no uncertainty"]
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']
