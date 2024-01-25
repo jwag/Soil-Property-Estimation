@@ -814,11 +814,12 @@ def logpath_helper(phys_inf, dataset_shorthand, version, checkpoint_type='last')
     else:
         phys_inf = "no_phys_inf"
     log_dir = f'./lightning_logs/{dataset_shorthand}-{phys_inf}/lightning_logs/version_{version}'
+    checkpoint_dir = os.path.join(log_dir, 'checkpoints')
     if checkpoint_type == 'last':
-        checkpoint_path = 'checkpoints/last.ckpt'
+        checkpoint_name = 'last.ckpt'
     elif checkpoint_type == 'best':
-        checkpoint_path = find_best_epoch(os.path.join(log_dir, 'checkpoints'))
-    checkpoint_path = os.path.join(log_dir, checkpoint_path)
+        checkpoint_name = find_best_epoch(checkpoint_dir)
+    checkpoint_path = os.path.join(checkpoint_dir, checkpoint_name)
     return log_dir, checkpoint_path
 
 
@@ -923,23 +924,17 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v15 FEE - adding back in diff_d_mse, with changes for valid/invalid losses"
-                   "v13+ FEE - debugging Jacobain param contributions"
-                   "v12 fEE - removing grad clipping."
-                   "v11 FEE - trying with changes to loss limits and eye added to covar matrix properly",
-                   "v4 FEE - debugging large nll loss",
-                   "v2 default - with end2end, no end2end uncertainty",
-                   "v1 default - testing other dataset, no end2end",
-                   "v4 FEE - adding back in end2end no end2end uncertainty",
+        'notes' : ["v5 FEE - Changed loss limit on NLL to 10 down from 100."
+                   "v4 FEE - Accounting for validaiton/invalidation better. added back in diff_d_mse. "
                    "v3 FEE - New version. est diff_d unc, added grad clipping",
                    "v2 FEE - Old version 92, no end2end with unc.",
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train','eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 18; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 4; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)

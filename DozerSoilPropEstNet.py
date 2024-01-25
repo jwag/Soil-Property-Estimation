@@ -973,7 +973,7 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
 
 # Multivariate Gaussian Negative Log Likelihood loss ( for Maximum Likelihood Estimation)
 class MVGaussianNLLLoss(nn.Module):
-    def __init__(self, weight, scale=1000, loss_limit=1e2):
+    def __init__(self, weight, scale=1000, loss_limit=1e1):
         """
         Initializes the MVGaussianNLLLoss module.
 
@@ -1001,6 +1001,7 @@ class MVGaussianNLLLoss(nn.Module):
         if torch.isnan(out).any():
             print('Nan in MVGaussianNLLLoss')
             warnings.warn('Nan in MVGaussianNLLLoss')
+            raise Exception('Nan in MVGaussianNLLLoss')
             # Remove the nan values
             out = out[~torch.isnan(out)] # Add back in once I figure out hwat is calling this
         if not no_mean:
@@ -1008,7 +1009,7 @@ class MVGaussianNLLLoss(nn.Module):
         return out
     
 class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
-    def __init__(self, weight, scale=1000, loss_limit=1e2):
+    def __init__(self, weight, scale=1000, loss_limit=1e1):
         super(MVGaussianNLLLoss_invalidate, self).__init__(weight, scale, loss_limit)
     
     def forward_valid(self, mean, covar, target, valid, no_mean=False):
@@ -1222,7 +1223,7 @@ class CuttingForceLoss(nn.Module):
                     rl = reg_loss_fn.forward(out_fee_params_n[param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
-                    # reg_loss_sum += rl # Disabling to see if this is causing issues
+                    reg_loss_sum += rl # Disabling to see if this is causing issues
                 elif param == 'c':
                     # Add in mae loss for c to keep it small
                     reg_loss_fn =  self.FEE_losses[param+'_mae']
@@ -1320,12 +1321,25 @@ class CuttingForceLoss(nn.Module):
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
 
-
+        valid_fee = torch.logical_and(valid, d_valid)
+        if self.add_end2end:
+            # If we do have end2end then we want the end2end force to account for the entire force when the blade is not in the soil
+            # Therefore we want to compute the MAE loss for the end2end force when d is invalid and when the FEE params are invalid
+            invalid = ~valid_fee
+        else:
+            # If we don't have end2end then we don't want to penalize the model when the blade is above the soil
+            # because this indicates that we are not able to estimate FEE parameters at this point.
+            # i.e. even if we knew the correct soil parameters we wouldn't be able to generate the correct force because d<=0
+            invalid = ~valid
         # Compute the loss for the cutting force
         param = 'F_loss' + '_' + self.loss_type
         F_loss_fn = self.FEE_losses[param]
         if self.loss_type == 'nll': # ONly compute nll loss if we have the covariance matrix
-            F_loss_nll = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid)
+            # When d is invalid the FEE is invalid and most of the Jacobians will therefore be 0, but not all of them.
+            # This means that computing the loss then encourage the non-zero parameters to be large to compensate for the
+            # other Jacobians being invalidated. We do want to penalize the model for having a large force error though
+            # to encourage the parameter estimates to become valid again. Therefore we add a secondary MAE loss for when d is invalid.
+            F_loss_nll = F_loss_fn.forward_valid(out_un[loss_key], out_un['cuttingForce_covar'], truth_un[loss_key], valid_fee)
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
             # if torch.isnan(F_loss_nll):
             #     print('NLL Loss is NaN')
@@ -1336,23 +1350,49 @@ class CuttingForceLoss(nn.Module):
 
         # Compute the other losses for logging purposes even if they aren't used for backprop
         F_loss_fn = self.FEE_losses['F_loss_mae']
-        F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
+        F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mae'] = F_loss_mae/F_loss_fn.weight
+        F_loss_mae_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], invalid)
+        metrics['FEE/weighted_F_mae_invalid'] = F_loss_mae_invalid/F_loss_fn.weight
+
         F_loss_fn = self.FEE_losses['F_loss_mse']
-        F_loss_mse = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid)
+        F_loss_mse = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mse'] = F_loss_mse/F_loss_fn.weight
+        F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], invalid)
+        metrics['FEE/weighted_F_mse_invalid'] = F_loss_mse_invalid/F_loss_fn.weight
 
         valid_frac = torch.mean(valid.float())
         metrics['FEE/valid_frac'] = valid_frac
+        d_valid_frac = torch.mean(d_valid.float())
+        metrics['FEE/d_valid_frac'] = d_valid_frac
+        invalid_frac = torch.mean(invalid.float())
+        metrics['FEE/invalid_frac'] = invalid_frac
+        valid_fee_frac = torch.mean(valid_fee.float())
+        metrics['FEE/valid_fee_frac'] = valid_fee_frac
+        
+
         
         # Return loss and metrics separately. Loss is what should be used for backprop
+        # Need to combine valid and invalid losses to get the total loss, but
+        # must be careful to average them properly. The losses are averaged over the valid_fee
+        # and invalid samples respectively. In most cases this will cover 100% of the samples,
+        # but when using the NLL loss and no end2end force we will have some samples that are neither
+        # because the blade is above the soil. If we average over all samples in the batch, but some samples
+        # are not included in the loss then the loss will be smaller than it should be. Therefore we need to
+        # compute the fraction of samples that are valid_fee and invalid and weight the losses accordingly.
+        # If total_loss_valid_frac = 1 then we can just add the losses together weighted by their fractions, but if it is less than 1
+        # then we need to divide the sum by the fraction to get the average loss over all samples.
+        total_loss_valid_frac = valid_fee_frac + invalid_frac
         if self.loss_type == 'nll':
-            F_loss = F_loss_nll # + F_loss_mae
+            F_loss = (F_loss_nll*valid_fee_frac + F_loss_mae_invalid*invalid_frac)/total_loss_valid_frac
         elif self.loss_type == 'mae':
-            F_loss = F_loss_mae
+            F_loss = (F_loss_mae*valid_fee_frac + F_loss_mae_invalid*invalid_frac)/total_loss_valid_frac
         elif self.loss_type == 'mse':
-            F_loss = F_loss_mse
+            F_loss = (F_loss_mse*valid_fee_frac + F_loss_mse_invalid*invalid_frac)/total_loss_valid_frac
         loss = F_loss + reg_loss_sum
+        metrics['FEE/F_loss'] = F_loss
+        metrics['FEE/reg_loss'] = reg_loss_sum
+        metrics['FEE/Total_loss'] = loss
         return loss, metrics
     
     def compute_metrics(self, pred, truth):
