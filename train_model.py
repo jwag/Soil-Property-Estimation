@@ -781,6 +781,10 @@ def find_best_epoch(ckpt_folder):
     :param ckpt_folder: dir where the checpoints are being saved.
     :return: Integer of the highest epoch reached by the checkpoints.
     """
+    # First check of the folder exists
+    if not os.path.exists(ckpt_folder):
+        warnings.warn("Checkpoint folder does not exist. Returning last.ckpt")
+        return 'last.ckpt'
     ckpt_files = os.listdir(ckpt_folder)  # list of strings
     # Files should have following format:
     #
