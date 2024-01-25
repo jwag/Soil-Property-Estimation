@@ -526,6 +526,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
     # as there are some cases where our blade actually goes above ground level. 
     FEERegBounds['d'][0] = None
+    FEERegBounds['c'][1] = 15e3 # 15 kPa DEbugging
     # We do want to regularize diff_d to stay small even though we don't want to clip it
     allowed_diff_d_ = 0.05 # 10 cm
     FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
@@ -539,10 +540,10 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges = {}
     # Format [min, max]
     # TODO: Revisit all of these values and check out references from Soil-Adaptive Excavation Using Reinforcement Learning paper
-    FEERanges['phi'] = [17*torch.pi/180, 45*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction # Consider making top bound larger to allow for better selection of phi
+    FEERanges['phi'] = [17*torch.pi/180, 55*torch.pi/180] # https://www.geotechdata.info/parameter/angle-of-friction # Consider making top bound larger to allow for better selection of phi
     # FEERanges['phi'] = [25*torch.pi/180, 60*torch.pi/180] # Debugging 
     # Changing to encourage c to be more within range of values of soil we are exploring
-    FEERanges['c'] = [0.0, 10e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa..
+    FEERanges['c'] = [0.0, 12e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa..
     # FEERanges['c'] = [0.0, 5e3] # Debugging
     FEERanges['gamma'] = [14e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, 
     FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/

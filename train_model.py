@@ -111,7 +111,7 @@ def plot_prediction(input, output, seq):
     f_fig.set_size_inches(8, 6)
     return f_fig
 
-def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params, add_uncertainty=False):
+def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params, add_uncertainty, FEERanges):
     # params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
     # est_params = output['metadata']['FEE_params'].detach().cpu()
     params, params_unc = extract_FEE_params(input['metadata'], metadata_FEE_param_names)
@@ -156,6 +156,18 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
 
         axs[i].set_ylabel(latex_FEE_params[ylabel])
         axs[-1].set_xlabel('Step')
+        # TODO: Could add clipping ranges as black lines on the plot
+        # Set range of y axis using expected FEERanges
+        range_buffer_factor = 0.1
+        if param_name in FEERanges.keys():
+            if param_name == 'diff_d':
+                range = FEERanges['d']
+            else:
+                range = FEERanges[param_name]
+            range = range.cpu().numpy()
+            range_buffer = (range[1]-range[0])*range_buffer_factor
+            range = [range[0]-range_buffer, range[1]+range_buffer]
+            axs[i].set_ylim(range[0], range[1])
     fig.set_size_inches(8, 6)
     return fig
 
@@ -186,7 +198,7 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
     return param_stats, rd_stats
 
 
-def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
+def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
     # Make some plot showing the each of the FEE Params vs the relative density
     figs = {}
     for soil_key in est_FEE_params_dict.keys():
@@ -209,22 +221,27 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict):
                 vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
             # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
             axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='$\hat{\Theta}_u$')
-            axs[i]
             # est_pl_handles.append(est_pl)
             # We don't have an actual ground truth beta or end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
                 axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$')
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
-                pass
             fontsize = 10
             axs[i].set_ylabel(ylabel, fontsize=fontsize)
-            # axs[i].tick_params(axis='both', which='major', labelsize=fontsize)
+            axs[i].tick_params(axis='y', which='major', labelsize=fontsize)
             if param_name == 'end2endx' or param_name == 'end2endz' or param_name == 'c':
                 axs[i].set_yscale('linear')
                 # axs[i].ticklabel_format(axis='y', style='sci', scilimits=(0,0))
+            if param_name not in ['end2endx', 'end2endz']:
+                range_buffer_factor = 0.1
+                range = FEERanges[param_name].cpu().numpy()
+                range_buffer = (range[1]-range[0])*range_buffer_factor
+                range = [range[0]-range_buffer, range[1]+range_buffer]
+                axs[i].set_ylim(range[0], range[1])
         fig.suptitle("$\Theta_u$ vs. $\hat{\Theta}_u$ " +"for {}".format(soil_key))
         # axs[0].legend()
+        axs[-1].tick_params(axis='both', which='major', labelsize=fontsize)
         axs[-1].set_xlabel('$I_d$ (%)', fontsize=fontsize)
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
         figs[soil_key] = fig
@@ -365,7 +382,7 @@ def generate_plots(pl_module, log_data, seqs):
         # ...log a Matplotlib Figure showing the model's predictions on a
         # random mini-batch
         if pl_module.hparams['physics_infused']:
-            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['add_uncertainty'])
+            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['add_uncertainty'], pl_module.FEERanges)
             fee_figs[seq] = fig
     return force_figs, fee_figs
 
@@ -491,6 +508,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         self.inverse_normalize_transform = transforms[5]
         self.FEEClipBounds = transforms[6]
         self.FEERegBounds = transforms[7]
+        self.FEERanges = transforms[8]
 
         self.n_vis_seq = self.hparams.get("n_vis_seq", 8)
         self.train_data, self.val_data, self.test_data, self.full_data, self.train_vis_data, self.val_vis_data, self.test_vis_data = self._build_datasets(train, val, test, full, self.n_vis_seq)
@@ -663,7 +681,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds
+        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
@@ -843,9 +861,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+    dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -924,7 +942,9 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v5 FEE - Changed loss limit on NLL to 10 down from 100."
+        'notes' : ["v3 default - testing with different dataset and the losss changes"
+                   "v6 FEE - Testing with new plot scaling, changes to phi and c ranges"
+                   "v5 FEE - Changed loss limit on NLL to 10 down from 100."
                    "v4 FEE - Accounting for validaiton/invalidation better. added back in diff_d_mse. "
                    "v3 FEE - New version. est diff_d unc, added grad clipping",
                    "v2 FEE - Old version 92, no end2end with unc.",
@@ -934,7 +954,7 @@ if __name__ == '__main__':
     task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 4; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 5; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
@@ -988,7 +1008,7 @@ if __name__ == '__main__':
         if hparams['physics_infused']:
             est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
 
-            param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict)
+            param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, dz.FEERanges)
             f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
             # Save figures in log directory
             for soil_type in param_figs.keys():
