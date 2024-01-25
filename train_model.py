@@ -20,6 +20,7 @@ from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_F
 import warnings
 from FEE import FEE
 import math
+import re
 
 # Configure matplotlib to use latex
 # plt.rcParams.update({
@@ -684,13 +685,13 @@ class DozerSoilPropEstModel(pl.LightningModule):
         monitor = self.hparams.get("checkpoint_monitor", "Train/Loss/loss")
         # replace all / with - for filename
         monitor_str = monitor.replace("/", "-")
-        monitor_str = "{"+monitor_str+":0.0f}"
+        monitor_name = "{" + monitor + ":0.2f}"
         if self.hparams["physics_infused"]:
             phys_inf = "phys_inf"
         else:
             phys_inf = "no_phys_inf"
         dataset_shorthand = self.hparams["dataset_shorthand"]
-        filename = f"{dataset_shorthand}-{phys_inf}-{{epoch:02d}}-{monitor_str}"
+        filename = f"{dataset_shorthand}-{phys_inf}-epoch-{{epoch:02d}}-{monitor_str}-{monitor_name}"
 
         checkpoint_callback = pl.callbacks.ModelCheckpoint(
             save_last=True,
@@ -702,7 +703,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
                 "checkpoint_monitor_mode", "min"
             ),
             verbose=self.hparams.get("verbose", True),
-            filename=filename
+            filename=filename,
+            auto_insert_metric_name=False
         )
 
         early_stop_callback = pl.callbacks.EarlyStopping(
@@ -773,15 +775,49 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
                         add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'])
 
-def logpath_helper(phys_inf, dataset_shorthand, version):
+def find_best_epoch(ckpt_folder):
+    """
+    Find the highest epoch in the Test Tube file structure.
+    :param ckpt_folder: dir where the checpoints are being saved.
+    :return: Integer of the highest epoch reached by the checkpoints.
+    """
+    ckpt_files = os.listdir(ckpt_folder)  # list of strings
+    # Files should have following format:
+    #
+    # e.g Vortex-FEE-phys_inf-epoch-00-Train-Loss-N_mag_mean-12501.01.ckpt
+    # which is generated using the following format:
+    # f"{dataset_shorthand}-{phys_inf}-epoch-{epoch_name}-{monitor_str}-{monitor_name}"
+    # Extract the Train-Loss-N_mag_mean- value from the string
+    pattern = r".*-(\d+\.\d+)\.ckpt"
+    best_loss = None
+    best_loss_file = None
+    for filename in ckpt_files:
+        match = re.search(pattern, filename)
+        if match:
+            if best_loss is None or float(match.group(1)) < best_loss:
+                best_loss = float(match.group(1))
+                best_loss_file = filename
+    if best_loss_file is None:
+        raise ValueError("No checkpoint files found in {}".format(ckpt_folder))
+    elif best_loss == 0:
+        warnings.warn("All checkpoints have loss of 0. Returning last checkpoint")
+        return 'last.ckpt'
+    return best_loss_file
+
+def logpath_helper(phys_inf, dataset_shorthand, version, checkpoint_type='last'):
     if phys_inf:
         phys_inf = "phys_inf"
     else:
         phys_inf = "no_phys_inf"
     log_dir = f'./lightning_logs/{dataset_shorthand}-{phys_inf}/lightning_logs/version_{version}'
-    checkpoint_path = 'checkpoints/last.ckpt'
+    if checkpoint_type == 'last':
+        checkpoint_path = 'checkpoints/last.ckpt'
+    elif checkpoint_type == 'best':
+        checkpoint_path = find_best_epoch(os.path.join(log_dir, 'checkpoints'))
     checkpoint_path = os.path.join(log_dir, checkpoint_path)
     return log_dir, checkpoint_path
+
+
 
 def dataset_helper(dataset_shorthand):
     if dataset_shorthand == 'Vortex-default':
@@ -856,7 +892,7 @@ if __name__ == '__main__':
         # "early_stop_monitor": "Validation/Loss/N_mag_mean", # TODO: Should probably be validation if we are using validation
         "early_stop_monitor": "Train/Loss/N_mag_mean",
         "early_stop_min_delta": 10,
-        "early_stop_patience": 20, # TODO: Could be smaller for default dataset
+        "early_stop_patience": 200, # TODO: Could be smaller for default dataset
         "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
         "log_every_n_steps": 1,
         "n_vis_seq": 8, # Number of sequences to visualize during training
@@ -883,7 +919,9 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v12 fEE - removing grad clipping."
+        'notes' : ["v15 FEE - adding back in diff_d_mse, with changes for valid/invalid losses"
+                   "v13+ FEE - debugging Jacobain param contributions"
+                   "v12 fEE - removing grad clipping."
                    "v11 FEE - trying with changes to loss limits and eye added to covar matrix properly",
                    "v4 FEE - debugging large nll loss",
                    "v2 default - with end2end, no end2end uncertainty",
@@ -894,14 +932,14 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['train','eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 14; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 18; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
-    log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval)
+    log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
 
     dz = None
@@ -925,6 +963,7 @@ if __name__ == '__main__':
 
     if 'eval' in task:
         if dz is None:
+            # TODO: Consider loading best not last all of the time for evaluation
             dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=data_dir_eval, disable_logging=False) # Loading data_dir instead for debugging
         # dz.eval() # Turns off dropout and layer norm I think... # TODO: !!!!!!!!!!!!!!!!!!!!!!!!!!!!!Probably comment this back in!!!!!!!!!!!!
         # dz._build_trainer()
