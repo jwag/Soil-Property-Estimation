@@ -16,7 +16,7 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logva
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
                                         TransformMetadata, TransformMetadataWithVariances, CorrectDataset
-from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss, extract_FEE_params
+from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 from FEE import FEE
 import math
@@ -656,7 +656,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Create temporary datasets and dataloders to compute the mean and std of the data
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"])
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], metadata_transform=metadata_transform, data_transform=data_transform)
@@ -667,7 +667,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         ranges = FEERanges
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False))
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"])
             force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
@@ -677,7 +677,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         same_norm_keys_dict = build_same_norm_keys_dict()
 
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
+        normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
@@ -687,7 +687,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
                                 self.FEERegBounds, get_metadata_FEE_param_names(),
-                                self.hparams["unknown_FEE_params"], self.hparams["loss_type"], self.hparams["loss_weights"])
+                                self.hparams["unknown_FEE_params"], self.hparams["loss_type"], self.hparams["loss_weights"],
+                                self.hparams["pred_len"])
 
     def _build_trainer(self):
         # Try catch block to determine if the trainer is already defined
@@ -782,7 +783,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     num_workers=self.hparams.get("num_workers", 16))
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
-                        self.hparams['t_reduction'], self.hparams['d_model'], self.hparams['num_heads'],
+                        self.hparams['t_reduction'], self.hparams['pred_len'], self.hparams['d_model'], self.hparams['num_heads'],
                         self.hparams['num_layers'], self.hparams['dim_feedforward'],
                         dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
@@ -861,9 +862,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -933,6 +934,7 @@ if __name__ == '__main__':
         # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
+        'pred_len': 10,
         'physics_infused': True, # Enable physics infused model
         'add_end2end': False, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
@@ -942,7 +944,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v3 default - enabling en2end.",
+        'notes' : ["v7 FEE - Debugging metadata structure"
+                   "v3 default - enabling en2end.",
                    "v2 default - testing with different dataset and the losss changes",
                    "v6 FEE - Testing with new plot scaling, changes to phi and c ranges",
                    "v5 FEE - Changed loss limit on NLL to 10 down from 100.",
