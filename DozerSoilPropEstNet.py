@@ -1275,6 +1275,9 @@ class CuttingForceLoss(nn.Module):
         # misc_keys = set([key for key in mkeys if key in ['normalized', 'metadata_processed']])
         # mkeys = list(mkeys_1.union(logvar_keys).union(misc_keys))
         # Only need 'd' for as it is used when we are estimating diff_d
+        # WARNING: The metadata in truth_n and truth_un is only expanded and flattened for the parmeters in metadata_keys_to_expand
+        #          however, the other parameters are still in the metadata. So if you need to access them you will need to add them 
+        #          to the metadata_keys_to_expand
         truth_n = self.expand_and_flatten(truth_n, metadata_keys_to_expand=['d'])
         truth_un = self.expand_and_flatten(truth_un, metadata_keys_to_expand=['d'])
 
@@ -1285,15 +1288,11 @@ class CuttingForceLoss(nn.Module):
             # Compute the regularization loss for each FEE param
             # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
             reg_loss = {}
-
-            out_fee_params_n, out_fee_params_unc_n = extract_FEE_params(out_n['metadata'], self.metadata_FEE_param_names)
-            out_fee_params_un, out_fee_params_unc_un  = extract_FEE_params(out_un['metadata'], self.metadata_FEE_param_names)
-            truth_fee_params_n, truth_fee_params_unc_n = extract_FEE_params(truth_n['metadata'], self.metadata_FEE_param_names)
-            truth_fee_params_un, truth_fee_params_unc_un = extract_FEE_params(truth_un['metadata'], self.metadata_FEE_param_names)
-
-            for param in out_fee_params_n.keys():
+            for param in out_n['metadata'].keys():
+                if param not in self.unknown_FEE_params:
+                    continue
                 reg_loss_fn =  self.FEE_losses[param]
-                rl, v = reg_loss_fn.forward(out_fee_params_n[param])
+                rl, v = reg_loss_fn.forward(out_n['metadata'][param])
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
                 # Log the un-weighted loss to help debugging. (still normalized though)
@@ -1301,12 +1300,12 @@ class CuttingForceLoss(nn.Module):
                 reg_loss_sum += rl
                 if param == 'd':
                     # define d_un for the invalidation of the force loss later
-                    d_un = out_fee_params_un[param]
+                    d_un = out_un['metadata'][param]
                 # Add in d regularization if we are estimating diff_d
                 elif param == 'diff_d':
                     reg_loss_fn =  self.FEE_losses['d']
                     # Add in normalized space then normalize using d's normalization
-                    d_un = out_fee_params_un[param] + truth_fee_params_un['d']
+                    d_un = out_un['metadata'][param] + truth_un['metadata']['d']
                     d_n = self.normalize.apply_range_normalization_by_key(d_un, 'd')
                     rl, v = reg_loss_fn.forward(d_n)
                     if 'd' in self.invalidate_mse_params:
@@ -1316,33 +1315,33 @@ class CuttingForceLoss(nn.Module):
                     reg_loss_sum += rl
                     # Also add mse loss for d to keep it small
                     reg_loss_fn =  self.FEE_losses[param+'_mse']
-                    rl = reg_loss_fn.forward(out_fee_params_n[param])
+                    rl = reg_loss_fn.forward(out_n['metadata'][param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
                     reg_loss_sum += rl # Disabling to see if this is causing issues
                 elif param == 'c':
                     # Add in mae loss for c to keep it small
                     reg_loss_fn =  self.FEE_losses[param+'_mae']
-                    rl = reg_loss_fn.forward(out_fee_params_n[param])
+                    rl = reg_loss_fn.forward(out_n['metadata'][param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/c_mae'] = rl/reg_loss_fn.weight
                     # reg_loss_sum += rl # Disabling for testing
                 elif param == 'beta':
                     # Add in mse loss for beta to keep it small
                     reg_loss_fn =  self.FEE_losses[param + '_mae']
-                    rl = reg_loss_fn.forward(out_fee_params_n[param])
+                    rl = reg_loss_fn.forward(out_n['metadata'][param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
                     reg_loss['FEE/beta_mae'] = rl/reg_loss_fn.weight
                     # reg_loss_sum += rl # Disable for now as it is not helping
                 elif param == 'phi':
                     reg_loss_fn =  self.FEE_losses[param + '_mae']
-                    rl = reg_loss_fn.forward(out_fee_params_n[param])
+                    rl = reg_loss_fn.forward(out_n['metadata'][param])
                     reg_loss['FEE/phi_mae'] = rl/reg_loss_fn.weight
                     # reg_loss_sum += rl # Tune gain here to enable better debugging
 
             # if d_un is undefined then use the truth d but throw a warning
             if 'd' not in self.unknown_FEE_params and 'diff_d' not in self.unknown_FEE_params:
-                d_un = truth_fee_params_un['d']
+                d_un = truth_un['metadata']['d']
                 # Should be ok as we in this case we assume knowledge of d and want to not penalize the model for when the blade
                 # is not in the soil. Throw a warning just in case
                 warnings.warn('Neither d or diff_d is an unknown parameter, but d is being used for regularization.')

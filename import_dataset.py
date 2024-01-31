@@ -110,48 +110,109 @@ def unchunk_data(data):
     input_new = [{}]
     output_new = [{}]
 
+  
+    # These process fuctions are used to determine how to concatenate the data depending 
+    def process_input(inp, batch_idx):
+        # All the inputs are contiguous over samp_len (60) so we can just concatenate them
+        ret_inp = inp[batch_idx]
+        samp_type = 'multi'
+        return ret_inp, samp_type
+    
+    def process_output(out, batch_idx):
+        # All the outputs are contiguous over pred_len (10) so we can just concatenate them
+        if len(out.shape) >= 2: # This is a pred_len sequence
+            ret_out = out[batch_idx]
+            samp_type = 'multi'
+        else:
+            ret_out = torch.unsqueeze(out[batch_idx], dim=0)
+            samp_type = 'single'
+        return ret_out, samp_type
+
+    # For cleaning up the logic below
+    # Determines the type of sample and processes it accordingly
+    # so that it can be concatenated into the new sequence
+    def process_input_metadata(in_meta, batch_idx, pred_len=10):
+        if hasattr(in_meta, 'shape'):
+            if len(in_meta.shape) == 2: # This is a pred_len sequence
+                ret_meta = in_meta[batch_idx]
+                samp_type = 'multi'
+            else: # This is a single sample for the seq_len
+                ret_meta = torch.unsqueeze(in_meta[batch_idx], dim=0)
+                ret_meta = ret_meta.expand(pred_len)
+                samp_type = 'single_expanded_to_multi'
+        else: # This is a single sample for the seq_len, but not a tensor
+            ret_meta = in_meta[batch_idx]
+            samp_type = 'single_non_tensor'
+        return ret_meta, samp_type
+    
+    def process_output_metadata(out_meta, batch_idx, pred_len=10):
+        if hasattr(out_meta, 'shape'):
+            ret_meta = torch.unsqueeze(out_meta[batch_idx],dim=0)
+            # expand the single sample to the length of the prediction sequence
+            ret_meta = ret_meta.expand(pred_len)
+            samp_type = 'single_expanded_to_multi'
+        else:
+            ret_meta = out_meta[batch_idx]
+            samp_type = 'single_non_tensor'
+        return ret_meta, samp_type
+
     # For cleaning up the logic below
     # will insert a sample from input and output into the new sequence
     # Modifies input_new and output_new in place
     def add_sample(input, output, batch_idx):
-        add_seq_len = len(input[in_keys[0]][batch_idx])
+        seq_len = len(input[in_keys[0]][batch_idx]) # the length of data fed to the model
+        pred_len = len(output[out_keys[0]][batch_idx]) # Should be equal to pred_len
         if input_new[-1] == {}: # This is the first sample in the sequence
+            input_new[-1]['step'] = torch.arange(seq_len, dtype=torch.float32)
+            output_new[-1]['pred_step'] = torch.arange(seq_len - pred_len, seq_len, dtype=torch.float32)
+            # output_new[-1]['est_step'] = torch.tensor([seq_len-1], dtype=torch.float32)
             for key in in_keys:
-                input_new[-1][key] = input[key][batch_idx]
+                input_new[-1][key], _ = process_input(input[key], batch_idx)
             for key in out_keys:
-                output_new[-1][key] = torch.unsqueeze(output[key][batch_idx], dim=0)
-            output_new[-1]['step'] = torch.tensor([add_seq_len], dtype=torch.float32)
+                output_new[-1][key], _ = process_output(output[key], batch_idx)
             input_new[-1]['metadata'] = {}
             for key in in_metadata_keys:
-                inp = input['metadata'][key][batch_idx]
-                if key == 'chunk' or key =='FEE_params' or key == 'FEE_params_logvars':
-                    inp = torch.unsqueeze(inp,dim=0)
-                input_new[-1]['metadata'][key] = inp
+                input_new[-1]['metadata'][key], _ = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
             output_new[-1]['metadata'] = {}
             for key in out_metadata_keys:
-                out = output['metadata'][key][batch_idx]
-                if key == 'chunk' or key == 'FEE_params' or key == 'FEE_params_logvars':
-                    out = torch.unsqueeze(out,dim=0)
-                output_new[-1]['metadata'][key] = out
+                output_new[-1]['metadata'][key], _ = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
         else:
             for key in in_keys:
-                input_new[-1][key] = torch.cat((input_new[-1][key], input[key][batch_idx]))
+                # All the inputs should be contiguous so we can just concatenate them
+                inp, samp_type = process_input(input[key], batch_idx)
+                assert samp_type == 'multi', 'Input sample type is not multi. Only multi samples are supported currently'
+                input_new[-1][key] = torch.cat((input_new[-1][key], inp))
             for key in out_keys:
-                # Output format is (batch, features) not (batch, seq, features) so need to use unsqueeze before cat
-                output_new[-1][key] = torch.cat((output_new[-1][key], torch.unsqueeze(output[key][batch_idx], dim=0)))
-            output_new[-1]['step'] = torch.cat((output_new[-1]['step'], torch.unsqueeze(output_new[-1]['step'][-1],dim=0)+add_seq_len))
-            input_new[-1]['metadata']['chunk'] = torch.cat((input_new[-1]['metadata']['chunk'], torch.unsqueeze(input['metadata']['chunk'][batch_idx],dim=0)))
-            if 'FEE_params' in in_metadata_keys:
-                input_new[-1]['metadata']['FEE_params'] = torch.cat((input_new[-1]['metadata']['FEE_params'], torch.unsqueeze(input['metadata']['FEE_params'][batch_idx],dim=0)))
-            if 'FEE_params' in out_metadata_keys:
-                output_new[-1]['metadata']['FEE_params'] = torch.cat((output_new[-1]['metadata']['FEE_params'], torch.unsqueeze(output['metadata']['FEE_params'][batch_idx],dim=0)))
-            if 'FEE_params_logvars' in in_metadata_keys:
-                input_new[-1]['metadata']['FEE_params_logvars'] = torch.cat((input_new[-1]['metadata']['FEE_params_logvars'], torch.unsqueeze(input['metadata']['FEE_params_logvars'][batch_idx],dim=0)))
-            if 'FEE_params_logvars' in out_metadata_keys:
-                output_new[-1]['metadata']['FEE_params_logvars'] = torch.cat((output_new[-1]['metadata']['FEE_params_logvars'], torch.unsqueeze(output['metadata']['FEE_params_logvars'][batch_idx],dim=0)))
-            if input['metadata']['normalized'][batch_idx] != input_new[-1]['metadata']['normalized']:
+                # Output format is (batch, features)
+                outp, samp_type = process_output(output[key], batch_idx)
+                assert samp_type == 'multi', 'Output sample type is not multi. Only multi samples are supported currently'
+                output_new[-1][key] = torch.cat((output_new[-1][key], outp))
+
+            last_step = output_new[-1]['pred_step'][-1]
+            first_step = last_step + 1
+            start_step =  first_step + seq_len - pred_len
+            end_step = first_step + seq_len
+            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(first_step, end_step, dtype=torch.float32)))
+            output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(start_step,end_step, dtype=torch.float32)))
+            # output_new[-1]['est_step'] = torch.cat((output_new[-1]['est_step'], torch.unsqueeze(output_new[-1]['est_step'][-1],dim=0)+seq_len))
+
+            # Add a for loop through the metadata params identifying which is seq_len and which is pred_len adn then concatenating them appropriately
+            for key in in_metadata_keys:
+                inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
+                if samp_type in ['multi', 'single_expanded_to_multi']:
+                    input_new[-1]['metadata'][key] = torch.cat((input_new[-1]['metadata'][key], inp))
+                else:
+                    assert inp == input_new[-1]['metadata'][key], 'single_non_tensor input metadata value changed within sequence'
+            for key in out_metadata_keys:
+                outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
+                if samp_type in ['multi', 'single_expanded_to_multi']:
+                    output_new[-1]['metadata'][key] = torch.cat((output_new[-1]['metadata'][key], outp))
+                else:
+                    assert outp == output_new[-1]['metadata'][key], 'single_non_tensor output metadata value changed within sequence'
+            
+            if torch.any(input_new[-1]['metadata']['normalized'] != input_new[-1]['metadata']['normalized'][0]):
                 raise ValueError('Inconsistent normalization within input data chunks')
-            if output['metadata']['normalized'][batch_idx] != output_new[-1]['metadata']['normalized']:
+            if torch.any(output_new[-1]['metadata']['normalized'] != output_new[-1]['metadata']['normalized'][0]):
                 raise ValueError('Inconsistent normalization within output data chunks')
             
         # TODO: Also give output chunk here. Maybe need to add this in the pack function and in the concatenation above

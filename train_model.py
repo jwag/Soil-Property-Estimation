@@ -56,14 +56,15 @@ def plot_prediction(input, output, seq):
     f_pred_fee = output['cuttingForce_FEE'].detach().cpu()
     if 'cuttingForce_FEE_covar' in output.keys():
         f_pred_fee_covar = output['cuttingForce_FEE_covar'].detach().cpu()
-    f_pred_step = output['step'].detach().cpu()
+    f_step = input['step'].detach().cpu()
+    f_pred_step = output['pred_step'].detach().cpu()
     # s = input['surchargeForce']
     # simFEE = input['FEEForce']
     f_fig = plt.figure()
     f_ax = f_fig.gca()
     ## Actual Force
-    f_ax.plot(f[:,0]/f_x_max*100,'-r', label='$F_x$')
-    f_ax.plot(f[:,1]/f_z_max*100,'-b', label='$F_z$')
+    f_ax.plot(f_step, f[:,0]/f_x_max*100,'-r', label='$F_x$')
+    f_ax.plot(f_step, f[:,1]/f_z_max*100,'-b', label='$F_z$')
     ## Predicted Force
     # Full Force
     f_ax.plot(f_pred_step, f_pred[:,0]/f_x_max*100, '.-r', label='$\hat{F}_x$')
@@ -107,21 +108,24 @@ def plot_prediction(input, output, seq):
     # f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.legend()
     f_ax.set_ylabel('Estimated Forces (% of $F_{max}$)')
-    plt.suptitle("Actual vs Predicted Forces - Sequence: {}, Soil: {}, $I_d$={:0.2f}".format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
+    rd = input['metadata']['relative_density']
+    assert torch.all(rd == rd[0]), "Relative density is not constant for sequence {}".format(seq)
+    plt.suptitle("Actual vs Predicted Forces - Sequence: {}, Soil: {}, $I_d$={:0.2f}".format(seq, input['metadata']['soil_type'], rd[0]))
     f_fig.set_size_inches(8, 6)
     return f_fig
 
 def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params, add_uncertainty, FEERanges):
-    # params = input['metadata']['FEE_params'].detach().cpu() # Already renormalized
-    # est_params = output['metadata']['FEE_params'].detach().cpu()
-    params, params_unc = extract_FEE_params(input['metadata'], metadata_FEE_param_names)
-    est_params, est_params_unc = extract_FEE_params(output['metadata'], metadata_FEE_param_names)
-    pred_step = output['step'].detach().cpu()
 
+    params = input['metadata']
+    est_params = output['metadata']
+    step = input['step'].detach().cpu()
+    pred_step = output['pred_step'].detach().cpu()
     # Create figure with subplot for each parameter
     fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
-    fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], input['metadata']['relative_density']))
-    for i, param_name in enumerate(est_params.keys()):
+    rd = input['metadata']['relative_density']
+    assert torch.all(rd == rd[0]), "Relative density is not constant for sequence {}".format(seq)
+    fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], rd[0]))
+    for i, param_name in enumerate(unknown_FEE_params):
         if param_name != 'beta': # We don't have an actual ground truth beta
             if param_name == 'diff_d':
                 param = params['d']
@@ -139,15 +143,15 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
         axs[i].plot(pred_step, est_val, label='Estimated', color='b')
         if add_uncertainty:
             # Let d_logvar be used for variance if diff_d uncertainty isn't being estimated
-            if param_name == 'diff_d' and not('diff_d_logvar' in est_params_unc.keys()):
+            if param_name == 'diff_d' and not('diff_d_logvar' in est_params.keys()):
                 unc_param_name = 'd_logvar'
             else:
                 unc_param_name = param_name+'_logvar'
-            if unc_param_name in est_params_unc.keys():
-                val_std = logvar_to_std(est_params_unc[unc_param_name])
+            if unc_param_name in est_params.keys():
+                val_std = logvar_to_std(est_params[unc_param_name])
                 color = 'b' # use same color if we are estimating uncertainty
             else:
-                val_std = logvar_to_std(params_unc[unc_param_name])
+                val_std = logvar_to_std(params[unc_param_name])
                 # use purple if we are not estimating uncertainty
                 color = 'tab:purple'
             val_std = val_std.detach().cpu()
@@ -368,11 +372,11 @@ def generate_plots(pl_module, log_data, seqs):
     fee_figs = {} # Will be empty of fee is not enabled
     for seq in seqs:
         # renormalize the data
-        if log_data['input'][seq]['metadata']['normalized']:
+        if torch.all(log_data['input'][seq]['metadata']['normalized']):
             input = pl_module.inverse_data_transform(log_data['input'][seq])
         else:
             input = log_data['input'][seq]
-        if log_data['output'][seq]['metadata']['normalized']:
+        if torch.all(log_data['output'][seq]['metadata']['normalized']):
             output = pl_module.inverse_normalize_transform(log_data['output'][seq])
         else:
             output = log_data['output'][seq]
@@ -944,7 +948,7 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v7 FEE - Debugging metadata structure"
+        'notes' : ["v7 FEE - Debugging changes to multi-step prediction",
                    "v3 default - enabling en2end.",
                    "v2 default - testing with different dataset and the losss changes",
                    "v6 FEE - Testing with new plot scaling, changes to phi and c ranges",
