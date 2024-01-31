@@ -877,7 +877,7 @@ if __name__ == '__main__':
                     'beta_mae_reg': 1.0, # Not Used
                     'phi_mae_reg': 0.01, # Not Used
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
-                    'dN_gamma_beta_mae_reg': 0.2,
+                    'dN_gamma_beta_mae_reg': 0.4,
                     'N_c_mae_reg': 0.1, # Not Used
                     'end2end_mae_reg': 0.03,
                     'end2endxz_mae_reg': [1.0, 0.2],
@@ -948,7 +948,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v7 FEE - Debugging changes to multi-step prediction",
+        'notes' : ["v8 FEE - Increasing dN_gamma_beta_mae_reg to 0.4. end plot still broken",
+                   "v7 FEE - Debugging changes to multi-step prediction",
                    "v3 default - enabling en2end.",
                    "v2 default - testing with different dataset and the losss changes",
                    "v6 FEE - Testing with new plot scaling, changes to phi and c ranges",
@@ -959,10 +960,10 @@ if __name__ == '__main__':
                    "v0 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 5; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 7; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)

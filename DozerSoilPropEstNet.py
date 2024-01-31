@@ -226,40 +226,6 @@ class TSTransformerEncoderClassiregressor(nn.Module):
 
         return output
 
-# TODO: These should both be member functions that are at a convenient locaiton...
-def extract_FEE_params(metadata, metadata_FEE_param_names):
-    # TODO: Modify this so that known and unknown params can be passed in so that a full set of params can be returned
-    # also calculate angsum, delta_leq_phi, and dN_gamma_beta possibly
-    params = {}
-    params_unc = {}
-    partial_fee_key = 'FEE_params_partial'
-    partial_fee_logvar_key = 'FEE_params_logvars_partial'
-    if partial_fee_key in metadata:
-        FEE_params_partial = metadata[partial_fee_key]
-        if len(FEE_params_partial.shape) == 1:
-            FEE_params_partial = FEE_params_partial.unsqueeze(0)
-        for i, param_ind in enumerate(FEE_params_partial[0]):
-            if torch.any(param_ind != FEE_params_partial[:,i]):
-                        raise Exception('Inconsistent Partial FEE Param ordering in batch')
-            param = metadata_FEE_param_names[param_ind]
-            params[param] = metadata['FEE_params'][:,i]
-    else:
-        for i, param in enumerate(metadata_FEE_param_names):
-            params[param] = metadata['FEE_params'][:,i]
-    if partial_fee_logvar_key in metadata:
-        FEE_params_logvars_partial = metadata[partial_fee_logvar_key]
-        if len(FEE_params_logvars_partial.shape) == 1:
-            FEE_params_logvars_partial = FEE_params_logvars_partial.unsqueeze(0)
-        for i, param_ind in enumerate(FEE_params_logvars_partial[0]):
-            if torch.any(param_ind != FEE_params_logvars_partial[:,i]):
-                        raise Exception('Inconsistent Partial FEE Param Logvar ordering in batch')
-            param = metadata_FEE_param_names[param_ind]
-            params_unc[param+'_logvar'] = metadata['FEE_params_logvars'][:,i]
-    else:
-        for i, param in enumerate(metadata_FEE_param_names):
-            params_unc[param+'_logvar'] = metadata['FEE_params_logvars'][:,i]
-    return params, params_unc
-
 def clone_dict(dict):
     new_dict = {}
     for key in dict.keys():

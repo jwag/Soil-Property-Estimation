@@ -93,6 +93,18 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_f
 
     return train_dataset, val_dataset, test_dataset, full_dataset
 
+def extract_FEE_params(metadata, FEE_param_names, is_logvar=False):
+    # Extract the FEE parameters from the metadata and organize them into a dictionary
+    # This is used for plotting the FEE parameters vs relative density
+    # is_logvar: If true, then '_logvar' is appended to the parameter name and the logvars are returned
+    FEE_params = {}
+    for param_name in FEE_param_names:
+        if is_logvar:
+            param_name = param_name + '_logvar'
+        if param_name in metadata:
+            FEE_params[param_name] = metadata[param_name]
+    return FEE_params
+
 # Combine data together that was originally part of the same sequence
 # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
 # although this is not strictly necessary
@@ -268,7 +280,7 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
     if 'phi' in FEE_params_keys or 'delta' in FEE_params_keys:
         FEE_params_clipped['delta_leq_phi'] = FEE_params_clipped['phi'] - FEE_params_clipped['delta']
         additional_FEE_params_keys.append('delta_leq_phi')
-    if 'diff_d' in FEE_params_keys or 'd' in FEE_params_keys:
+    if 'diff_d' in FEE_params_keys:
         FEE_params_clipped['d'] = FEE_params_clipped['d'] + FEE_params_clipped['diff_d']
         additional_FEE_params_keys.append('d')
     # Note that we are using the FEEClipBounds not the FEERegBounds here meanning that d is 
@@ -276,7 +288,7 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
     # we don't want the plotting to show the FEE parameters for only valid model configurations
 
     # only clipping based on the FEE parameters we are estimating
-    full_FEE_params_keys = FEE_params_keys + additional_FEE_params_keys
+    full_FEE_params_keys = list(set(FEE_params_keys + additional_FEE_params_keys))
     # full_FEE_params_keys = list(FEE_params_clipped.keys())
     valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
     for param in full_FEE_params_keys:
@@ -321,20 +333,23 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
     vx_FEE_params_dict = {}
     for seq in range(len(preds['input'])):
         # renormalize the data
-        if preds['input'][seq]['metadata']['normalized']:
+        if torch.any(preds['input'][seq]['metadata']['normalized']):
             input = dz.inverse_data_transform(preds['input'][seq])
         else:
             input = preds['input'][seq]
-        if preds['output'][seq]['metadata']['normalized']:
+        if torch.any(preds['output'][seq]['metadata']['normalized']):
             output = dz.inverse_normalize_transform(preds['output'][seq])
         else:
             output = preds['output'][seq]
 
         soil_key = input['metadata']['soil_type']
         # print("Soil type: {}".format(soil_key))
-        rd = input['metadata']['relative_density'].unsqueeze(0)
-        FEE_params_vx, FEE_params_unc_vx = extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
-        FEE_params_pred, FEE_params_unc_pred = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names)
+        # Assuming that all the samples in the sequence have the same rd (should be enforced by chunk_data)
+        rd = input['metadata']['relative_density'][0].unsqueeze(0)
+        FEE_params_vx =  extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
+        # FEE_params_unc_vx = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names, is_logvar=True)
+        FEE_params_pred = extract_FEE_params(output['metadata'], dz.hparams['unknown_FEE_params'])
+        # FEE_params_unc_pred = extract_FEE_params(output['metadata'],  dz.hparams['unknown_FEE_params'], is_logvar=True)
         # Add in end2end force if it is enabled
         if dz.hparams['add_end2end']:
             end2end = output['end2end'].detach().cpu()
@@ -349,7 +364,6 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
         if param_limit_violation_behavior == 'remove':
             for param in FEE_params_vx.keys():
                 FEE_params_vx[param] = FEE_params_vx[param][valid]
-        pred_step = output['step'].detach().cpu()
         if soil_key not in est_FEE_params_dict:
             est_FEE_params_dict[soil_key] = {}
             vx_FEE_params_dict[soil_key] = {}
