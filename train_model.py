@@ -689,9 +689,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
-        return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.normalize_transform, self.inverse_data_transform,
-                                self.FEERegBounds, get_metadata_FEE_param_names(),
-                                self.hparams["unknown_FEE_params"], self.hparams["loss_type"], self.hparams["loss_weights"],
+        return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.hparams['add_uncertainty'],
+                                self.normalize_transform, self.inverse_data_transform, self.FEERegBounds, get_metadata_FEE_param_names(),
+                                self.hparams["unknown_FEE_params"], self.hparams['unknown_FEE_params_logvars'], self.hparams["loss_type"], self.hparams["loss_weights"],
                                 self.hparams["pred_len"])
 
     def _build_trainer(self):
@@ -886,6 +886,8 @@ if __name__ == '__main__':
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
                     'F_mag_nll_loss': 0.5, # Will need tuned
+                    'Sigma_F_fee_contrib_mae_reg': 0.1,
+                    'Sigma_F_fee_contribxz_mae_reg': [[1.0, 0.5], [0.5, 1.0]] # May want to change this (even weight for xx, zz, xz) (0.5 for xz and zx due to averaging)
                     }
 
     hparams = hparams = {
@@ -945,10 +947,12 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'beta', 'phi', 'delta', 'diff_d'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'diff_d'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v8 FEE - Increasing dN_gamma_beta_mae_reg to 0.4. end plot still broken",
+        'notes' : ["v10 FEE - Removing beta from uncertainty estimation"
+                   "v9 FEE - Debugging adding logvar regularization to the loss"
+                   "v8 FEE - Increasing dN_gamma_beta_mae_reg to 0.4. end plot still broken",
                    "v7 FEE - Debugging changes to multi-step prediction",
                    "v3 default - enabling en2end.",
                    "v2 default - testing with different dataset and the losss changes",
@@ -960,7 +964,7 @@ if __name__ == '__main__':
                    "v0 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train','eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 7; d_eval = 0.2

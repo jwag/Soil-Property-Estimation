@@ -808,6 +808,15 @@ def build_force_covar_ranges(std, physics_infused=False):
     force_covar_ranges = {'cuttingForce_covar' : range}
     if physics_infused:
         force_covar_ranges['cuttingForce_FEE_covar'] = range
+        # Add in ranges for the Sigma_Fxx_fee_contrib, Sigma_Fzz_fee_contrib, Sigma_Fxz_fee_contrib
+        # These are the contributions to the force covariance from the FEE parameters
+        # We will assume that these are 100% of the force covariance for simplicty
+        J_keys = get_metadata_FEE_param_names()
+        del J_keys[J_keys.index('diff_d')] # diff_d is not used in the FEE model itself
+        n_el = len(J_keys)
+        # Add a dimension for the number of elements after the first dimension
+        # should be (min/max, J element, 2x2cov) = (2, n_el, 2, 2)
+        force_covar_ranges['Sigma_F_fee_contrib'] = range.unsqueeze(dim=1).expand(-1,n_el,-1,-1).clone() # Clone to avoid in place modification possibly used in normalization
 
     return force_covar_ranges
 

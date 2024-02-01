@@ -691,9 +691,12 @@ class DozerSoilPropEstNet(nn.Module):
                 Jx = J[:,0,:]
                 Jz = J[:,1,:]
                 FEE_params_vars = FEE_params_logvars.exp() # Reverse the log to get the variances
-                Sigma_Fxx = torch.linalg.vecdot(pow(Jx, 2), FEE_params_vars, dim=1)
-                Sigma_Fzz = torch.linalg.vecdot(pow(Jz, 2), FEE_params_vars, dim=1)
-                Sigma_Fxz = torch.linalg.vecdot(Jx * Jz, FEE_params_vars, dim=1)
+                Sigma_Fxx_fee_contrib = pow(Jx, 2)*FEE_params_vars
+                Sigma_Fxx = torch.sum(Sigma_Fxx_fee_contrib, dim=1)
+                Sigma_Fzz_fee_contrib = pow(Jz, 2)*FEE_params_vars
+                Sigma_Fzz = torch.sum(Sigma_Fzz_fee_contrib, dim=1)
+                Sigma_Fxz_fee_contrib = Jx * Jz * FEE_params_vars
+                Sigma_Fxz = torch.sum(Sigma_Fxz_fee_contrib, dim=1)
                 # If the determinant is negative then the matrix is not positive definite
                 # This can happen due to numerical errors I think...
                 # We will just add a small value to the diagonal to make sure it is positive definite
@@ -702,6 +705,11 @@ class DozerSoilPropEstNet(nn.Module):
                 Sigma_F_FEE[:,1,1] += Sigma_Fzz
                 Sigma_F_FEE[:,0,1] += Sigma_Fxz
                 Sigma_F_FEE[:,1,0] += Sigma_Fxz
+                Sigma_F_fee_contrib = torch.zeros(batch_sz*self.pred_len, len(J_keys), self.dim_out, self.dim_out, device=inp_device)
+                Sigma_F_fee_contrib[:,:,0,0] = Sigma_Fxx_fee_contrib
+                Sigma_F_fee_contrib[:,:,1,1] = Sigma_Fzz_fee_contrib
+                Sigma_F_fee_contrib[:,:,0,1] = Sigma_Fxz_fee_contrib
+                Sigma_F_fee_contrib[:,:,1,0] = Sigma_Fxz_fee_contrib
                 # if torch.any(torch.linalg.det(Sigma_F_FEE) < 0):
                 #     print('WARNING: Sigma_F_FEE is not positive definite. Adding small value to diagonal to make it positive definite.')
 
@@ -727,6 +735,7 @@ class DozerSoilPropEstNet(nn.Module):
                 # end2end_covar is already in estimates_n so we don't need to add it here
                 # It is actually normalized, and uses a slightly different naming convention
                 f_dict_un['cuttingForce_covar'] = Sigma_F
+                f_dict_un['Sigma_F_fee_contrib'] = Sigma_F_fee_contrib
                 f_dict_un['J'] = J # NOTE: This is not normalized and the below call to normalize will not normalize it
             f_dict_un['N_gamma_beta'] = N_gamma_beta
             f_dict_un['dN_gamma_beta'] = dN_gamma_beta
@@ -809,7 +818,15 @@ class DozerSoilPropEstNet(nn.Module):
             if key == 'metadata': # Ignoring metadata for now
                 continue
             shp = preds[key].shape
-            if len(shp) == 3: # Force Covariance matrix or Jacobians
+            if len(shp) == 4: # Jacobian FEE contirbution
+                assert shp[0] % self.pred_len == 0, 'First dimension of tensor must be divisible by pred_len'
+                batch_sz = shp[0] // self.pred_len
+                preds_reshaped = torch.zeros(batch_sz, self.pred_len, shp[1], shp[2], shp[3], device=preds[key].device)
+                for i in range(batch_sz):
+                    for j in range(self.pred_len):
+                        preds_reshaped[i,j] = preds[key][i*self.pred_len + j]
+                preds[key] = preds_reshaped
+            elif len(shp) == 3: # Force Covariance matrix or Jacobians
                 # ensure that shp[0] is divisible by pred_len
                 assert shp[0] % self.pred_len == 0, 'First dimension of tensor must be divisible by pred_len'
                 batch_sz = shp[0] // self.pred_len
@@ -1008,7 +1025,7 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
             if self.xz_weight.device != out.device:
                 self.xz_weight = self.xz_weight.to(out.device)
             # get mean of all the dimensions
-            out = torch.mean(out * self.xz_weight, dim=[0,1])
+            out = torch.mean(out * self.xz_weight)
         return out
     
     # Overload the forward function to include a y argument for a subtraction argument MAE(x-y)
@@ -1078,10 +1095,11 @@ class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
 # Could use torchmetrics library, but it seems less flexible without the reduction='none' option
 class CuttingForceLoss(nn.Module):
     # TODO: Make loss configurable here with params
-    def __init__(self, physics_infused, add_end2end, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params, loss_type, loss_weights, pred_len):
+    def __init__(self, physics_infused, add_end2end, add_uncertainty, normalize_fn, inverse_normalize_fn, FEE_bounds, metadata_FEE_param_names, unknown_FEE_params, unknown_FEE_params_logvars, loss_type, loss_weights, pred_len):
         super(CuttingForceLoss, self).__init__()
         self.physics_infused = physics_infused
         self.add_end2end = add_end2end
+        self.add_uncertainty = add_uncertainty
         self.normalize = normalize_fn
         self.inverse_normalize = inverse_normalize_fn
         self.l1_loss = nn.L1Loss(reduction='none')
@@ -1113,6 +1131,7 @@ class CuttingForceLoss(nn.Module):
             self.FEE_bounds_un = FEE_bounds
             self.metadata_FEE_param_names = metadata_FEE_param_names
             self.unknown_FEE_params = unknown_FEE_params
+            self.unknown_FEE_params_logvars = unknown_FEE_params_logvars
             # These are the parameters for which we want to invalidate the MSE Loss if their bounds are voilated
             # This is because if these bounds are violated then that means that we are approaching a singularity of the FEE model
             # and this singularity will break gradient descent.
@@ -1212,6 +1231,23 @@ class CuttingForceLoss(nn.Module):
             setpoint_un = 10.0 # Could try switching this to 0 and making the weight negative and putting a max on it
             setpoint_n = self.normalize.apply_range_normalization_by_key(setpoint_un, param)
             self.FEE_losses[param + '_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
+
+            # Add loss for FEE contributions to the covariance matrix
+            param = 'Sigma_F_fee_contrib'
+            weight = loss_weights['Sigma_F_fee_contrib_mae_reg']
+            xz_weight = loss_weights['Sigma_F_fee_contribxz_mae_reg']
+            self.FEE_losses[param + '_mae'] = MAE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
+            self.J_keys = self.metadata_FEE_param_names.copy()
+            del self.J_keys[self.J_keys.index('diff_d')] # Remove diff_d from the list of keys as J and Sigma_F_fee_contrib don't have diff_d, just d
+            unknown_FEE_params_logvars_copy = unknown_FEE_params_logvars.copy()
+            # If we are estimating diff_d then replace the logvar of d with the logvar of diff_d
+            if 'diff_d' in unknown_FEE_params_logvars:
+                unknown_FEE_params_logvars_copy[unknown_FEE_params_logvars.index('diff_d')] = 'd'
+            self.sig_contrib_inds = []
+            for key in self.J_keys:
+                if key in unknown_FEE_params_logvars_copy:
+                    self.sig_contrib_inds.append(self.J_keys.index(key))
+            assert len(self.sig_contrib_inds) != 0, 'No unknown FEE params found in J_keys'
 
             if self.add_end2end:
                 # Add loss for end2end
@@ -1379,19 +1415,46 @@ class CuttingForceLoss(nn.Module):
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
                 reg_loss_sum += rl
 
+            valid_fee = torch.logical_and(valid, d_valid)
+            if self.add_end2end:
+                # If we do have end2end then we want the end2end force to account for the entire force when the blade is not in the soil
+                # Therefore we want to compute the MAE loss for the end2end force when d is invalid and when the FEE params are invalid
+                invalid = ~valid_fee
+            else:
+                # If we don't have end2end then we don't want to penalize the model when the blade is above the soil
+                # because this indicates that we are not able to estimate FEE parameters at this point.
+                # i.e. even if we knew the correct soil parameters we wouldn't be able to generate the correct force because d<=0
+                invalid = ~valid
+            
+            valid_frac = torch.mean(valid.float())
+            metrics['FEE/valid_frac'] = valid_frac
+            d_valid_frac = torch.mean(d_valid.float())
+            metrics['FEE/d_valid_frac'] = d_valid_frac
+            
+            # Add the FEE contributions to the covariance matrix regularization loss
+            if self.add_uncertainty:
+                param = 'Sigma_F_fee_contrib'
+                reg_loss_fn =  self.FEE_losses[param+'_mae']
+                sig_contrib = out_n[param][:,self.sig_contrib_inds].to(valid_fee.device)
+                sig_contrib_mean = torch.mean(sig_contrib, dim=1, keepdim=True).expand(-1, sig_contrib.shape[1],-1,-1)
+                # TODO: Possibly modify this to not penalize when any of the sig_contrib are 0 because J[param] is 0
+                rl = reg_loss_fn.forward_valid_subtraction(sig_contrib, sig_contrib_mean , valid_fee)
+                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss_sum += rl
+            
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
-
-        valid_fee = torch.logical_and(valid, d_valid)
-        if self.add_end2end:
-            # If we do have end2end then we want the end2end force to account for the entire force when the blade is not in the soil
-            # Therefore we want to compute the MAE loss for the end2end force when d is invalid and when the FEE params are invalid
-            invalid = ~valid_fee
-        else:
-            # If we don't have end2end then we don't want to penalize the model when the blade is above the soil
-            # because this indicates that we are not able to estimate FEE parameters at this point.
-            # i.e. even if we knew the correct soil parameters we wouldn't be able to generate the correct force because d<=0
+            
+        else: # Not physics infused
+            valid_fee = valid
             invalid = ~valid
+        
+        invalid_frac = torch.mean(invalid.float())
+        metrics['FEE/invalid_frac'] = invalid_frac
+        valid_fee_frac = torch.mean(valid_fee.float())
+        metrics['FEE/valid_fee_frac'] = valid_fee_frac
+
+        
         # Compute the loss for the cutting force
         param = 'F_loss' + '_' + self.loss_type
         F_loss_fn = self.FEE_losses[param]
@@ -1421,17 +1484,6 @@ class CuttingForceLoss(nn.Module):
         metrics['FEE/weighted_F_mse'] = F_loss_mse/F_loss_fn.weight
         F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], invalid)
         metrics['FEE/weighted_F_mse_invalid'] = F_loss_mse_invalid/F_loss_fn.weight
-
-        valid_frac = torch.mean(valid.float())
-        metrics['FEE/valid_frac'] = valid_frac
-        d_valid_frac = torch.mean(d_valid.float())
-        metrics['FEE/d_valid_frac'] = d_valid_frac
-        invalid_frac = torch.mean(invalid.float())
-        metrics['FEE/invalid_frac'] = invalid_frac
-        valid_fee_frac = torch.mean(valid_fee.float())
-        metrics['FEE/valid_fee_frac'] = valid_fee_frac
-        
-
         
         # Return loss and metrics separately. Loss is what should be used for backprop
         # Need to combine valid and invalid losses to get the total loss, but
