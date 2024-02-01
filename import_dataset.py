@@ -688,21 +688,14 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['dN_gamma_beta'] = [-10, 10] # Somewhat arbitrary, but comes from graphing dN_gamma_beta
     FEERanges['N_c'] = [1, 10] # Somewhat arbitrary, but comes from graphing N_c
 
-    # Make a dict entry for the combined FEE_params vector to make normalizaion transform cleaner
-    key = 'metadata*FEE_params'
-    FEERanges[key] = np.zeros((2, len(metadata_FEE_param_names)))
-    for i, param_name in enumerate(metadata_FEE_param_names): # Has the same order as metadata_FEE_param_names
-        FEERanges[key][:,i] = FEERanges[param_name]
-
-    # Make a dict entry for the combined FEE_params_uncertainty vector to make normalizaion transform cleaner
-    key = 'metadata*FEE_params_logvars'
-    FEERanges[key] = np.zeros((2, len(metadata_FEE_param_names)))
     # Use FEERanges for determining a reasonable normalization range for the FEE_param uncertainties
     # This is used for the loss function
     # These will have the same keys as FEERanges, but with _logvar appended
-    for i, param_name in enumerate(metadata_FEE_param_names): # Has the same order as metadata_FEE_param_names
-        FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.05, max_range_scale=1.0, method='uniform')
-        FEERanges[key][:,i] = FEERanges[param_name+'_logvar']
+    for param_name in metadata_FEE_param_names: # Has the same order as metadata_FEE_param_names
+        FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.3, max_range_scale=1.0, method='uniform')
+        # Also add regularization bounds for the logvars
+        FEERegBounds[param_name+'_logvar'] = FEERanges[param_name+'_logvar'].copy()
+
 
     # Convert to tensors
     # for key in FEEClipBounds.keys():
@@ -865,8 +858,8 @@ class TransformMetadata(object):
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle'])
 
         # A portion of these params from the metadata will be overwritten by the network estimates
-        metadata['phi'] = metadata['soil_internal_friction_angle']
-        metadata['c'] = metadata['soil_cohesion']
+        metadata['phi'] = metadata['soil_internal_friction_angle'].astype(np.float32)
+        metadata['c'] = metadata['soil_cohesion'].astype(np.float32)
         metadata['gamma'] = metadata['soil_moist_unit_weight']
         metadata['delta'] = metadata['soil_tool_friction_angle']
         metadata['c_a'] = metadata['soil_tool_adhesion']
@@ -1023,7 +1016,7 @@ class NormalizeDozerSoil(object):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp)
+            samp = torch.tensor(samp, dtype=torch.float32)
         if samp.device.type != mean.device.type:
             mean = mean.to(samp.device)
             std = std.to(samp.device)
@@ -1035,7 +1028,7 @@ class NormalizeDozerSoil(object):
     # Normalize the FEE Params to be within the range [-1,1] instead of mean and std from dataset
     def apply_range_normalization(self, samp, v_range, scale=1.0):
         if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp)
+            samp = torch.tensor(samp, dtype=torch.float32)
         if samp.device.type != v_range.device.type:
             v_range = v_range.to(samp.device)
         Vrange = v_range*scale # Don't modify the original range
@@ -1121,7 +1114,7 @@ class InverseNormalize(object):
         # This is a bit hacky as prior to training the model the validation sample passed in are on the CPU
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp)
+            samp = torch.tensor(samp, dtype=torch.float32)
         if samp.device.type != mean.device.type:
             mean = mean.to(samp.device)
             std = std.to(samp.device)
@@ -1135,7 +1128,7 @@ class InverseNormalize(object):
     # Inverse Normalize the FEE Params using ranges instead of mean and std from dataset
     def apply_inverse_range_normalization(self, samp, v_range, scale=1.0):
         if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp)
+            samp = torch.tensor(samp, dtype=torch.float32)
         if samp.device.type != v_range.device.type:
             v_range = v_range.to(samp.device)
         Vrange = v_range*scale

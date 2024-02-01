@@ -1193,7 +1193,10 @@ class CuttingForceLoss(nn.Module):
                     setpoint_n = self.normalize.apply_range_normalization_by_key(setpoint_un, param)
                     self.FEE_losses[param+'_mae'] = MAE_reg(setpoint=setpoint_n, weight=weight)
             
-
+            for param in self.unknown_FEE_params_logvars:
+                param = param + '_logvar'
+                range_reg_weight = loss_weights['fee_param_logvar_range_reg']
+                self.FEE_losses[param] = ReLU_bound(self.FEE_bounds_n[param][0], self.FEE_bounds_n[param][1], weight=range_reg_weight)
             # Add regularization for delta being smaller and phi
             if 'phi' in self.unknown_FEE_params or 'delta' in self.unknown_FEE_params:
                 param = 'delta_leq_phi'
@@ -1291,7 +1294,11 @@ class CuttingForceLoss(nn.Module):
             # TODO: May not need metadata_FEE_param_names if we know that the order of the unkown_FEE_params is the same as the partial FEE params
             reg_loss = {}
             for param in out_n['metadata'].keys():
-                if param not in self.unknown_FEE_params:
+                if 'logvar' in param:
+                    unk_logvar_params = [p+'_logvar' for p in self.unknown_FEE_params]
+                    if param not in unk_logvar_params:
+                        continue
+                elif param not in self.unknown_FEE_params:
                     continue
                 reg_loss_fn =  self.FEE_losses[param]
                 rl, v = reg_loss_fn.forward(out_n['metadata'][param])
@@ -1440,7 +1447,7 @@ class CuttingForceLoss(nn.Module):
                 # TODO: Possibly modify this to not penalize when any of the sig_contrib are 0 because J[param] is 0
                 rl = reg_loss_fn.forward_valid_subtraction(sig_contrib, sig_contrib_mean , valid_fee)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-                reg_loss_sum += rl
+                # reg_loss_sum += rl
             
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)

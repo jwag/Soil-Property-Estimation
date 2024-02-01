@@ -114,18 +114,20 @@ def plot_prediction(input, output, seq):
     f_fig.set_size_inches(8, 6)
     return f_fig
 
-def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_params, add_uncertainty, FEERanges):
+def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_logvars, add_uncertainty, FEERanges):
 
     params = input['metadata']
     est_params = output['metadata']
     step = input['step'].detach().cpu()
     pred_step = output['pred_step'].detach().cpu()
     # Create figure with subplot for each parameter
-    fig, axs = plt.subplots(len(unknown_FEE_params), 1, sharex=True)
+    fee_params_to_plot = list(set(unknown_FEE_params).union(set(unknown_FEE_params_logvars)))
+    fig, axs = plt.subplots(len(fee_params_to_plot), 1, sharex=True)
     rd = input['metadata']['relative_density']
     assert torch.all(rd == rd[0]), "Relative density is not constant for sequence {}".format(seq)
     fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], rd[0]))
-    for i, param_name in enumerate(unknown_FEE_params):
+    for i, param_name in enumerate(fee_params_to_plot):
+        
         if param_name != 'beta': # We don't have an actual ground truth beta
             if param_name == 'diff_d':
                 param = params['d']
@@ -133,15 +135,22 @@ def plot_FEE_params(input, output, seq, metadata_FEE_param_names, unknown_FEE_pa
                 param = params[param_name]
             param = param.detach().cpu()
             axs[i].plot(pred_step, param, label='Psuedo-Truth', color='g')
-        if param_name == 'diff_d':
-            est_val = est_params[param_name] + params['d']
-            ylabel = 'd'
-        else:
-            est_val = est_params[param_name]
-            ylabel = param_name
-        est_val = est_val.detach().cpu()
-        axs[i].plot(pred_step, est_val, label='Estimated', color='b')
+        if param_name in unknown_FEE_params: # Only plot the estimated value if it is an unknown parameter
+            if param_name == 'diff_d':
+                est_val = est_params[param_name] + params['d']
+                ylabel = 'd'
+            else:
+                est_val = est_params[param_name]
+                ylabel = param_name
+            est_val = est_val.detach().cpu()
+            axs[i].plot(pred_step, est_val, label='Estimated', color='b')
         if add_uncertainty:
+            if param_name not in unknown_FEE_params:
+                # Need to use the true value of the parameter to center the uncertaity on
+                if param_name == 'diff_d':
+                    raise ValueError("diff_d should be in unknown_FEE_params if in unknown_FEE_params_logvars")
+                est_val = params[param_name].detach().cpu()
+                ylabel = param_name
             # Let d_logvar be used for variance if diff_d uncertainty isn't being estimated
             if param_name == 'diff_d' and not('diff_d_logvar' in est_params.keys()):
                 unc_param_name = 'd_logvar'
@@ -386,7 +395,7 @@ def generate_plots(pl_module, log_data, seqs):
         # ...log a Matplotlib Figure showing the model's predictions on a
         # random mini-batch
         if pl_module.hparams['physics_infused']:
-            fig = plot_FEE_params(input, output, seq, pl_module.model.metadata_FEE_param_names, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['add_uncertainty'], pl_module.FEERanges)
+            fig = plot_FEE_params(input, output, seq, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['unknown_FEE_params_logvars'], pl_module.hparams['add_uncertainty'], pl_module.FEERanges)
             fee_figs[seq] = fig
     return force_figs, fee_figs
 
@@ -872,12 +881,13 @@ if __name__ == '__main__':
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
+                    'fee_param_logvar_range_reg': 0.1,
                     'diff_d_mse_reg': 0.05,
                     'c_mae_reg': 0.03, # Not Used
                     'beta_mae_reg': 1.0, # Not Used
                     'phi_mae_reg': 0.01, # Not Used
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
-                    'dN_gamma_beta_mae_reg': 0.4,
+                    'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
                     'end2end_mae_reg': 0.03,
                     'end2endxz_mae_reg': [1.0, 0.2],
@@ -940,18 +950,25 @@ if __name__ == '__main__':
         # 'feat_keys': ['cuttingForce'],
         'sample_len': 60,
         't_reduction': 6,
-        'pred_len': 10,
+        'pred_len': 30,
         'physics_infused': True, # Enable physics infused model
         'add_end2end': False, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'beta', 'phi', 'delta', 'diff_d'],
+        'unknown_FEE_params': ['beta', 'phi', 'delta'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'diff_d'], # Just testing right now
+        'unknown_FEE_params_logvars': ['phi', 'delta', 'd'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v10 FEE - Removing beta from uncertainty estimation"
-                   "v9 FEE - Debugging adding logvar regularization to the loss"
+        'notes' : ["v17 FEE - See what happens if we know c but not phi. Trying to see if this would allow better phi est.",
+                   "v16 FEE - Increasing the pred_len to see if this helps with param identification",
+                   "v15 FEE - Trying disabling diff_d est and adding d logvar est",
+                   "v14 FEE - Moving dN_gamma_beta_mae_reg back to 0.2.",
+                   "v13 FEE - Additionally making logvar reg weight much smaller.",
+                   "v12 FEE - Disabling contribution uncertainty regularization to try logvar range reg only.",
+                   "v11 FEE - Debugging adding logvar range regularization",
+                   "v10 FEE - Removing beta from uncertainty estimation",
+                   "v9 FEE - Debugging adding logvar regularization to the loss",
                    "v8 FEE - Increasing dN_gamma_beta_mae_reg to 0.4. end plot still broken",
                    "v7 FEE - Debugging changes to multi-step prediction",
                    "v3 default - enabling en2end.",
