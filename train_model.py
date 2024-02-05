@@ -218,6 +218,8 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
         param_names = list(est_FEE_params_dict[soil_key].keys())
         del param_names[param_names.index('relative_density')]
         fig, axs = plt.subplots(len(param_names), 1)
+        if len(param_names) == 1:
+            axs = [axs]
         for i, param_name in enumerate(param_names):
             est_vals_stats, rd_stats = compute_FEE_param_stats(est_FEE_params_dict, soil_key, param_name)
 
@@ -271,8 +273,10 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         del est_param_names[est_param_names.index('relative_density')]
         del vx_param_names[vx_param_names.index('relative_density')]
         # Remove beta from the list of params as we want the FEE to find it using optimization of N_gamma
-        del est_param_names[est_param_names.index('beta')]
-        del vx_param_names[vx_param_names.index('beta')]
+        if 'beta' in est_param_names:
+            del est_param_names[est_param_names.index('beta')]
+        if 'beta' in vx_param_names:
+            del vx_param_names[vx_param_names.index('beta')]
 
         est_stats = {}
         vx_stats = {}
@@ -834,6 +838,8 @@ def find_best_epoch(ckpt_folder):
                 best_loss = float(match.group(1))
                 best_loss_file = filename
     if best_loss_file is None:
+        if 'last.ckpt' in ckpt_files:
+            return 'last.ckpt'
         raise ValueError("No checkpoint files found in {}".format(ckpt_folder))
     elif best_loss == 0:
         warnings.warn("All checkpoints have loss of 0. Returning last checkpoint")
@@ -875,9 +881,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+    dataset_shorthand = 'Vortex-default-thin'
     data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -896,8 +902,9 @@ if __name__ == '__main__':
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
                     'F_mag_nll_loss': 0.5, # Will need tuned
+                    'Fxz_nll_loss': [1.0, 0.5], # Will need tuned
                     'Sigma_F_fee_contrib_mae_reg': 0.1,
-                    'Sigma_F_fee_contribxz_mae_reg': [[1.0, 0.5], [0.5, 1.0]] # May want to change this (even weight for xx, zz, xz) (0.5 for xz and zx due to averaging)
+                    'Sigma_F_fee_contribxz_mae_reg': [[1.0, 0.25], [0.25, 0.5]] # May want to change this (even weight for xx, zz, xz) (0.5 for xz and zx due to averaging)
                     }
 
     hparams = hparams = {
@@ -955,12 +962,32 @@ if __name__ == '__main__':
         'add_end2end': False, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['beta', 'phi', 'delta'],
+        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['phi', 'delta', 'd'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v17 FEE - See what happens if we know c but not phi. Trying to see if this would allow better phi est.",
+        'notes' : ["V4 default - testing with current config tuned for fee dataset"
+                   "v36 FEE - adding back diff_d but no unc est"
+                   "v35 FEE - adding delta unc est back in."
+                   "v34 FEE - adding back in beta, but disabling beta unc est. "
+                   "v33 fee - removing delta from unc est.to try and get phi and c unc to be larger given delta is more easily estimable from the fx vs fz -could train for longer to see what happens",
+                   "v32 fEE - changed z  and xz weight for fee contrib",
+                   "v31 FEE - fixing beta and diff_d=0",
+                   "v30 FEE - Trying with everything est. again. adding back Sigma_F_fee_contrib reg",
+                   "v29 FEE - Trying with fixed beta, but including phi and c",
+                   "v28 fee - pulling delta",
+                   "v27 FEE - Testing with c and beta and phi  and delta again with beta_det fix",
+                   "v26 - testing with beta =.3",
+                   "v25 fEE - Trying with beta_det for force. Idea is beta should only change with dngamma...",
+                   "v24 fEE - It can est phi when that is all that is being est with a fixed beta, but does poorly for clay. Adding back in beta. "
+                   "v23 FEE - Trying with just phi to see if it is even possible to get correctly on its own",
+                   "v22 FEE - trying with even smaller beta .15",
+                   "v21 FEE - Trying without beta est. and setting val to .25. increasing z weight to .5.",
+                   "v20 FEE - asdsume delta is known and see if both c and phi can be estimated in that case that we are not caring as much about z force",
+                   "v19 FEE - Trying adding xz loss to nll and lowering z weight. forgot to add c back in",
+                   "v18 FEE - Trying adding xz loss to nll and lowering z weight",
+                   "v17 FEE - See what happens if we know c but not phi. Trying to see if this would allow better phi est.",
                    "v16 FEE - Increasing the pred_len to see if this helps with param identification",
                    "v15 FEE - Trying disabling diff_d est and adding d logvar est",
                    "v14 FEE - Moving dN_gamma_beta_mae_reg back to 0.2.",
@@ -981,10 +1008,10 @@ if __name__ == '__main__':
                    "v0 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train','eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 7; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 23; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)

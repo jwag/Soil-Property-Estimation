@@ -265,8 +265,8 @@ class FEE(nn.Module):
         # here
         super(FEE, self).__init__()
         self.unknown_FEE_params = unknown_FEE_params
-        if 'beta' not in self.unknown_FEE_params:
-            raise Exception('Beta is not a provided unknown parameter, but is required for the FEE model.')
+        # if 'beta' not in self.unknown_FEE_params:
+        #     raise Exception('Beta is not a provided unknown parameter, but is required for the FEE model.')
         if 'diff_d' in self.unknown_FEE_params and 'd' in self.unknown_FEE_params:
             raise Exception('Cannot have both diff_d and d as unknown parameters.')
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
@@ -358,7 +358,8 @@ class FEE(nn.Module):
         delta_prime = s*delta
         c_a_prime = s*c_a
 
-        angsum = delta_prime + rho + phi + beta # TODO: Possibly move to before clipping of individual params...
+        beta_det = beta.detach()
+        angsum = delta_prime + rho + phi + beta_det # TODO: Possibly move to before clipping of individual params...
         angsum_no_limits = angsum.clone()
         angsum_beta = delta_prime.detach() + rho.detach() + phi.detach() + beta # used for minimization of N_gamma wrt beta
 
@@ -377,7 +378,7 @@ class FEE(nn.Module):
         D = torch.sin(angsum) # Partial deominator to make the below code faster
         A = 1/D # Useful for derivative simplification
         # Weight of soil wedge coeficient
-        N_gamma = ( (cot(rho) + cot(beta)) * torch.sin(alpha + phi + beta) ) / (2 *  D )
+        N_gamma = ( (cot(rho) + cot(beta_det)) * torch.sin(alpha + phi + beta_det) ) / (2 *  D )
         # Also compute N_gamma where all gradients will only flow through beta.
         # This will enable minimization of N_gamma wrt Beta
         N_gamma_beta = ( (cot(rho.detach()) + cot(beta)) * torch.sin(alpha.detach() + phi.detach() + beta) ) / (2 *  torch.sin(angsum_beta) )
@@ -389,11 +390,11 @@ class FEE(nn.Module):
         # Quotient Rule
         dN_gamma_beta = (dngb_num*ngb_den - ngb_num*dngb_den) / ngb_den.pow(2)
         # Surcharge force coeficient
-        N_Q = ( torch.sin(alpha + phi + beta)) / ( D )
+        N_Q = ( torch.sin(alpha + phi + beta_det)) / ( D )
         # Cohesive/Normal forces?
-        N_c = ( torch.cos(phi) ) / ( torch.sin(beta) * D )
+        N_c = ( torch.cos(phi) ) / ( torch.sin(beta_det) * D )
         # Adhesive force coeficient
-        N_a = ( - torch.cos(rho + phi + beta)) / ( torch.sin(rho) * D )
+        N_a = ( - torch.cos(rho + phi + beta_det)) / ( torch.sin(rho) * D )
 
         # Surcharge contribution factor
         s_q = 0.5 # TODO: Make this a parameter of the model
@@ -430,7 +431,7 @@ class FEE(nn.Module):
         fxz_ = torch.stack((torch.cos(ang), torch.sin(ang)), dim=1)
         F_ = torch.unsqueeze(F,dim=1)*fxz_
         
-        J = FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, vz, C1, N_gamma, N_c, N_Q, N_a, fxz_, delta_prime, c_a_prime, s, angsum, D, A, F)
+        J = FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta_det, w, Q, s_q, vx, vz, C1, N_gamma, N_c, N_Q, N_a, fxz_, delta_prime, c_a_prime, s, angsum, D, A, F)
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
         return F_, N_gamma_beta, dN_gamma_beta, N_c, angsum_no_limits, delta_leq_phi, J # TODO: Consider returning params here instead of directly from transformer and include limits...
 
@@ -1043,22 +1044,26 @@ class MAE_reg_invalidate_xzweight(MAE_reg):
 
 # Multivariate Gaussian Negative Log Likelihood loss ( for Maximum Likelihood Estimation)
 class MVGaussianNLLLoss(nn.Module):
-    def __init__(self, weight, scale=1000, loss_limit=1e1):
+    def __init__(self, weight, xz_weight, scale=1000, loss_limit=1e1):
         """
         Initializes the MVGaussianNLLLoss module.
 
         Args:
             weight (float): The weight to multiply the loss by.
+            xz_weight (float): The weight to multiply the x and z dimensions of the loss by.
             scale (float, optional): The scaling factor for computing NLL in different units (e.g kN instead of N)
                                      to improve numerical accuracy. Defaults to 1000.
             loss_limit (float, optional): The maximum value for the loss to avoid numerical issues. Defaults to 1e2.
         """
         self.weight = weight
+        self.xz_weight = torch.tensor(xz_weight)
         self.scale = scale
         self.loss_limit = loss_limit
     
     def forward(self, mean, covar, target, no_mean=False):
-        F_cent = (target - mean)/self.scale # row vector
+        if self.xz_weight.device != mean.device:
+            self.xz_weight = self.xz_weight.to(mean.device)
+        F_cent = (target - mean)* self.xz_weight/self.scale # row vector
         F_cent = torch.unsqueeze(F_cent, dim=1)
         F_cent_t = torch.transpose(F_cent, 1, 2) # column vector
         covar_copy = covar.clone()/self.scale**2 # Make a copy of the covariance matrix and scale it to avoid numerical issues
@@ -1079,8 +1084,8 @@ class MVGaussianNLLLoss(nn.Module):
         return out
     
 class MVGaussianNLLLoss_invalidate(MVGaussianNLLLoss):
-    def __init__(self, weight, scale=1000, loss_limit=1e1):
-        super(MVGaussianNLLLoss_invalidate, self).__init__(weight, scale, loss_limit)
+    def __init__(self, weight, xz_weight, scale=1000, loss_limit=1e1):
+        super(MVGaussianNLLLoss_invalidate, self).__init__(weight, xz_weight, scale, loss_limit)
     
     def forward_valid(self, mean, covar, target, valid, no_mean=False):
         valid_frac = torch.mean(valid.float())
@@ -1120,7 +1125,8 @@ class CuttingForceLoss(nn.Module):
         self.FEE_losses['F_loss_mse'] = MSE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
         # Negative Log Likelihood loss (Maximum Likelihood Estimation)
         weight = loss_weights['F_mag_nll_loss']
-        self.FEE_losses['F_loss_nll'] = MVGaussianNLLLoss_invalidate(weight=weight)
+        xz_weight = loss_weights['Fxz_nll_loss']
+        self.FEE_losses['F_loss_nll'] = MVGaussianNLLLoss_invalidate(weight=weight, xz_weight=xz_weight)
         if self.loss_type not in ['mae', 'mse', 'nll']:
             raise Exception('Invalid loss type: ' + self.loss_type)
 
@@ -1447,7 +1453,7 @@ class CuttingForceLoss(nn.Module):
                 # TODO: Possibly modify this to not penalize when any of the sig_contrib are 0 because J[param] is 0
                 rl = reg_loss_fn.forward_valid_subtraction(sig_contrib, sig_contrib_mean , valid_fee)
                 reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-                # reg_loss_sum += rl
+                reg_loss_sum += rl
             
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)

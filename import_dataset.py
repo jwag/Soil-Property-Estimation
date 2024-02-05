@@ -879,7 +879,7 @@ class TransformMetadata(object):
         # TODO: In future dataset with variable terrain height this will need to be modified for
         #       variable rho and alpha
         metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-        metadata['beta'] = np.NAN
+        metadata['beta'] = 0.3 # Debuggging
         metadata['diff_d'] = 0.0
         metadata['vx'] = data['velocity'][-self.pred_len:,0]
         metadata['vz'] = data['velocity'][-self.pred_len:,2]
