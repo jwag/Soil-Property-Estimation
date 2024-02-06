@@ -962,12 +962,16 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
+        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d', 'gamma'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'gamma'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v9 default - decreasing diff_d range and increase diff_d mse weight",
+        'notes' : ["v11 default - adding reg limits on gamma"
+                   "v10 default - trying with gamma"
+                   "v38 fee - adding gamma"
+                   "v37 fee - trying on fee dataset now"
+                   "v9 default - decreasing diff_d range and increase diff_d mse weight",
                    "v8 default - removing diff_d from unknown FEE params",
                    "v7 default - increasing end2end loss weight to 0.1. Trying to get end2end to be much smaller",
                    "v6 default - adding end2end.",
@@ -1009,8 +1013,8 @@ if __name__ == '__main__':
                    "v5 FEE - Changed loss limit on NLL to 10 down from 100.",
                    "v4 FEE - Accounting for validaiton/invalidation better. added back in diff_d_mse. "
                    "v3 FEE - New version. est diff_d unc, added grad clipping",
-                   "v1 FEE - Old version 92, no end2end with unc.",
-                   "v0 FEE - Old version 49 end2end, no uncertainty"]
+                   "v2 FEE - Old version 92, no end2end with unc.",
+                   "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
     task = ['train', 'eval'] # ['train', 'test', 'eval']

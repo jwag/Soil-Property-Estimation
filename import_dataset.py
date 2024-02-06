@@ -654,6 +654,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # We do want to regularize diff_d to stay small even though we don't want to clip it
     allowed_diff_d_ = 0.025 # 5 cm total
     FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
 
 
     # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params
@@ -669,7 +670,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # Changing to encourage c to be more within range of values of soil we are exploring
     FEERanges['c'] = [0.0, 12e3] # https://www.geotechdata.info/parameter/cohesion has some around 100 kPa, but Vortex max is 12 kPa..
     # FEERanges['c'] = [0.0, 5e3] # Debugging
-    FEERanges['gamma'] = [14e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, 
+    FEERanges['gamma'] = [10e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, lower limit lowered because vortex uses even smaller values
     FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/
     FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
     alpha_deg_maxmin = 10 # alpha is 0 for all of our tests, but normalizing to allow for 10 deg of variation
