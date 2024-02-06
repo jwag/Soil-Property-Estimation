@@ -967,7 +967,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["V4 default - testing with current config tuned for fee dataset"
+        'notes' : ["v5 default - changed some reg limits for delta and phi and c."
+                   "V4 default - testing with current config tuned for fee dataset"
                    "v36 FEE - adding back diff_d but no unc est"
                    "v35 FEE - adding delta unc est back in."
                    "v34 FEE - adding back in beta, but disabling beta unc est. "

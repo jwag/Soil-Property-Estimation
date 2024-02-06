@@ -635,7 +635,9 @@ def build_FEELimits( metadata_FEE_param_names):
     # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
     # as there are some cases where our blade actually goes above ground level. 
     FEERegBounds['d'][0] = None
-    FEERegBounds['c'][1] = 15e3 # 15 kPa DEbugging
+    FEERegBounds['c'][1] = 20e3 
+    FEERegBounds['phi'] = [15*torch.pi/180, 55*torch.pi/180]
+    FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
     # We do want to regularize diff_d to stay small even though we don't want to clip it
     allowed_diff_d_ = 0.05 # 10 cm
     FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
