@@ -456,8 +456,14 @@ def expand_and_flatten(Dict, pred_len, keys=None):
             # Flatten the tensor to be 1D
             Dict[key] = Dict[key].reshape(-1) # I think because of the reshape the above view doesn't matter as this copies the data
         else:
-            assert shp[1] == pred_len, 'Second dimension of tensor must be equal to pred_len'
-            Dict[key] = Dict[key].flatten(start_dim=0, end_dim=1) # Preserve the structure of the rest of the data
+            # Assume this means that we just need to flatten the tensor
+            if shp[1] == pred_len:
+                Dict[key] = Dict[key].flatten(start_dim=0, end_dim=1) # Preserve the structure of the rest of the data
+            elif len(shp) == 2: # otherwise lets keep all remaining dimensions, expanding the second dimension to pred_len, and then flattening that dimension
+                Dict[key] = Dict[key][:,None].expand(shp[0], pred_len, shp[1]).reshape(-1, shp[1])
+            else:
+                # Probably need to add support here for covariance matricies. e.g. for end2end uncertainty
+                raise ValueError('Cannot handle tensor of shape {}'.format(shp))
     return Dict
 
 class DozerSoilPropEstNet(nn.Module):
@@ -719,9 +725,14 @@ class DozerSoilPropEstNet(nn.Module):
 
             f_un = f_fee_un.clone()
             if self.add_end2end:
-                f_un += estimates_un['end2end']
+                end2end_expanded = {}
+                end2end_expanded['end2end'] = estimates_un['end2end']
                 if self.add_end2end_uncertainty:
-                    Sigma_F_end2end = estimates_un['end2end_covar']
+                    end2end_expanded['end2end_covar'] = estimates_un['end2end_covar']
+                end2end_expanded = expand_and_flatten(end2end_expanded, self.pred_len)
+                f_un += end2end_expanded['end2end']
+                if self.add_end2end_uncertainty:
+                    Sigma_F_end2end = end2end_expanded['end2end_covar']
                     # Assume that the end2end force is independent of the FEE force
                     # This is probably not true, but is a good approximation for now
                     # Assuming independence, we can just add the variances: https://en.wikipedia.org/wiki/Sum_of_normally_distributed_random_variables
@@ -743,11 +754,16 @@ class DozerSoilPropEstNet(nn.Module):
             f_dict_un['N_c'] = N_c
             f_dict_un['angsum'] = angsum
             f_dict_un['delta_leq_phi'] = delta_leq_phi
+            # THis is ugly, but works for now
+            # Use the expanded end2end forces to pass back pred_len long forces
+            if self.add_end2end:
+                f_dict_un.update(end2end_expanded)
             f_dict_n = self.normalize(f_dict_un)
             f_dict_n = self.refactor_FEE_preds_to_pred_len(f_dict_n)
 
             # estimates_n only have one value per sample (1 per pred_len) so they don't need refactored
-            f_dict_n.update(estimates_n)
+            f_dict_n['metadata'].update(estimates_n['metadata'])
+
 
         else:
             if self.add_uncertainty:
@@ -801,7 +817,6 @@ class DozerSoilPropEstNet(nn.Module):
         else:
             del combined_fee_params_dict['diff_d'] # Remove diff_d from the combined params to reduce confusion about if it has been added or not
         return combined_fee_params_dict
-    
 
     def expand_and_flatten_FEE_params(self, params, is_logvar=False):
         # Expand the tensor to be pred_len long for each batch if it is 1D

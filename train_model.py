@@ -888,14 +888,14 @@ if __name__ == '__main__':
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
-                    'diff_d_mse_reg': 0.05,
+                    'diff_d_mse_reg': 0.1,
                     'c_mae_reg': 0.03, # Not Used
                     'beta_mae_reg': 1.0, # Not Used
                     'phi_mae_reg': 0.01, # Not Used
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
-                    'end2end_mae_reg': 0.03,
+                    'end2end_mae_reg': 0.1,
                     'end2endxz_mae_reg': [1.0, 0.2],
                     'F_mag_mae_loss': 1.0,
                     'Fxz_mae_loss': [1.0, 0.2],
@@ -959,7 +959,7 @@ if __name__ == '__main__':
         't_reduction': 6,
         'pred_len': 30,
         'physics_infused': True, # Enable physics infused model
-        'add_end2end': False, # Add end2end/residual force
+        'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
@@ -967,11 +967,15 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v5 default - changed some reg limits for delta and phi and c."
-                   "V4 default - testing with current config tuned for fee dataset"
-                   "v36 FEE - adding back diff_d but no unc est"
-                   "v35 FEE - adding delta unc est back in."
-                   "v34 FEE - adding back in beta, but disabling beta unc est. "
+        'notes' : ["v9 default - decreasing diff_d range and increase diff_d mse weight",
+                   "v8 default - removing diff_d from unknown FEE params",
+                   "v7 default - increasing end2end loss weight to 0.1. Trying to get end2end to be much smaller",
+                   "v6 default - adding end2end.",
+                   "v5 default - changed some reg limits for delta and phi and c.",
+                   "V4 default - testing with current config tuned for fee dataset",
+                   "v36 FEE - adding back diff_d but no unc est",
+                   "v35 FEE - adding delta unc est back in.",
+                   "v34 FEE - adding back in beta, but disabling beta unc est. ",
                    "v33 fee - removing delta from unc est.to try and get phi and c unc to be larger given delta is more easily estimable from the fx vs fz -could train for longer to see what happens",
                    "v32 fEE - changed z  and xz weight for fee contrib",
                    "v31 FEE - fixing beta and diff_d=0",

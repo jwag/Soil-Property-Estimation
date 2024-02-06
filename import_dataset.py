@@ -139,6 +139,19 @@ def unchunk_data(data):
             ret_out = torch.unsqueeze(out[batch_idx], dim=0)
             samp_type = 'single'
         return ret_out, samp_type
+    
+    # def process_output(out, batch_idx, pred_len=10):
+    #     # All the outputs are contiguous over pred_len (10) so we can just concatenate them
+    #     if len(out.shape) == 2 and out.shape[1] != pred_len: # This is a multi dim single sample for the seq_len
+    #         ret_out = torch.unsqueeze(out[batch_idx], dim=0)
+    #         samp_type = 'single'
+    #     elif len(out.shape) >= 2: # This is a pred_len sequence
+    #         ret_out = out[batch_idx]
+    #         samp_type = 'multi'
+    #     else: # single dim single sample for the seq_len
+    #         ret_out = torch.unsqueeze(out[batch_idx], dim=0)
+    #         samp_type = 'single'
+    #     return ret_out, samp_type
 
     # For cleaning up the logic below
     # Determines the type of sample and processes it accordingly
@@ -639,7 +652,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERegBounds['phi'] = [15*torch.pi/180, 55*torch.pi/180]
     FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
     # We do want to regularize diff_d to stay small even though we don't want to clip it
-    allowed_diff_d_ = 0.05 # 10 cm
+    allowed_diff_d_ = 0.025 # 5 cm total
     FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
 
 
