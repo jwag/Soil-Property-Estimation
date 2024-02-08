@@ -319,8 +319,8 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
                 del est_params['end2endx']
                 del est_params['end2endz']
             # del vx_params['end2end']
-            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
-            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
+            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, s_q=0.5, minimizer='accurate')
+            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, s_q=0.5, minimizer='accurate')
             print("debug")
         
         # Sort the results by relative density to nice line plot
@@ -1017,12 +1017,12 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 23; d_eval = 0.2
+    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 38; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 18; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 11; d_eval = 0.1
     data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

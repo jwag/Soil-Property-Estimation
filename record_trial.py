@@ -16,8 +16,9 @@ if __name__== "__main__":
     mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/debugQ-record1-tanfix-FEEtuning'
-    TRIAL_NAME = 'debug_delta10deg-rd50-loam'
+    DIR_NAME = 'data/debug_vx_realisim24'
+    TRIAL_NAME = 'debug_sand_FEE_rd10_with_part_nomerge_delta_15_test1_sq0.0'
+    no_timestamp = True
     randomize_hm = False
     randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
@@ -26,9 +27,9 @@ if __name__== "__main__":
     randomize_z_start = False
     blade_x = None
     blade_vx = 0.0
-    soil_type = 'Loam'
-    init_rel_density = 50.0
-    particle_config = 'Disable'
+    soil_type = 'Sand'
+    init_rel_density = 10.0
+    particle_config = 'Disable Merging'
     FEE_compatible = True
     num_trials = 1
     H = 600
@@ -38,7 +39,10 @@ if __name__== "__main__":
         os.makedirs(DIR_NAME)
     for i in range (num_trials):
         # plt.ion()
-        timestr = time.strftime("%Y-%m-%d--%H%M.%S")
+        if no_timestamp:
+            timestr = ''
+        else:
+            timestr = time.strftime("%Y-%m-%d--%H%M.%S")
         filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
         options = dict(
             randomize_hm=randomize_hm,

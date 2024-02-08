@@ -222,7 +222,7 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, surchargeContributionFactor=1.0, dbeta=0.0, c1=10, min_vel=0.1):
+def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, min_vel=0.1):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -236,6 +236,7 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     alpha = 0.0
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
     w = metadata['tool_width']
+    window_len = max(window_len, 1)
 
     # print("Original Parameters:")
     # print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
@@ -257,7 +258,7 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     vx_test = 2.0
     vz_test = 0.0
     # Note that with velocity scaling, beta will not be optimal for the entire run.
-    _, beta, _, _ = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, vx_test, vz_test, min_force=True, minimizer='accurate')
+    _, beta, _, _ = FEE(phi, c, gamma, delta, c_a, d_test, alpha, rho, w, Q_test, s_q=s_q, vx=vx_test, vz=vz_test, c1=c1, min_force=True, minimizer='accurate')
     # beta = 23.0 * math.pi/180
     beta += dbeta
     print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
@@ -273,19 +274,20 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
         d += dd
         Q = data['surchargeForce'][i]
         Q += dQ
-        Q *= surchargeContributionFactor
 
         # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
         # This may cause issues because the blade is not terribly stiffly connected to the chassis
         if vel_scaling:
-            vx =data['velocity'][i,0]
-            vz =data['velocity'][i,2]
+            b = max(0, i-window_len+1)
+            e = i+1 # end is inclusive
+            vx = np.mean(data['velocity'][b:e,0])
+            vz = np.mean(data['velocity'][b:e,2])
         else:
             vx = 2.0
             vz = 0.0
         
         if d > 0:
-            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, vx, vz, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=s_q, vx=vx, vz=vz, c1=c1, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
@@ -313,7 +315,7 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
     f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')
-    f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force') # TODO: remove sign later after recording new data
+    f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
     f_ax.plot(F_FEE[:,0],'--r', label='FEE X Force')
     # f_ax.plot(F_react[:],'-g', label='Linear Reaction Force')
     f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force') # TODO: Figure out where to flip sign
@@ -323,9 +325,12 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     h1, l1 = f_ax.get_legend_handles_labels()
     h2, l2 = d_ax.get_legend_handles_labels()
     f_ax.legend(h1+h2, l1+l2, loc=2)
+    # Set fixed y limits
+    f_ax.set_ylim(-40000, 40000)
     plt.title("Recorded Forces vs. FEE Forces")
     # Change size of figure
     f_fig.set_size_inches(8, 6)
+
     # plt.show()
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
@@ -432,6 +437,7 @@ def plot_velocities(data):
     # action: [blade X velocity command, blade Z absolute position command, blade Z relative position command]
     vx_ax.plot(v[:,0],'-r', label='Chassis X Velocity')
     vx_ax.plot(a[:,0],'-.r', label='Chassis X Velocity Command')
+    vx_ax.plot(v[:,2],'-b', label='Blade Z Velocity')
     vx_ax.set_ylabel('X Velocity (m/s)')
 
     pz_ax.plot(p[:,2],'-g', label='Blade Z Position')
