@@ -5,6 +5,7 @@ from scipy.optimize import minimize_scalar
 from scipy.optimize import basinhopping
 import matplotlib.pyplot as plt
 import os
+import warnings
 
 def cot(r_angle):
     return 1/math.tan(r_angle)
@@ -222,7 +223,7 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=False, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, min_vel=0.1):
+def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False):
     data = np.load(fpath, allow_pickle=True)
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -237,6 +238,12 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     rho = (90-metadata['blade_angle_deg'])*math.pi/180
     w = metadata['tool_width']
     window_len = max(window_len, 1)
+    # Read s_q from metadata for new datasets
+    if not override_sq:
+        if 'surcharge_contribution_factor' in metadata:
+            s_q = metadata['surcharge_contribution_factor']
+        else:
+            warnings.warn("s_q not found in metadata, using override value {}".format(s_q))
 
     # print("Original Parameters:")
     # print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))

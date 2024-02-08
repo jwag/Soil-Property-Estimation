@@ -302,6 +302,7 @@ class FEE(nn.Module):
         beta = FEE_params_dict['beta'] # soil/blade angle
         w = FEE_params_dict['w'] # tool width
         Q = FEE_params_dict['Q'] # surcharge force NOT surcharge force per tool width
+        s_q = FEE_params_dict['s_q'] # surcharge contribution factor
         d = FEE_params_dict['d']  # tool penetration depth (diff_d has already been added)
         vx = FEE_params_dict['vx'] # Velocity in x direction (ideally of blade, but this is actually the chassis right now)
         vz = FEE_params_dict['vz'] # Velocity in z direction (of the blade)
@@ -334,6 +335,7 @@ class FEE(nn.Module):
         rho = torch.clamp(rho, min=self.FEE_bounds['rho'][0], max=self.FEE_bounds['rho'][1])
         w = torch.clamp(w, min=self.FEE_bounds['w'][0], max=self.FEE_bounds['w'][1])
         Q = torch.clamp(Q, min=self.FEE_bounds['Q'][0], max=self.FEE_bounds['Q'][1])
+        s_q = torch.clamp(s_q, min=self.FEE_bounds['s_q'][0], max=self.FEE_bounds['s_q'][1])
         # Not actually be clamping diff_d as it may be bigger than its bounds sometimes (see build_FEELimits())
         # Also doesn't matter here because diff_d is added to d before clamping and not used after that
         # diff_d = torch.clamp(diff_d, min=self.FEE_bounds['diff_d'][0], max=self.FEE_bounds['diff_d'][1])
@@ -395,9 +397,6 @@ class FEE(nn.Module):
         N_c = ( torch.cos(phi) ) / ( torch.sin(beta_det) * D )
         # Adhesive force coeficient
         N_a = ( - torch.cos(rho + phi + beta_det)) / ( torch.sin(rho) * D )
-
-        # Surcharge contribution factor
-        s_q = 0.5 # TODO: Make this a parameter of the model
 
         C_gamma = w * (gamma * d.pow(2) * N_gamma)
         C_c = w * (c * d * N_c)
@@ -691,6 +690,8 @@ class DozerSoilPropEstNet(nn.Module):
                 J_keys = self.metadata_FEE_param_names.copy()
                 # Remove diff_d from J_keys as we compute the jacobian wrt d not diff_d
                 J_keys.remove('diff_d')
+                # Also remove s_q as we don't currently estimate it or take its derivative
+                J_keys.remove('s_q')
                 J = torch.stack([J_dict[key] for key in J_keys], dim=2) # This will ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
 
                 # Compute the variance of the FEE force propogated from the variance of the FEE params
@@ -906,6 +907,7 @@ class DozerSoilPropEstNet(nn.Module):
         logvar_keys = self.metadata_FEE_param_names.copy() # This should ensure the apropriate order of the combined tensor
         # Remove diff_d from the logvars because we are computing the jacobian wrt d not diff_d
         logvar_keys.remove('diff_d')
+        logvar_keys.remove('s_q') # We don't currently estimate s_q or take its derivative
         FEE_params_logvars = None
         for key in logvar_keys:
             key = key + '_logvar'
@@ -1263,6 +1265,7 @@ class CuttingForceLoss(nn.Module):
             self.FEE_losses[param + '_mae'] = MAE_reg_invalidate_xzweight(weight=weight, xz_weight=xz_weight)
             self.J_keys = self.metadata_FEE_param_names.copy()
             del self.J_keys[self.J_keys.index('diff_d')] # Remove diff_d from the list of keys as J and Sigma_F_fee_contrib don't have diff_d, just d
+            del self.J_keys[self.J_keys.index('s_q')]
             unknown_FEE_params_logvars_copy = unknown_FEE_params_logvars.copy()
             # If we are estimating diff_d then replace the logvar of d with the logvar of diff_d
             if 'diff_d' in unknown_FEE_params_logvars:

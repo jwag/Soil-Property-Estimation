@@ -319,8 +319,9 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
                 del est_params['end2endx']
                 del est_params['end2endz']
             # del vx_params['end2end']
-            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, s_q=0.5, minimizer='accurate')
-            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, s_q=0.5, minimizer='accurate')
+            # SHould have s_q from metadata now
+            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
+            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
             print("debug")
         
         # Sort the results by relative density to nice line plot
@@ -673,7 +674,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Create temporary datasets and dataloders to compute the mean and std of the data
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"])
+        # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
         train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], metadata_transform=metadata_transform, data_transform=data_transform)
@@ -684,7 +686,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         ranges = FEERanges
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"])
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5))
             force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
@@ -867,24 +869,31 @@ def dataset_helper(dataset_shorthand):
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
         remove_gravity =  True
+        s_q_default = 0.5
     elif dataset_shorthand == 'Vortex-default-thin':
         data_dir = './data/record_dataset1-Vortex-default-thin-blade'
         correct_friction_angles =  False
         remove_gravity =  False
+        s_q_default = 0.5
     elif dataset_shorthand == 'Vortex-FEE':
         data_dir = './data/record_dataset2-FEE_compatible-Qfix'
         correct_friction_angles =  False
         remove_gravity =  False
+        s_q_default = 1.0 # although it shuoldn't matter because Q is zero
     else:
         raise ValueError('Invalid dataset shorthand')
-    return data_dir, correct_friction_angles, remove_gravity
+        data_dir = './data/record_' + dataset_shorthand
+        s_q_default = None # Should come from metadata
+        correct_friction_angles = False
+        remove_gravity = False
+    return data_dir, correct_friction_angles, remove_gravity, s_q_default
 
 if __name__ == '__main__':
     # TODO: Load this from file
     # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
     dataset_shorthand = 'Vortex-default-thin'
-    data_dir, correct_friction_angles, remove_gravity = dataset_helper(dataset_shorthand)
+    data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
@@ -912,6 +921,8 @@ if __name__ == '__main__':
         # Data Parameters
         "data_dir": data_dir,
         'correct_friction_angles': correct_friction_angles,
+        's_q_default': s_q_default,
+        'vel_filter_window': 5,
         'remove_gravity': remove_gravity,
         'dataset_shorthand': dataset_shorthand,
         'test_fraction': 0.1,
@@ -967,7 +978,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'gamma'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v11 default - adding reg limits on gamma"
+        'notes' : ["v12 debugggin vel filtering and addition of s_q"
+                   "v11 default - adding reg limits on gamma"
                    "v10 default - trying with gamma"
                    "v38 fee - adding gamma"
                    "v37 fee - trying on fee dataset now"
@@ -1017,13 +1029,13 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 38; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 11; d_eval = 0.1
-    data_dir_eval, _, _ = dataset_helper(dataset_shorthand_eval)
+    data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
 

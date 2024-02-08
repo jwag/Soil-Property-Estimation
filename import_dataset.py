@@ -10,7 +10,7 @@ import copy
 
 # Defining here because I'm not sure where else to put it
 metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
+                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz', 's_q']
 metadata_FEE_param_names.sort() # Sort the list so that it is always in the same order and sort can be used elsewhere
 
 # Useful for decoding the metadata tensor into the params in the FEE network
@@ -624,6 +624,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - rho_buffer_deg)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
     FEEClipBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEEClipBounds['Q'] = [0.0, None]
+    FEEClipBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
     FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     # beta_buffer_deg = 2
@@ -681,6 +682,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
+    FEERanges['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
     FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
     # The 2 degree buffer is arbitrary
     # beta_buffer_deg = 2
@@ -822,6 +824,7 @@ def build_force_covar_ranges(std, physics_infused=False):
         # We will assume that these are 100% of the force covariance for simplicty
         J_keys = get_metadata_FEE_param_names()
         del J_keys[J_keys.index('diff_d')] # diff_d is not used in the FEE model itself
+        del J_keys[J_keys.index('s_q')] 
         n_el = len(J_keys)
         # Add a dimension for the number of elements after the first dimension
         # should be (min/max, J element, 2x2cov) = (2, n_el, 2, 2)
@@ -836,7 +839,7 @@ class TransformMetadata(object):
         Compute soil tool angle from blade angle
     """
 
-    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10):
+    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         # self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
@@ -846,6 +849,10 @@ class TransformMetadata(object):
         # The length of time backwards from the end of the sample that will be included
         # in the metadata.
         self.pred_len = pred_len
+        # The length of the moving average window used to filter the velocity
+        self.vel_filter_window = vel_filter_window
+        # The default value for the surcharge contribution factor
+        self.s_q_default = s_q_default
 
     def assert_processed(self,metadata):
         key = 'metadata_processed'
@@ -872,6 +879,9 @@ class TransformMetadata(object):
             warnings.warn("Applying atan() to correct phi and delta, but this will result in poor values for larger angles.")
             metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle']) 
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle'])
+        
+        if 'surchage_contribution_factor' not in data:
+            data['surchage_contribution_factor'] = self.s_q_default
 
         # A portion of these params from the metadata will be overwritten by the network estimates
         metadata['phi'] = metadata['soil_internal_friction_angle'].astype(np.float32)
@@ -888,6 +898,7 @@ class TransformMetadata(object):
         metadata['w'] = metadata['tool_width']
         # Metadata params that are partially derived from the time series data
         metadata['Q'] = data['surchargeForce'][-self.pred_len:,0] #data['surchargeForce'][-1,0]
+        metadata['s_q'] = data['surchage_contribution_factor']
         soil_surface_height = metadata['cut_depth_offset']
         # if metadata['starting_position'][:,2] != 0:
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
@@ -897,16 +908,19 @@ class TransformMetadata(object):
         metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['beta'] = 0.3 # Debuggging
         metadata['diff_d'] = 0.0
-        metadata['vx'] = data['velocity'][-self.pred_len:,0]
-        metadata['vz'] = data['velocity'][-self.pred_len:,2]
+        # apply a simple moving average filter to the velocity to reduce noise
+        neg_start = self.pred_len+self.vel_filter_window-1
+        neg_start = min(neg_start, len(data['velocity']))
+        metadata['vx'] = np.convolve(data['velocity'][-(neg_start):,0], np.ones(self.vel_filter_window)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
+        metadata['vz'] = np.convolve(data['velocity'][-(neg_start):,2], np.ones(self.vel_filter_window)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
 
         return metadata
 
 class TransformMetadataWithVariances(TransformMetadata):
     """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
 
-    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10):
-        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len)
+    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5):
+        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default)
         self.metadata_std = metadata_std
         self.metadata_logvar = {}
         for key in metadata_std.keys():
