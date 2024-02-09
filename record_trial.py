@@ -17,7 +17,7 @@ if __name__== "__main__":
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data/debug_vx_realisim24'
-    TRIAL_NAME = 'debug_clay_newFEE_rd90'
+    TRIAL_NAME = 'debug_clay_newFEE_rd90_real'
     no_timestamp = True
     randomize_hm = False
     randomize_slope = False
@@ -28,7 +28,7 @@ if __name__== "__main__":
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Clay'
-    init_rel_density = 10.0
+    init_rel_density = 90.0
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1

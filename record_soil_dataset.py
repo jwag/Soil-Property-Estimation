@@ -176,7 +176,7 @@ if __name__== "__main__":
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/record_dataset1-Vortex-default-thin-blade'
+    DIR_NAME = 'data/record_FY24_FEE_Dataset'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
     TRIAL_NAME = 'test'
@@ -191,7 +191,7 @@ if __name__== "__main__":
     soil_type = 'Loam'
     init_rel_density = 50.0
     particle_config = 'Enable' # allowing merging!
-    FEE_compatible = False
+    FEE_compatible = True
     N = 60 * 10 # 10 seconds
 
     # Define parameter ranges
