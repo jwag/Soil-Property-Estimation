@@ -31,7 +31,7 @@ import re
 f_x_max = 30000.0
 f_z_max = 20000.0
 f_mag_max = math.sqrt(f_x_max**2+f_z_max**2)
-latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\rho$', "alpha": '$\alpha$', "w": '$w$', "diff_d": "$\Delta d$", "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
+latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\\rho$', "alpha": '$\\alpha$', "w": '$w$', "diff_d": "$\Delta d$", "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
 # Function x**(1/2)
 def sqrt_forward(x):
     return x**(1/2)
