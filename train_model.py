@@ -880,6 +880,11 @@ def dataset_helper(dataset_shorthand):
         correct_friction_angles =  False
         remove_gravity =  False
         s_q_default = 1.0 # although it shuoldn't matter because Q is zero
+    elif dataset_shorthand == 'FEE-FY24':
+        data_dir = './data/record_FY24_FEE_Dataset'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = None # Should come from metadata
     else:
         raise ValueError('Invalid dataset shorthand')
         data_dir = './data/record_' + dataset_shorthand
@@ -892,7 +897,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
+    dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -973,16 +979,22 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d', 'gamma'],
+        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d', 'Q'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'gamma'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'Q'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v12 debugggin vel filtering and addition of s_q"
-                   "v11 default - adding reg limits on gamma"
-                   "v10 default - trying with gamma"
-                   "v38 fee - adding gamma"
-                   "v37 fee - trying on fee dataset now"
+        'notes' : ["v2 FY24-FEE - adding Q. I haven't tried this before.",
+                   "v1 FY24-FEE - removing gamma. - Didn't actually improve phi est at all so we can put it back if we want.",
+                   "v0 FY24-FEE - first test with new fee dataset",
+                   "v15 - Changing ranges for rho (not clipping just scaling)",
+                   "v14 - Adding alpha",
+                   "v13 - Adding rho.",
+                   "v12 debugggin vel filtering and addition of s_q",
+                   "v11 default - adding reg limits on gamma",
+                   "v10 default - trying with gamma",
+                   "v38 fee - adding gamma",
+                   "v37 fee - trying on fee dataset now",
                    "v9 default - decreasing diff_d range and increase diff_d mse weight",
                    "v8 default - removing diff_d from unknown FEE params",
                    "v7 default - increasing end2end loss weight to 0.1. Trying to get end2end to be much smaller",

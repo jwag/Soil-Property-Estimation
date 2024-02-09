@@ -677,9 +677,12 @@ def build_FEELimits( metadata_FEE_param_names):
     alpha_deg_maxmin = 10 # alpha is 0 for all of our tests, but normalizing to allow for 10 deg of variation
     FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
-    rho_buffer_deg = 2
-    # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
-    FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
+    # rho_buffer_deg = 2
+    # # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
+    # FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
+    # Changing range so that it will plot better. Regularization and clipping still allow larger values though
+    rho_deg_maxmin = 40
+    FEERanges['rho'] = [-rho_deg_maxmin*torch.pi/180, rho_deg_maxmin*torch.pi/180]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     FEERanges['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
@@ -880,12 +883,12 @@ class TransformMetadata(object):
             metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle']) 
             metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle'])
         
-        if 'surchage_contribution_factor' not in data:
-            data['surchage_contribution_factor'] = self.s_q_default
+        if 'surcharge_contribution_factor' not in metadata:
+            metadata['surcharge_contribution_factor'] = self.s_q_default
 
         # A portion of these params from the metadata will be overwritten by the network estimates
-        metadata['phi'] = metadata['soil_internal_friction_angle'].astype(np.float32)
-        metadata['c'] = metadata['soil_cohesion'].astype(np.float32)
+        metadata['phi'] = np.float32(metadata['soil_internal_friction_angle'])
+        metadata['c'] = np.float32(metadata['soil_cohesion'])
         metadata['gamma'] = metadata['soil_moist_unit_weight']
         metadata['delta'] = metadata['soil_tool_friction_angle']
         metadata['c_a'] = metadata['soil_tool_adhesion']
@@ -898,7 +901,7 @@ class TransformMetadata(object):
         metadata['w'] = metadata['tool_width']
         # Metadata params that are partially derived from the time series data
         metadata['Q'] = data['surchargeForce'][-self.pred_len:,0] #data['surchargeForce'][-1,0]
-        metadata['s_q'] = data['surchage_contribution_factor']
+        metadata['s_q'] = metadata['surcharge_contribution_factor']
         soil_surface_height = metadata['cut_depth_offset']
         # if metadata['starting_position'][:,2] != 0:
         #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
