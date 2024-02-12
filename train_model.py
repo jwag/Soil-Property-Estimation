@@ -897,8 +897,8 @@ if __name__ == '__main__':
     # TODO: Load this from file
     # dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
-    dataset_shorthand = 'FEE-FY24'
+    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -910,7 +910,8 @@ if __name__ == '__main__':
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
-                    'end2end_mae_reg': 0.1,
+                    # 'end2end_mae_reg': 0.1, # used for nll loss
+                    'end2end_mae_reg': 0.03, # used for mae loss or mae-nll loss
                     'end2endxz_mae_reg': [1.0, 0.2],
                     'F_mag_mae_loss': 1.0,
                     'Fxz_mae_loss': [1.0, 0.2],
@@ -979,12 +980,15 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d', 'Q'],
+        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'Q'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
-        'loss_type': 'nll', # 'mae' or 'mse' or 'nll'
-        'notes' : ["v2 FY24-FEE - adding Q. I haven't tried this before.",
+        'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
+        'notes' : ["v15 default - trying now on default with mae-nll"
+                   "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
+                   "v3 FY24-FEE - back to standard parms. changed to mae-nll loss to improve uncertainty est. compare to v1",
+                   "v2 FY24-FEE - adding Q. I haven't tried this before.",
                    "v1 FY24-FEE - removing gamma. - Didn't actually improve phi est at all so we can put it back if we want.",
                    "v0 FY24-FEE - first test with new fee dataset",
                    "v15 - Changing ranges for rho (not clipping just scaling)",

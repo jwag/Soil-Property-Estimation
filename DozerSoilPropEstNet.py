@@ -693,6 +693,8 @@ class DozerSoilPropEstNet(nn.Module):
                 # Also remove s_q as we don't currently estimate it or take its derivative
                 J_keys.remove('s_q')
                 J = torch.stack([J_dict[key] for key in J_keys], dim=2) # This will ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
+                # TODO: Consider detatching J here so that FEE param estimates don't get affected by the goal of estimating uncertainties...
+                J = J.detach()
 
                 # Compute the variance of the FEE force propogated from the variance of the FEE params
                 # TODO: Document this math from my photo and add to paper
@@ -1144,7 +1146,7 @@ class CuttingForceLoss(nn.Module):
         weight = loss_weights['F_mag_nll_loss']
         xz_weight = loss_weights['Fxz_nll_loss']
         self.FEE_losses['F_loss_nll'] = MVGaussianNLLLoss_invalidate(weight=weight, xz_weight=xz_weight)
-        if self.loss_type not in ['mae', 'mse', 'nll']:
+        if self.loss_type not in ['mae', 'mse', 'nll', 'mae-nll']:
             raise Exception('Invalid loss type: ' + self.loss_type)
 
         # Build regularization terms for FEE
@@ -1487,9 +1489,9 @@ class CuttingForceLoss(nn.Module):
 
         
         # Compute the loss for the cutting force
-        param = 'F_loss' + '_' + self.loss_type
-        F_loss_fn = self.FEE_losses[param]
         if self.loss_type == 'nll': # ONly compute nll loss if we have the covariance matrix
+            param = 'F_loss' + '_' + self.loss_type
+            F_loss_fn = self.FEE_losses[param]
             # When d is invalid the FEE is invalid and most of the Jacobians will therefore be 0, but not all of them.
             # This means that computing the loss then encourage the non-zero parameters to be large to compensate for the
             # other Jacobians being invalidated. We do want to penalize the model for having a large force error though
@@ -1502,6 +1504,20 @@ class CuttingForceLoss(nn.Module):
             #     print('out_un[\'cuttingForce_covar\']: ' + str(out_un['cuttingForce_covar']))
             #     print('truth_un[loss_key]: ' + str(truth_un[loss_key]))
             #     print('valid: ' + str(valid))
+        elif self.loss_type == 'mae-nll':
+            # This loss is a combination of the MAE and NLL loss where the mae loss is used to improve the force prediction and is always valid
+            # And the NLL loss is only to regularize the fee uncertainties when the model is valid
+            F_loss_fn = self.FEE_losses['F_loss_nll']
+            # The FEE cutting force prediction is used for the mean here instead of the total force so that
+            # the system can capture the uncertainty in the FEE parameters accurately without affecting the estimation
+            # of the parameters themselves.
+            # also using the covariance matrix for the FEE cutting force prediction not the total. Not sure this 
+            # matters given we arent using end2end uncertainty
+            # Should maybe detatch valid here?
+            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
+            # Technically we are calling this a regularization loss as it shouldn't affect the force prediction
+            reg_loss_sum += F_loss_nll
 
         # Compute the other losses for logging purposes even if they aren't used for backprop
         F_loss_fn = self.FEE_losses['F_loss_mae']
@@ -1529,6 +1545,10 @@ class CuttingForceLoss(nn.Module):
         total_loss_valid_frac = valid_fee_frac + invalid_frac
         if self.loss_type == 'nll':
             F_loss = (F_loss_nll*valid_fee_frac + F_loss_mae_invalid*invalid_frac)/total_loss_valid_frac
+        elif self.loss_type == 'mae-nll':
+            # Noe that if end2end is disabled then this mae_full loss will not include points where d<0
+            # This isn't necessarily desirable, but shouldn't have a big impact
+            F_loss = (F_loss_mae*valid_fee_frac + F_loss_mae_invalid*invalid_frac)/total_loss_valid_frac
         elif self.loss_type == 'mae':
             F_loss = (F_loss_mae*valid_fee_frac + F_loss_mae_invalid*invalid_frac)/total_loss_valid_frac
         elif self.loss_type == 'mse':
