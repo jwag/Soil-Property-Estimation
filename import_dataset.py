@@ -653,7 +653,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERegBounds['phi'] = [15*torch.pi/180, 55*torch.pi/180]
     FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
     # We do want to regularize diff_d to stay small even though we don't want to clip it
-    allowed_diff_d_ = 0.025 # 5 cm total
+    allowed_diff_d_ = 0.5 # 10 cm total
     FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
     FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
 

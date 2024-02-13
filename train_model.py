@@ -903,7 +903,7 @@ if __name__ == '__main__':
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
-                    'diff_d_mse_reg': 0.1,
+                    'diff_d_mse_reg': 0.05,
                     'c_mae_reg': 0.03, # Not Used
                     'beta_mae_reg': 1.0, # Not Used
                     'phi_mae_reg': 0.01, # Not Used
@@ -914,7 +914,7 @@ if __name__ == '__main__':
                     'end2end_mae_reg': 0.03, # used for mae loss or mae-nll loss
                     'end2endxz_mae_reg': [1.0, 0.2],
                     'F_mag_mae_loss': 1.0,
-                    'Fxz_mae_loss': [1.0, 0.2],
+                    'Fxz_mae_loss': [1.0, 0.5],
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
                     'F_mag_nll_loss': 0.5, # Will need tuned
@@ -985,7 +985,9 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : ["v15 default - trying now on default with mae-nll"
+        'notes' : ["v1-17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
+                  "v0-16 default - increasing z component of mae loss to  get better tracking of z force",
+                   "v15 default - trying now on default with mae-nll"
                    "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
                    "v3 FY24-FEE - back to standard parms. changed to mae-nll loss to improve uncertainty est. compare to v1",
                    "v2 FY24-FEE - adding Q. I haven't tried this before.",
