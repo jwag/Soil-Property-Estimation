@@ -8,7 +8,9 @@ import lightning.pytorch as pl
 from lightning.pytorch import loggers as pl_loggers
 import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
+import pandas as pd
 import numpy as np
+from sklearn.linear_model import LinearRegression
 from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logvar_to_std,  batch_std_mean, build_FEELimits, \
                                         build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, build_same_norm_keys_dict, \
                                         get_metadata_FEE_param_names, \
@@ -209,6 +211,95 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
         # est_vals = torch.cat((est_vals, est_val), dim=0)
     
     return param_stats, rd_stats
+
+def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, param_name):
+    # Compute the prediction error and compare that to the predicted uncertainty
+    # For a given relative density and soil type compute the prediction error.
+    # Let the x axis be the prediction error and the y axis be the predicted standard deviation
+    # Ideally this should be a line with a slope of 1 an intercept of 0
+    # Fit a line to this data and compute the R^2 value
+
+    # Assumes a 1d value to be added to the stats
+    def concat_stats(stats_current, stats_to_add, stat_name):
+        if type(stats_to_add) != torch.Tensor:
+                stats_to_add = torch.tensor(stats_to_add)
+        if stat_name not in stats_current.keys():
+            stats_current[stat_name] = stats_to_add.unsqueeze(0)
+        else:
+            stats_current[stat_name] = torch.cat((stats_current[stat_name], stats_to_add.unsqueeze(0)), dim=0)
+        return stats_current
+
+    param_stats = {}
+    rd_stats = torch.tensor([])
+    if param_name not in FEE_params_dict[soil_key].keys() or param_name not in vx_FEE_params_dict[soil_key].keys():
+        raise ValueError("Parameter {} not found in FEE_params_dict[{}] or vx_FEE_params_dict[{}]".format(param_name, soil_key, soil_key))
+    # Create a plot of the prediction error vs the predicted uncertainty
+    if param_name + '_logvar' in FEE_params_dict[soil_key].keys():
+        fig, ax = plt.subplots(1, 1, figsize=(8, 6))
+    else:
+        fig = None
+    for rd in FEE_params_dict[soil_key]['relative_density']:
+        rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+        rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
+        est_vals = FEE_params_dict[soil_key][param_name][rd_key]
+        vx_vals = vx_FEE_params_dict[soil_key][param_name][rd_key]
+        est_err = torch.abs(est_vals - vx_vals)
+        est_err = est_err.unsqueeze(1)
+        mean_error = torch.mean(est_err)
+        param_stats = concat_stats(param_stats, mean_error, 'mean_error')
+        if param_name + '_logvar' in FEE_params_dict[soil_key].keys():
+            est_std = torch.sqrt(FEE_params_dict[soil_key][param_name + '_logvar'][rd_key].exp())
+            # Fit a line to the data
+            # Compute the mean, intercept, R^2 value, and mean prediction error
+            model = LinearRegression()
+            model.fit(est_err, est_std)
+            R2 = model.score(est_err, est_std)
+            param_stats = concat_stats(param_stats, R2, 'R2')
+            # Get slope and intercept
+            slope = model.coef_[0]
+            param_stats = concat_stats(param_stats, slope, 'slope')
+            intercept = model.intercept_
+            param_stats = concat_stats(param_stats, intercept, 'intercept')
+            ax.plot(est_err, est_std, 'o', label='I_d={:0.2f}'.format(rd.item()))
+            ax.set_xlabel('Prediction Error')
+            ax.set_ylabel('Predicted Uncertainty')
+            ax.legend()
+            ax.set_title('{} Prediction Error vs Predicted Uncertainty for {}'.format(param_name, soil_key))
+    
+    return param_stats, rd_stats, fig
+        
+
+            
+
+def gen_FEE_param_accuracy_table(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
+    
+    # Then produce a table with the mean, intercept, R^2 value, and mean prediction error for each parameter at a given relative density
+    # Produce a table for each soil type
+    
+    # Compute the prediction error and compare that to the predicted uncertainty
+    for soil_key in est_FEE_params_dict.keys():
+        param_names = list(est_FEE_params_dict[soil_key].keys())
+        del param_names[param_names.index('relative_density')]
+        del param_names[param_names.index('end2endx')]
+        del param_names[param_names.index('end2endz')]
+        del param_names[param_names.index('beta')]
+        # Remove all param names that have logvar in the name as well
+        param_names = [param_name for param_name in param_names if not re.search(r'_logvar', param_name)]
+        for param_name in param_names:
+            param_stats, rd_stats, fig = compute_FEE_param_stats_unc(est_FEE_params_dict, vx_FEE_params_dict, soil_key, param_name)
+            # Now make a table with the stats
+            df = pd.DataFrame()
+            # df_title = 'FEE Parameter Accuracy Table'
+            # df = df.append([pd.DataFrame([df_title])])
+            for i, rd in enumerate(rd_stats):
+                if 'R2' in param_stats.keys():
+                    df = df.append({'Relative Density': rd.item(), 'Mean Error': param_stats['mean_error'][i].item(), 'R2': param_stats['R2'][i].item(), 'Slope': param_stats['slope'][i].item(), 'Intercept': param_stats['intercept'][i].item()}, ignore_index=True)
+                else:
+                    df = df.append({'Relative Density': rd.item(), 'Mean Error': param_stats['mean_error'][i].item()}, ignore_index=True)
+            print("{} FEE Parameter Accuracy Table for {}".format(param_name, soil_key))
+            print(df)
+
+
 
 
 def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
@@ -1000,10 +1091,11 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : ["v17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
-                  "v16 default - increasing z component of mae loss to  get better tracking of z force",
-                   "v15 default - trying now on default with mae-nll"
-                   "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
+        'notes' : [ "v18+ - debugging new plotting",
+                    "v17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
+                    "v16 default - increasing z component of mae loss to  get better tracking of z force",
+                    "v15 default - trying now on default with mae-nll"
+                    "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
                    "v3 FY24-FEE - back to standard parms. changed to mae-nll loss to improve uncertainty est. compare to v1",
                    "v2 FY24-FEE - adding Q. I haven't tried this before.",
                    "v1 FY24-FEE - removing gamma. - Didn't actually improve phi est at all so we can put it back if we want.",
@@ -1067,7 +1159,8 @@ if __name__ == '__main__':
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 38; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 17; d_eval = 0.1
+    dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
+    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 17; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
@@ -1119,6 +1212,7 @@ if __name__ == '__main__':
         if hparams['physics_infused']:
             est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
 
+            param_unc_table = gen_FEE_param_accuracy_table(est_FEE_params_dict, vx_FEE_params_dict, dz.FEEClipBounds)
             param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, dz.FEERanges)
             f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
             # Save figures in log directory
