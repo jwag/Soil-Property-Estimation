@@ -217,6 +217,8 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
     for soil_key in est_FEE_params_dict.keys():
         param_names = list(est_FEE_params_dict[soil_key].keys())
         del param_names[param_names.index('relative_density')]
+        # Remove all param names that have logvar in the name as well
+        param_names = [param_name for param_name in param_names if not re.search(r'_logvar', param_name)]
         fig, axs = plt.subplots(len(param_names), 1)
         if len(param_names) == 1:
             axs = [axs]
@@ -271,6 +273,8 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
         vx_param_names = list(vx_FEE_params_dict[soil_key].keys())
         del est_param_names[est_param_names.index('relative_density')]
+        # Remove any _logvars from the list of params
+        est_param_names = [param_name for param_name in est_param_names if not re.search(r'_logvar', param_name)]
         del vx_param_names[vx_param_names.index('relative_density')]
         # Remove beta from the list of params as we want the FEE to find it using optimization of N_gamma
         if 'beta' in est_param_names:
@@ -294,6 +298,7 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         # Now compute FEE for both est and vx at each rd
         est_F = np.zeros(est_stats['relative_density'].shape)
         est_F_comp = np.zeros((est_stats['relative_density'].shape[0],2))
+        est_F_comp_w_end2end = np.zeros((est_stats['relative_density'].shape[0],2))
         vx_F = np.zeros(vx_stats['relative_density'].shape)
         vx_F_comp = np.zeros((vx_stats['relative_density'].shape[0],2))
         for i, rd in enumerate(vx_stats['relative_density']):
@@ -316,18 +321,26 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
             vx_params['vz'] = vz
             # Remove params for end2end. TODO: possibly graph this with the forces as well?
             if 'end2endx' in est_params.keys():
+                end2end_x = est_params['end2endx']
+                end2end_z = est_params['end2endz']
                 del est_params['end2endx']
                 del est_params['end2endz']
+            else:
+                end2end_x = 0
+                end2end_z = 0
             # del vx_params['end2end']
             # SHould have s_q from metadata now
             est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
             vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
-            print("debug")
+            est_F_comp_w_end2end[i] = est_F_comp[i] + np.array([end2end_x, end2end_z])
         
         # Sort the results by relative density to nice line plot
         rds, inds = vx_stats['relative_density'].sort()
         vx_F = vx_F[inds]
         est_F = est_F[inds]
+        vx_F_comp = vx_F_comp[inds]
+        est_F_comp = est_F_comp[inds]
+        est_F_comp_w_end2end = est_F_comp_w_end2end[inds]
         # Now plot the results
         # est_pl = axs[0].plot(rds, est_F/f_mag_max*100, marker='o', c=colors[s], label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
         # vx_pl = axs[0].plot(rds, vx_F/f_mag_max*100, marker='s', linestyle='--', c=colors[s], label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
@@ -342,10 +355,12 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         # axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot x component of force
         est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s], label=soil_key) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        est_end2end_pl = axs[0].plot(rds, abs(est_F_comp_w_end2end[:,0])/f_x_max*100, marker='^', linestyle='-', c=colors[s], label=soil_key)#soil_key+'-w/ $F^r$')
         vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
         axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot z component of force
         est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        est_end2end_pl = axs[1].plot(rds, abs(est_F_comp_w_end2end[:,1])/f_z_max*100, marker='^', linestyle='-', c=colors[s])#, label=soil_key+'-w/ $F^r$')
         vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
         axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
     # set figure size
@@ -985,8 +1000,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : ["v1-17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
-                  "v0-16 default - increasing z component of mae loss to  get better tracking of z force",
+        'notes' : ["v17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
+                  "v16 default - increasing z component of mae loss to  get better tracking of z force",
                    "v15 default - trying now on default with mae-nll"
                    "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
                    "v3 FY24-FEE - back to standard parms. changed to mae-nll loss to improve uncertainty est. compare to v1",
@@ -1047,12 +1062,12 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 38; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 11; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 17; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

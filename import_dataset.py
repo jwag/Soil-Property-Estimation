@@ -276,7 +276,7 @@ def unchunk_data(data):
             current_seq = next_seq
     return {'input':input_new, 'output':output_new}
 
-def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior='remove'):
+def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior='remove'): 
     # Clip the FEE parameters to the bounds specified in FEEClipBounds
     # and return the clipped parameters along with an index of which samples had clipped parameters
     FEE_params_keys = list(FEE_params.keys())
@@ -314,7 +314,9 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
                 valid = torch.logical_and(valid, v)
             if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
                 FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
-        elif param not in ['end2endx', 'end2endz']: # Don't warn for end2end as it is not in the FEEClipBounds
+        # Don't warn for end2end as it is not in the FEEClipBounds
+        # Also don't warn for logvars as they are not in the FEEClipBounds
+        elif '_logvar' not in param and param not in ['end2endx', 'end2endz']:
             warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
     
     # Remove the parameters that are not in the original FEE_params dicth that we are clipping
@@ -362,7 +364,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
         FEE_params_vx =  extract_FEE_params(input['metadata'], dz.metadata_FEE_param_names)
         # FEE_params_unc_vx = extract_FEE_params(output['metadata'], dz.metadata_FEE_param_names, is_logvar=True)
         FEE_params_pred = extract_FEE_params(output['metadata'], dz.hparams['unknown_FEE_params'])
-        # FEE_params_unc_pred = extract_FEE_params(output['metadata'],  dz.hparams['unknown_FEE_params'], is_logvar=True)
+        FEE_params_unc_pred = extract_FEE_params(output['metadata'],  dz.hparams['unknown_FEE_params'], is_logvar=True)
+        FEE_params_pred.update(FEE_params_unc_pred)
         # Add in end2end force if it is enabled
         if dz.hparams['add_end2end']:
             end2end = output['end2end'].detach().cpu()
