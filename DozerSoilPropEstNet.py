@@ -1309,10 +1309,10 @@ class CuttingForceLoss(nn.Module):
         # WARNING: The metadata in truth_n and truth_un is only expanded and flattened for the parmeters in metadata_keys_to_expand
         #          however, the other parameters are still in the metadata. So if you need to access them you will need to add them 
         #          to the metadata_keys_to_expand
-        truth_n = self.expand_and_flatten(truth_n, metadata_keys_to_expand=['d'])
-        truth_un = self.expand_and_flatten(truth_un, metadata_keys_to_expand=['d'])
+        mkeys = list(set(self.unknown_FEE_params.copy()).union(set(['d'])))
+        truth_n = self.expand_and_flatten(truth_n, metadata_keys_to_expand=mkeys)
+        truth_un = self.expand_and_flatten(truth_un, metadata_keys_to_expand=mkeys)
 
-        metrics = self.compute_metrics(out_un, truth_un)
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
         reg_loss_sum = 0
         if self.physics_infused:
@@ -1331,7 +1331,9 @@ class CuttingForceLoss(nn.Module):
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
                 # Log the un-weighted loss to help debugging. (still normalized though)
-                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
+                if 'logvar' in param:
+                    continue # Don't add the logvar loss to the total loss for now. debugging
                 reg_loss_sum += rl
                 if param == 'd':
                     # define d_un for the invalidation of the force loss later
@@ -1346,33 +1348,33 @@ class CuttingForceLoss(nn.Module):
                     if 'd' in self.invalidate_mse_params:
                         valid = torch.logical_and(valid, v)
                     # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/d'] = rl/reg_loss_fn.weight
+                    reg_loss['FEE/reg/d'] = rl/reg_loss_fn.weight
                     reg_loss_sum += rl
                     # Also add mse loss for d to keep it small
                     reg_loss_fn =  self.FEE_losses[param+'_mse']
                     rl = reg_loss_fn.forward(out_n['metadata'][param])
                     # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
+                    reg_loss['FEE/reg/diff_d_mse'] = rl/(reg_loss_fn.weight) # weight is outside of the square
                     reg_loss_sum += rl # Disabling to see if this is causing issues
-                elif param == 'c':
-                    # Add in mae loss for c to keep it small
-                    reg_loss_fn =  self.FEE_losses[param+'_mae']
-                    rl = reg_loss_fn.forward(out_n['metadata'][param])
-                    # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/c_mae'] = rl/reg_loss_fn.weight
-                    # reg_loss_sum += rl # Disabling for testing
-                elif param == 'beta':
-                    # Add in mse loss for beta to keep it small
-                    reg_loss_fn =  self.FEE_losses[param + '_mae']
-                    rl = reg_loss_fn.forward(out_n['metadata'][param])
-                    # Log the un-weighted loss to help debugging. (still normalized though)
-                    reg_loss['FEE/beta_mae'] = rl/reg_loss_fn.weight
-                    # reg_loss_sum += rl # Disable for now as it is not helping
-                elif param == 'phi':
-                    reg_loss_fn =  self.FEE_losses[param + '_mae']
-                    rl = reg_loss_fn.forward(out_n['metadata'][param])
-                    reg_loss['FEE/phi_mae'] = rl/reg_loss_fn.weight
-                    # reg_loss_sum += rl # Tune gain here to enable better debugging
+                # elif param == 'c':
+                #     # Add in mae loss for c to keep it small
+                #     reg_loss_fn =  self.FEE_losses[param+'_mae']
+                #     rl = reg_loss_fn.forward(out_n['metadata'][param])
+                #     # Log the un-weighted loss to help debugging. (still normalized though)
+                #     reg_loss['FEE/reg/c_mae'] = rl/reg_loss_fn.weight
+                #     # reg_loss_sum += rl # Disabling for testing
+                # elif param == 'beta':
+                #     # Add in mse loss for beta to keep it small
+                #     reg_loss_fn =  self.FEE_losses[param + '_mae']
+                #     rl = reg_loss_fn.forward(out_n['metadata'][param])
+                #     # Log the un-weighted loss to help debugging. (still normalized though)
+                #     reg_loss['FEE/reg/beta_mae'] = rl/reg_loss_fn.weight
+                #     # reg_loss_sum += rl # Disable for now as it is not helping
+                # elif param == 'phi':
+                #     reg_loss_fn =  self.FEE_losses[param + '_mae']
+                #     rl = reg_loss_fn.forward(out_n['metadata'][param])
+                #     reg_loss['FEE/reg/phi_mae'] = rl/reg_loss_fn.weight
+                #     # reg_loss_sum += rl # Tune gain here to enable better debugging
 
             # if d_un is undefined then use the truth d but throw a warning
             if 'd' not in self.unknown_FEE_params and 'diff_d' not in self.unknown_FEE_params:
@@ -1401,7 +1403,7 @@ class CuttingForceLoss(nn.Module):
                 rl, v = reg_loss_fn.forward(out_n[param])
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
-                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
                 reg_loss_sum += rl
 
             # Add the angsum regularization loss
@@ -1414,29 +1416,29 @@ class CuttingForceLoss(nn.Module):
             if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
             valid = torch.logical_and(valid, v)
-            reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+            reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
             reg_loss_sum += rl
 
-            # Add the N_gamma_beta regularization loss
-            param = 'N_gamma_beta'
-            reg_loss_fn =  self.FEE_losses[param+'_mae']
-            rl = reg_loss_fn.forward(out_n[param])
-            reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-            # reg_loss_sum += rl # Disable for now to use dN_gamma_beta instead
+            # # Add the N_gamma_beta regularization loss
+            # param = 'N_gamma_beta'
+            # reg_loss_fn =  self.FEE_losses[param+'_mae']
+            # rl = reg_loss_fn.forward(out_n[param])
+            # reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
+            # # reg_loss_sum += rl # Disable for now to use dN_gamma_beta instead
 
             # Add the dN_gamma_beta regularization loss
             param = 'dN_gamma_beta'
             reg_loss_fn =  self.FEE_losses[param+'_mae']
             rl = reg_loss_fn.forward(out_n[param])
-            reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+            reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
             reg_loss_sum += rl # Disabling for now
 
-            # Add the N_c regularization loss
-            param = 'N_c'
-            reg_loss_fn =  self.FEE_losses[param+'_mae']
-            rl = reg_loss_fn.forward(out_n[param])
-            reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-            # reg_loss_sum += rl
+            # # Add the N_c regularization loss
+            # param = 'N_c'
+            # reg_loss_fn =  self.FEE_losses[param+'_mae']
+            # rl = reg_loss_fn.forward(out_n[param])
+            # reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
+            # # reg_loss_sum += rl
 
             if self.add_end2end:
                 # Add the end2end regularization loss
@@ -1445,7 +1447,7 @@ class CuttingForceLoss(nn.Module):
                 # Only apply regularization when d is valid, i.e. blade in soil
                 # When blade isn't in the soil we don't want to penalize the model for the end2end force being large
                 rl = reg_loss_fn.forward_valid(out_n[param], d_valid)
-                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
+                reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
                 reg_loss_sum += rl
 
             valid_fee = torch.logical_and(valid, d_valid)
@@ -1459,11 +1461,13 @@ class CuttingForceLoss(nn.Module):
                 # i.e. even if we knew the correct soil parameters we wouldn't be able to generate the correct force because d<=0
                 invalid = ~valid
             
+            metrics = self.compute_metrics(out_un, truth_un, valid_fee)
+            
             valid_frac = torch.mean(valid.float())
             metrics['FEE/valid_frac'] = valid_frac
             d_valid_frac = torch.mean(d_valid.float())
             metrics['FEE/d_valid_frac'] = d_valid_frac
-            
+
             # Add the FEE contributions to the covariance matrix regularization loss
             if self.add_uncertainty:
                 param = 'Sigma_F_fee_contrib'
@@ -1472,8 +1476,8 @@ class CuttingForceLoss(nn.Module):
                 sig_contrib_mean = torch.mean(sig_contrib, dim=1, keepdim=True).expand(-1, sig_contrib.shape[1],-1,-1)
                 # TODO: Possibly modify this to not penalize when any of the sig_contrib are 0 because J[param] is 0
                 rl = reg_loss_fn.forward_valid_subtraction(sig_contrib, sig_contrib_mean , valid_fee)
-                reg_loss['FEE/'+param] = rl/reg_loss_fn.weight
-                reg_loss_sum += rl
+                reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
+                # reg_loss_sum += rl # Disabling for tuning uncertainty
             
             # ADD the regularization loss and mse loss to the metrics for logging
             metrics.update(reg_loss)
@@ -1559,7 +1563,8 @@ class CuttingForceLoss(nn.Module):
         metrics['FEE/Total_loss'] = loss
         return loss, metrics
     
-    def compute_metrics(self, pred, truth):
+    def compute_metrics(self, pred, truth, valid_fee):
+        metrics = {}
         loss_key = 'cuttingForce'
         loss_N = self.l1_loss(pred[loss_key], truth[loss_key])
         # TODO: Add some variance metrics
@@ -1577,6 +1582,19 @@ class CuttingForceLoss(nn.Module):
             loss_end2endx_std, loss_end2endx_mean = torch.std_mean(torch.abs(pred['end2end'][:,0]))
             loss_end2endz_std, loss_end2endz_mean = torch.std_mean(torch.abs(pred['end2end'][:,1]))
             # TODO: consider adding end2end mag and maybe percent of total force?
+        
+        # Add metrics for the FEE parameters and uncertainty estimates, but don't add as loss to the network
+        for param in self.unknown_FEE_params:
+            metric_name = 'FEE/'+param+'_MAE'
+            param_abs_error = torch.abs(truth['metadata'][param][valid_fee] - pred['metadata'][param][valid_fee])
+            metrics[metric_name] = torch.mean(param_abs_error)
+            if param in self.unknown_FEE_params_logvars:
+                param_unc = param + '_logvar'
+                metric_name = 'FEE/'+param+'_std_MAE'
+                # Target truth std is actually the param_abs_error
+                metrics[metric_name] = torch.mean(torch.abs(param_abs_error - torch.sqrt(pred['metadata'][param_unc][valid_fee].exp())))
+            # TODO: Might need to do something different for diff_d
+            # if param == 'diff_d':
 
         # metrics =  {'loss_N_mag_std': loss_N_mag_std, 'loss_N_mag_mean': loss_N_mag_mean,
         #     'loss_N_dir_std': loss_N_dir_std, 'loss_N_dir_mean': loss_N_dir_mean,
@@ -1584,11 +1602,11 @@ class CuttingForceLoss(nn.Module):
         #     'loss_Nz_std': loss_Nz_std, 'loss_Nz_mean': loss_Nz_mean,
         #     'loss_N_mag_percent_std': loss_N_mag_percent_std, 'loss_N_mag_percent_mean': loss_N_mag_percent_mean}
 
-        metrics =  {'N_mag_mean': loss_N_mag_mean,
+        metrics.update({'N_mag_mean': loss_N_mag_mean,
             'N_dir_mean': loss_N_dir_mean,
             'Nx_mean': loss_Nx_mean,
             'Nz_mean': loss_Nz_mean,
-            'N_mag_percent_mean': loss_N_mag_percent_mean}
+            'N_mag_percent_mean': loss_N_mag_percent_mean})
         if self.add_end2end:
             metrics.update({'end2endx_mean': loss_end2endx_mean,
                 'end2endz_mean': loss_end2endz_mean})

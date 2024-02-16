@@ -124,6 +124,7 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
     pred_step = output['pred_step'].detach().cpu()
     # Create figure with subplot for each parameter
     fee_params_to_plot = list(set(unknown_FEE_params).union(set(unknown_FEE_params_logvars)))
+    fee_params_to_plot.sort() # Ensure consistent ordering of plots
     fig, axs = plt.subplots(len(fee_params_to_plot), 1, sharex=True)
     rd = input['metadata']['relative_density']
     assert torch.all(rd == rd[0]), "Relative density is not constant for sequence {}".format(seq)
@@ -1042,9 +1043,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
-    # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-FEE'
+    # #####dataset_shorthand = 'Vortex-default'
+    dataset_shorthand = 'Vortex-default-thin'
     # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1129,10 +1130,16 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'diff_d', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v40 FEE - testing with fee dataset now. wanting to test out new uncertainty plotting but need to retrain because of sq",
+        'notes' : [ "v20 default - adding delta unc est back in. Hope is that this reduces extraneous noise in phi and c unc est.",
+                    "v19 default - adding in diff_d unc estimation",
+                    "v18 default - testing on default now without delta and logvar reg losses",
+                    "v42 FEE - trying removing delta from unc est to force other params to absorb more of the uncertainty.",
+                    "v41 FEE - Also disabling logvar param range regularization.",
+                    "v40 FEE - Trying to improve unc est. sigma_fee_contributions. phi hitting min logvar",
+                    "v39 FEE - testing with fee dataset now. wanting to test out new uncertainty plotting but need to retrain because of sq",
                     "v17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
                     "v16 default - increasing z component of mae loss to  get better tracking of z force",
                     "v15 default - trying now on default with mae-nll"
@@ -1195,7 +1202,7 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2

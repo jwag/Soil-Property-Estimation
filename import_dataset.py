@@ -346,6 +346,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
     # param_limit_violation_behavior: 'remove' or 'clip' or 'none'
     est_FEE_params_dict = {}
     vx_FEE_params_dict = {}
+    valid_frac = 1.0
+    total_seqs = 0
     for seq in range(len(preds['input'])):
         # renormalize the data
         if torch.any(preds['input'][seq]['metadata']['normalized']):
@@ -374,6 +376,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
         # Check if the parameters are within the bounds of the FEE model
         # If not, either clip them or don't include them in the charts
         FEE_params_pred, valid = clip_FEE_params(FEE_params_pred, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior)
+        valid_frac = (valid_frac*total_seqs + torch.mean(valid.float())) / (total_seqs + 1)
+        total_seqs += 1
         if not torch.any(valid): # Don't include the entire sequence if all of the parameters are invalid
             continue
         # Only include the valid parameters
@@ -419,6 +423,7 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
                     vx_FEE_params_dict[soil_key][param_name][rd_key] = vx_val
                 else:
                     vx_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((vx_FEE_params_dict[soil_key][param_name][rd_key], vx_val), dim=0)
+    print("Fraction of valid sequences: {:.2f}".format(valid_frac))
     return est_FEE_params_dict, vx_FEE_params_dict
 
 def std_mean(loader):
