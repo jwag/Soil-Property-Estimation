@@ -696,6 +696,35 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: Consider detatching J here so that FEE param estimates don't get affected by the goal of estimating uncertainties...
                 J = J.detach()
 
+                J_est_keys = self.unknown_FEE_params_logvars.copy()
+                J_est_keys.sort()
+                # replace diff_d with d in J_est_keys if it is there
+                if 'diff_d' in J_est_keys:
+                    J_est_keys[J_est_keys.index('diff_d')] = 'd'
+                J_est = torch.stack([J_dict[key] for key in J_est_keys], dim=2)
+
+                J_est = J_est.reshape(batch_sz, self.pred_len*self.dim_out, self.n_unknown_fee_logvars)
+
+
+
+                # TODO: All of this should be the same for each run. Move into init
+                # Also, think about if this is what we wnat to use for null_std or if we want something else
+                null_logvar_dict_n = copy.deepcopy(_norm_dict)
+                for key in J_est_keys:
+                    # Give the normalized logvar a value of 1.0 to back out the scaled std
+                    null_logvar_dict_n['metadata'][key+'_logvar'] = torch.ones(1, device=inp_device)
+                null_logvar_dict_un = self.inverse_normalize(null_logvar_dict_n)
+                null_std_un = torch.sqrt(torch.stack([ null_logvar_dict_un['metadata'][key+'_logvar'] for key in J_est_keys]).exp())
+
+                batch_eye = torch.eye(self.n_unknown_fee_logvars,device=inp_device).repeat((batch_sz,1,1))
+                self.J_sample_n = 6 # self.pred_len/10 e.g.
+                self.J_sample_step = self.pred_len//self.J_sample_n
+                J_sample_inds = torch.arange(0, self.J_sample_n, device=inp_device)*self.J_sample_step
+                FEE_params_std_null = (batch_eye - J_est[:,J_sample_inds,:].pinverse() @ J_est[:,J_sample_inds,:])@null_std_un
+                # FEE_params_vars_null = pow(FEE_params_std_null, 2)
+                # FEE_params_vars_null = FEE_params_vars_null.repeat((self.pred_len,1))
+
+
                 # Compute the variance of the FEE force propogated from the variance of the FEE params
                 # TODO: Document this math from my photo and add to paper
                 Jx = J[:,0,:]

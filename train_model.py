@@ -1043,9 +1043,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # #####dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1133,7 +1133,8 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'diff_d', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v20 default - adding delta unc est back in. Hope is that this reduces extraneous noise in phi and c unc est.",
+        'notes' : [ "v43 FEE - debugging nullspace inflation of variances",
+                    "v20 default - adding delta unc est back in. Hope is that this reduces extraneous noise in phi and c unc est.",
                     "v19 default - adding in diff_d unc estimation",
                     "v18 default - testing on default now without delta and logvar reg losses",
                     "v42 FEE - trying removing delta from unc est to force other params to absorb more of the uncertainty.",
