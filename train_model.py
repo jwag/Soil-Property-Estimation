@@ -1043,9 +1043,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
-    # #####dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-FEE'
+    # dataset_shorthand = 'Vortex-default'
+    dataset_shorthand = 'Vortex-default-thin'
     # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1130,10 +1130,15 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'diff_d', 'delta'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'diff_d', 'delta', 'beta', 'rho', 'alpha'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v43 FEE - debugging nullspace inflation of variances",
+        'notes' : [ "v22 default-thin - Adding in rho and alpha for unc. Trying to get other uncertaintites to behave better.",
+                    "v21 default-thin - testing on default now to see if inclusin of surchage makes it more estimable. - FIXED abs bug in null unc",
+                    "v0 default-old - mistake - testing on default now to see if inclusin of surchage makes it more estimable.",
+                    "v45 FEE - Estimating more terms in logvars (beta this time) with idea being that uncertainty in phi will be lower in cases where unc is really coming from the other params.",
+                    "v44 FEE - chagned null std mag to 1",
+                    "v43 FEE - debugging nullspace inflation of variances",
                     "v20 default - adding delta unc est back in. Hope is that this reduces extraneous noise in phi and c unc est.",
                     "v19 default - adding in diff_d unc estimation",
                     "v18 default - testing on default now without delta and logvar reg losses",
@@ -1206,10 +1211,10 @@ if __name__ == '__main__':
     task = ['train', 'eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
+    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 17; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 21; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

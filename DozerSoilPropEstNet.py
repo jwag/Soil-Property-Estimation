@@ -618,7 +618,7 @@ class DozerSoilPropEstNet(nn.Module):
         # TODO: Consider moving all of this normalization logic into the FEE model
          # Define dict that we will construct for normalization purposes
         _norm_dict = {'metadata': {'normalized': torch.ones(batch_sz, dtype=torch.bool, device=inp_device)}}
-        _unnorm_dict = {'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device)}}
+        _unnorm_dict = {'metadata': {'normalized': torch.zeros(batch_sz, dtype=torch.bool, device=inp_device), 'metadata_processed': torch.tensor([True], dtype=torch.bool, device=inp_device)}}
         estimates_n = copy.deepcopy(_norm_dict)
         if self.physics_infused:
             # Making est_params out of fc net be normalized param values.
@@ -698,6 +698,7 @@ class DozerSoilPropEstNet(nn.Module):
 
                 J_est_keys = self.unknown_FEE_params_logvars.copy()
                 J_est_keys.sort()
+                J_est_keys_unmod = J_est_keys.copy() # Useful for combining with estimated FEE params logvars
                 # replace diff_d with d in J_est_keys if it is there
                 if 'diff_d' in J_est_keys:
                     J_est_keys[J_est_keys.index('diff_d')] = 'd'
@@ -710,17 +711,37 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: All of this should be the same for each run. Move into init
                 # Also, think about if this is what we wnat to use for null_std or if we want something else
                 null_logvar_dict_n = copy.deepcopy(_norm_dict)
+                null_scale = 1.0 # TODO: Should be a parmaeter of the network that can change after training
                 for key in J_est_keys:
                     # Give the normalized logvar a value of 1.0 to back out the scaled std
-                    null_logvar_dict_n['metadata'][key+'_logvar'] = torch.ones(1, device=inp_device)
+                    null_logvar_dict_n['metadata'][key+'_logvar'] = null_scale*torch.ones(1, device=inp_device)
                 null_logvar_dict_un = self.inverse_normalize(null_logvar_dict_n)
                 null_std_un = torch.sqrt(torch.stack([ null_logvar_dict_un['metadata'][key+'_logvar'] for key in J_est_keys]).exp())
 
+                rtol = 0.01 # TODO: Should be a parameter of the network that can change after training
+                atol = None
                 batch_eye = torch.eye(self.n_unknown_fee_logvars,device=inp_device).repeat((batch_sz,1,1))
-                self.J_sample_n = 6 # self.pred_len/10 e.g.
-                self.J_sample_step = self.pred_len//self.J_sample_n
-                J_sample_inds = torch.arange(0, self.J_sample_n, device=inp_device)*self.J_sample_step
-                FEE_params_std_null = (batch_eye - J_est[:,J_sample_inds,:].pinverse() @ J_est[:,J_sample_inds,:])@null_std_un
+                # The use of linalg.lstsq is supposedly more stable than the inverse method i.e. J_est.pinv(rcond=rcond)@J_est
+                # But it doesn't support use of rtol on GPU so we will use the inverse method for now
+                # FEE_params_std_null = (batch_eye - torch.linalg.lstsq(J_est, J_est, rcond=rcond).solution)@null_std_un
+                FEE_params_std_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un).squeeze()
+                # NOTE: this is still the std not the logvar. Keeping this way so we can add to the estimated std
+                FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, self.unknown_FEE_params_logvars)
+                # Now we need to convert the std back to logvars and then to normalized logvars
+                full_logvars_dict_un = copy.deepcopy(_unnorm_dict)
+                for key in J_est_keys_unmod:
+                    full_logvars_dict_un['metadata'][key+'_logvar_nn'] = estimates_un['metadata'][key+'_logvar'].clone()
+                    # NOTE: FEE_params_std_null_metadata uses param name, but contains std here
+                    full_logvars_dict_un['metadata'][key+'_logvar_null'] = pow(FEE_params_std_null_metadata[key],2).log()
+                    # Add the std of the estimated FEE params to the std of the null FEE params then square and take the log to get the logvar
+                    full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
+                full_logvars_dict_n = self.normalize(full_logvars_dict_un)
+                # Now add back into the estimates_n dict
+                for key in J_est_keys_unmod:
+                    estimates_n['metadata'][key+'_logvar'] = full_logvars_dict_n['metadata'][key+'_logvar']
+                    estimates_n['metadata'][key+'_logvar_nn'] = full_logvars_dict_n['metadata'][key+'_logvar_nn']
+                    estimates_n['metadata'][key+'_logvar_null'] = full_logvars_dict_n['metadata'][key+'_logvar_null']
+                # FEE_params_std_null = FEE_params_std_null.permute(0,2,1).repeat(1,self.pred_len*self.dim_out,1)
                 # FEE_params_vars_null = pow(FEE_params_std_null, 2)
                 # FEE_params_vars_null = FEE_params_vars_null.repeat((self.pred_len,1))
 

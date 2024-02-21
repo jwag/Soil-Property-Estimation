@@ -722,6 +722,9 @@ def build_FEELimits( metadata_FEE_param_names):
     # These will have the same keys as FEERanges, but with _logvar appended
     for param_name in metadata_FEE_param_names: # Has the same order as metadata_FEE_param_names
         FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.3, max_range_scale=1.0, method='uniform')
+        # Also add in logvar ranges for the nn estimated logvars and the nullspace
+        FEERanges[param_name+'_logvar_nn'] = FEERanges[param_name+'_logvar'].copy()
+        FEERanges[param_name+'_logvar_null'] = FEERanges[param_name+'_logvar'].copy()
         # Also add regularization bounds for the logvars
         FEERegBounds[param_name+'_logvar'] = FEERanges[param_name+'_logvar'].copy()
 
@@ -1000,6 +1003,9 @@ class NormalizeDozerSoil(object):
         # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
         self.same_norm_keys_dict = same_norm_keys_dict 
         self.same_norm_keys = list(self.same_norm_keys_dict.keys())
+    
+    def can_normalize(self, key):
+        return key in self.gauss_keys or key in self.rng_keys or key in self.same_norm_keys
 
     def __call__(self, sample):
         nkey = 'normalized'
@@ -1015,7 +1021,7 @@ class NormalizeDozerSoil(object):
         for key in keys:
             if key == 'metadata':
                 # Possibly add in if statement to see if we are even attempting to normalize fEE params
-                if [mkey in self.metadata_FEE_param_names for mkey in sample[key].keys()].count(True) == 0:
+                if [self.can_normalize(mkey) for mkey in sample[key].keys()].count(True) == 0:
                     # No FEE params to normalize. Skip normalizing the metadata
                     continue
                 elif 'metadata_processed' not in sample[key]:
