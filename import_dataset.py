@@ -690,7 +690,8 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
     # Changing range so that it will plot better. Regularization and clipping still allow larger values though
     rho_deg_maxmin = 40
-    FEERanges['rho'] = [-rho_deg_maxmin*torch.pi/180, rho_deg_maxmin*torch.pi/180]
+    rho_deg_nominal = 80
+    FEERanges['rho'] = [(rho_deg_nominal-rho_deg_maxmin)*torch.pi/180, (rho_deg_nominal+rho_deg_maxmin)*torch.pi/180]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
     FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     FEERanges['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5

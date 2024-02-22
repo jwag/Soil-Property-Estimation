@@ -696,7 +696,9 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: Consider detatching J here so that FEE param estimates don't get affected by the goal of estimating uncertainties...
                 J = J.detach()
 
-                J_est_keys = self.unknown_FEE_params_logvars.copy()
+                # Only apply nullspace uncertainty estimation to the FEE params that are estimated and have logvars
+                J_est_keys = list(set(self.unknown_FEE_params_logvars.copy()).intersection(set(self.unknown_FEE_params.copy())))
+                n_null_est = len(J_est_keys)
                 J_est_keys.sort()
                 J_est_keys_unmod = J_est_keys.copy() # Useful for combining with estimated FEE params logvars
                 # replace diff_d with d in J_est_keys if it is there
@@ -704,14 +706,14 @@ class DozerSoilPropEstNet(nn.Module):
                     J_est_keys[J_est_keys.index('diff_d')] = 'd'
                 J_est = torch.stack([J_dict[key] for key in J_est_keys], dim=2)
 
-                J_est = J_est.reshape(batch_sz, self.pred_len*self.dim_out, self.n_unknown_fee_logvars)
+                J_est = J_est.reshape(batch_sz, self.pred_len*self.dim_out, n_null_est)
 
 
 
                 # TODO: All of this should be the same for each run. Move into init
                 # Also, think about if this is what we wnat to use for null_std or if we want something else
                 null_logvar_dict_n = copy.deepcopy(_norm_dict)
-                null_scale = 1.0 # TODO: Should be a parmaeter of the network that can change after training
+                null_scale = 0.0 # TODO: Should be a parmaeter of the network that can change after training
                 for key in J_est_keys:
                     # Give the normalized logvar a value of 1.0 to back out the scaled std
                     null_logvar_dict_n['metadata'][key+'_logvar'] = null_scale*torch.ones(1, device=inp_device)
@@ -720,13 +722,13 @@ class DozerSoilPropEstNet(nn.Module):
 
                 rtol = 0.01 # TODO: Should be a parameter of the network that can change after training
                 atol = None
-                batch_eye = torch.eye(self.n_unknown_fee_logvars,device=inp_device).repeat((batch_sz,1,1))
+                batch_eye = torch.eye(n_null_est,device=inp_device).repeat((batch_sz,1,1))
                 # The use of linalg.lstsq is supposedly more stable than the inverse method i.e. J_est.pinv(rcond=rcond)@J_est
                 # But it doesn't support use of rtol on GPU so we will use the inverse method for now
                 # FEE_params_std_null = (batch_eye - torch.linalg.lstsq(J_est, J_est, rcond=rcond).solution)@null_std_un
                 FEE_params_std_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un).squeeze()
                 # NOTE: this is still the std not the logvar. Keeping this way so we can add to the estimated std
-                FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, self.unknown_FEE_params_logvars)
+                FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, J_est_keys_unmod)
                 # Now we need to convert the std back to logvars and then to normalized logvars
                 full_logvars_dict_un = copy.deepcopy(_unnorm_dict)
                 for key in J_est_keys_unmod:

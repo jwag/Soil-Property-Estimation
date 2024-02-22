@@ -159,14 +159,25 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
                 unc_param_name = 'd_logvar'
             else:
                 unc_param_name = param_name+'_logvar'
-            if unc_param_name in est_params.keys():
-                val_std = logvar_to_std(est_params[unc_param_name])
+            # We have nullspace uncertainty too we want to plot
+            if unc_param_name in est_params.keys() and unc_param_name+'_null' in est_params.keys(): # unc_param_name in unknown_FEE_params:
+                val_std = logvar_to_std(est_params[unc_param_name+'_nn']).detach().cpu()
                 color = 'b' # use same color if we are estimating uncertainty
+
+                # Also plot the nullspace uncertainty
+                val_std_null = logvar_to_std(est_params[unc_param_name+'_null']).detach().cpu()
+                color_null = 'k'
+                # Color the remaining uncertainty with the null
+                axs[i].fill_between(pred_step, est_val-val_std, est_val-val_std-val_std_null, alpha=0.5, color=color_null)
+                axs[i].fill_between(pred_step, est_val+val_std, est_val+val_std+val_std_null, alpha=0.5, color=color_null)
+            elif unc_param_name in est_params.keys(): #implied and unc_param_name not in unknown_FEE_params:
+                val_std = logvar_to_std(est_params[unc_param_name]).detach().cpu()
+                color = 'b'
             else:
-                val_std = logvar_to_std(params[unc_param_name])
+                val_std = logvar_to_std(params[unc_param_name]).detach().cpu()
                 # use purple if we are not estimating uncertainty
                 color = 'tab:purple'
-            val_std = val_std.detach().cpu()
+
             # 1 sigma confidence interval
             axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
 
@@ -336,7 +347,7 @@ def gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, FEERa
             df = pd.concat([df, pd.DataFrame(data)])
 
             # Add title row
-            title = 'FEE Parameter Accuracy Table for {}'.format(soil_key)
+            title = '{} Accuracy Table for {}'.format(param_name, soil_key)
             Tables.append([title, df])
             print(title)
             print(df)
@@ -1066,7 +1077,7 @@ if __name__ == '__main__':
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
                     'F_mag_nll_loss': 0.5, # Will need tuned
-                    'Fxz_nll_loss': [1.0, 0.5], # Will need tuned
+                    'Fxz_nll_loss': [1.0, 1.0], # Will need tuned
                     'Sigma_F_fee_contrib_mae_reg': 0.1,
                     'Sigma_F_fee_contribxz_mae_reg': [[1.0, 0.25], [0.25, 0.5]] # May want to change this (even weight for xx, zz, xz) (0.5 for xz and zx due to averaging)
                     }
@@ -1130,10 +1141,14 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'diff_d', 'delta', 'beta', 'rho', 'alpha'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v22 default-thin - Adding in rho and alpha for unc. Trying to get other uncertaintites to behave better.",
+        'notes' : [ "v26 default-thin - turing null weight to 0 (not disabling) and only estimating unc of params we want to track"
+                    "v25 default-thin - try again with new tensorboard session.",
+                    "v24 default-thin - only compute nullspace unc for estimated fee params with est uncertainties. also increase null_weight to 10 to better visualize separation in scatter plot",
+                    "v23 default-thin - increasing z nll weight from 0.5 to 1.0. hoep is that this will better accomodate large residual forces in z by increasing uncertainties appropriately.",
+                    "v22 default-thin - Adding in rho and alpha for unc. Trying to get other uncertaintites to behave better.",
                     "v21 default-thin - testing on default now to see if inclusin of surchage makes it more estimable. - FIXED abs bug in null unc",
                     "v0 default-old - mistake - testing on default now to see if inclusin of surchage makes it more estimable.",
                     "v45 FEE - Estimating more terms in logvars (beta this time) with idea being that uncertainty in phi will be lower in cases where unc is really coming from the other params.",
@@ -1214,7 +1229,7 @@ if __name__ == '__main__':
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 21; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 23; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
