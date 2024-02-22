@@ -713,7 +713,7 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: All of this should be the same for each run. Move into init
                 # Also, think about if this is what we wnat to use for null_std or if we want something else
                 null_logvar_dict_n = copy.deepcopy(_norm_dict)
-                null_scale = 0.0 # TODO: Should be a parmaeter of the network that can change after training
+                null_scale = 1.0 # TODO: Should be a parmaeter of the network that can change after training
                 for key in J_est_keys:
                     # Give the normalized logvar a value of 1.0 to back out the scaled std
                     null_logvar_dict_n['metadata'][key+'_logvar'] = null_scale*torch.ones(1, device=inp_device)
@@ -1570,7 +1570,9 @@ class CuttingForceLoss(nn.Module):
             # also using the covariance matrix for the FEE cutting force prediction not the total. Not sure this 
             # matters given we arent using end2end uncertainty
             # Should maybe detatch valid here?
+            # Debugging using full force for unc estimation...
             F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
             # Technically we are calling this a regularization loss as it shouldn't affect the force prediction
             reg_loss_sum += F_loss_nll

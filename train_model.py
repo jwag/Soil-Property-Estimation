@@ -1144,7 +1144,9 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v26 default-thin - turing null weight to 0 (not disabling) and only estimating unc of params we want to track"
+        'notes' : [ "v28 default-thin - Running to compare against run 27 same except change mean of mae-nll to use fee force only. Want to see how use of combined force vs fee force in nll loss affects parameters. ",
+                    "v27 default-thin - trying modification of mae-nll to use combined force again. hope is that this will result in uncertainties that correlate better with error.-- Pretty good phi correlation with null=1",
+                    "v26 default-thin - turing null weight to 0 (not disabling) and only estimating unc of params we want to track"
                     "v25 default-thin - try again with new tensorboard session.",
                     "v24 default-thin - only compute nullspace unc for estimated fee params with est uncertainties. also increase null_weight to 10 to better visualize separation in scatter plot",
                     "v23 default-thin - increasing z nll weight from 0.5 to 1.0. hoep is that this will better accomodate large residual forces in z by increasing uncertainties appropriately.",
@@ -1223,13 +1225,13 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['train','eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 23; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 27; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
