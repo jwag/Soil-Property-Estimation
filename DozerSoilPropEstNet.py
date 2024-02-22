@@ -735,8 +735,10 @@ class DozerSoilPropEstNet(nn.Module):
                     full_logvars_dict_un['metadata'][key+'_logvar_nn'] = estimates_un['metadata'][key+'_logvar'].clone()
                     # NOTE: FEE_params_std_null_metadata uses param name, but contains std here
                     full_logvars_dict_un['metadata'][key+'_logvar_null'] = pow(FEE_params_std_null_metadata[key],2).log()
+                    # Take the maximum of the null std and force propogation std. Idea is that the null std is the minimum std for estimatabiilty
+                    full_logvars_dict_un['metadata'][key+'_logvar'] = pow(torch.maximum(FEE_params_std_null_metadata[key].abs(), torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp())), 2).log()
                     # Add the std of the estimated FEE params to the std of the null FEE params then square and take the log to get the logvar
-                    full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
+                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                 full_logvars_dict_n = self.normalize(full_logvars_dict_un)
                 # Now add back into the estimates_n dict
                 for key in J_est_keys_unmod:

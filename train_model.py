@@ -168,8 +168,10 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
                 val_std_null = logvar_to_std(est_params[unc_param_name+'_null']).detach().cpu()
                 color_null = 'k'
                 # Color the remaining uncertainty with the null
-                axs[i].fill_between(pred_step, est_val-val_std, est_val-val_std-val_std_null, alpha=0.5, color=color_null)
-                axs[i].fill_between(pred_step, est_val+val_std, est_val+val_std+val_std_null, alpha=0.5, color=color_null)
+                # axs[i].fill_between(pred_step, est_val-val_std, est_val-val_std-val_std_null, alpha=0.5, color=color_null)
+                # axs[i].fill_between(pred_step, est_val+val_std, est_val+val_std+val_std_null, alpha=0.5, color=color_null)
+                # Overlay the null uncertainty. The max is what is treated as the true uncertainty
+                axs[i].fill_between(pred_step, est_val-val_std_null, est_val+val_std_null, alpha=0.5, color=color_null)
             elif unc_param_name in est_params.keys(): #implied and unc_param_name not in unknown_FEE_params:
                 val_std = logvar_to_std(est_params[unc_param_name]).detach().cpu()
                 color = 'b'
@@ -1225,7 +1227,7 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train','eval'] # ['train', 'test', 'eval']
+    task = ['eval'] # ['train', 'test', 'eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
