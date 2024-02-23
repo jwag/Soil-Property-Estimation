@@ -672,6 +672,9 @@ class DozerSoilPropEstNet(nn.Module):
             # Instead of making this dict might just be able to call this function directly
             # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
             estimates_un = self.inverse_normalize(estimates_n)
+            # Clip the logvar ranges to be within the range of the model
+            for key in self.unknown_FEE_params_logvars:
+                estimates_un['metadata'][key+'_logvar'] = torch.clamp(estimates_un['metadata'][key+'_logvar'], min=self.FEE_bounds[key+'_logvar'][0], max=self.FEE_bounds[key+'_logvar'][1])
             # This is a bit repetitive (could use metadata portion of input), but I don't want to rewrite right now
             fee_inp_dict_n = {}
             fee_inp_dict_n['metadata'] = copy.deepcopy(input['metadata'])
@@ -736,9 +739,15 @@ class DozerSoilPropEstNet(nn.Module):
                 for key in J_est_keys_unmod:
                     full_logvars_dict_un['metadata'][key+'_logvar_nn'] = estimates_un['metadata'][key+'_logvar'].clone()
                     # NOTE: FEE_params_std_null_metadata uses param name, but contains std here
-                    full_logvars_dict_un['metadata'][key+'_logvar_null'] = pow(FEE_params_std_null_metadata[key],2).log()
+                    param_std = FEE_params_std_null_metadata[key].abs()
+                    # Clip the unc to be within the bounds
+                    # param_logvar = torch.clamp(pow(param_std, 2).log(), min=self.FEE_bounds[key+'_logvar'][0], max=self.FEE_bounds[key+'_logvar'][1])
+                    # param_std = torch.sqrt(param_logvar.exp())
+                    # Disabling clipping for now
+                    param_logvar = pow(param_std, 2).log()
+                    full_logvars_dict_un['metadata'][key+'_logvar_null'] = param_logvar
                     # Take the maximum of the null std and force propogation std. Idea is that the null std is the minimum std for estimatabiilty
-                    full_logvars_dict_un['metadata'][key+'_logvar'] = pow(torch.maximum(FEE_params_std_null_metadata[key].abs(), torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp())), 2).log()
+                    full_logvars_dict_un['metadata'][key+'_logvar'] = torch.maximum(param_logvar, estimates_un['metadata'][key+'_logvar'])
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                     # Overwrite the std of the estimated FEE params with the combined uncertainties to encourage reducing the null space unc. 
                     # estimates_un['metadata'][key+'_logvar'] = full_logvars_dict_un['metadata'][key+'_logvar']

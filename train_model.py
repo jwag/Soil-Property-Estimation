@@ -1153,7 +1153,10 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v35 default-thin - That didn't work so it is reverted. Running again still without diff_d. to establish a new baseline. - stopping early because equivalent to 32",
+        'notes' : [ "v38 default-thin - changed scaling back to uniform. changed clipping bounds to 1 std at max error though.",
+                    "v37 default-thin - changed logvar scaling again so that values correspond with 1 std at max error. removed clipping from null bc it should already be limited through inv norm of null_std"
+                    "v36 default-thin - Changed logvar scaling which will affect the null vector. Also trying out clipping of logvars to keep them from being too big or too small. Want to see the effect on the correlation.",
+                    "v35 default-thin - That didn't work so it is reverted. Running again still without diff_d. to establish a new baseline. - stopping early because equivalent to 32",
                     "v34 default-thin - Testing out adding null unc into propogated unc to encourage system to move to area of parameter space that is more estimatable.",
                     "v33 default-thin - try adding diff_d unc back in. to see if that has an effect, but removing it from null unc.-Not a big effect, but maybe made phi a bit worse, delta a bit better?",
                     "v32 default-thin - removing beta and diff_d unc ests. to improve unc vs error correlation. leaving vz..- definitely better than 31 for phi and delta unc corr",

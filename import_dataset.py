@@ -305,7 +305,7 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
     # full_FEE_params_keys = list(FEE_params_clipped.keys())
     valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
     for param in full_FEE_params_keys:
-        if param in FEEClipBounds.keys():
+        if param in FEEClipBounds.keys() and '_logvar' not in param: # Don't clip the logvars
             if FEEClipBounds[param][0] is not None:
                 v = (FEE_params_clipped[param] >= FEEClipBounds[param][0])
                 valid = torch.logical_and(valid, v)
@@ -569,14 +569,20 @@ def logvar_to_std(logvar):
     return torch.sqrt(torch.exp(logvar))
 
 
-def compute_std_from_range(range, method='uniform'):
+def compute_std_from_range(range, method='uniform', std=3):
     # range: [min, max]
     # returns: standard deviation
 
-    assert method in ['uniform', 'normal'], "Invalid method: {}".format(method)
-    if method=='normal':
+    assert method in ['uniform', 'normal-centered', 'normal-max'], "Invalid method: {}".format(method)
+    if method=='normal-centered':
         # Compute the standard deviation of a normal distribution given where the range corresponds to the 99% confidence interval (i.e. +-3 sigma)
-        stddev =  abs(range[1] - range[0]) / (2*3)
+        stddev =  abs(range[1] - range[0]) / (2*std)
+    elif method=='normal-max':
+        # The maximum the uncertainty could be is where the value lies at one end of the range
+        # but the estimated value lies at the other end of the range.
+        # Let that be 1 standard deviations away
+        # Compute the standard deviation of a normal distribution given where the range corresponds to the 67% confidence interval (i.e. +1 sigma)
+        stddev =  abs(range[1] - range[0]) / (std)
     elif method=='uniform':
         # Assume a uniform distribution over the range
         # and then compute the standard deviation
@@ -586,7 +592,7 @@ def compute_std_from_range(range, method='uniform'):
 
     return stddev
 
-def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0, method='uniform'):
+def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0, method='uniform', std=3):
     # Compute uncertainty (log variance) range based on the range of the parameter and the scaling factors
     # These ranges are used for normalization of predicted uncertainties to help with training stability
     # range: [min, max]
@@ -599,7 +605,7 @@ def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0,
     # Returns: numpy array of [min_logvar, max_logvar]
 
     assert min_range_scale < max_range_scale, "min_range_scale must be <= max_range_scale"
-    std_rng = compute_std_from_range(range, method=method)
+    std_rng = compute_std_from_range(range, method=method, std=std)
     std_max = std_rng*max_range_scale
     std_min = std_rng*min_range_scale
     var_max = std_max**2
@@ -722,12 +728,14 @@ def build_FEELimits( metadata_FEE_param_names):
     # This is used for the loss function
     # These will have the same keys as FEERanges, but with _logvar appended
     for param_name in metadata_FEE_param_names: # Has the same order as metadata_FEE_param_names
-        FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.3, max_range_scale=1.0, method='uniform')
+        FEERanges[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.05, max_range_scale=1.0, method='uniform')
         # Also add in logvar ranges for the nn estimated logvars and the nullspace
         FEERanges[param_name+'_logvar_nn'] = FEERanges[param_name+'_logvar'].copy()
         FEERanges[param_name+'_logvar_null'] = FEERanges[param_name+'_logvar'].copy()
         # Also add regularization bounds for the logvars
         FEERegBounds[param_name+'_logvar'] = FEERanges[param_name+'_logvar'].copy()
+        # Add clipping at a higher values for the logvars to allow for the network to estimate larger uncertainties if necessary
+        FEEClipBounds[param_name+'_logvar'] = compute_logvar_ranges(FEERanges[param_name], min_range_scale=0.05, max_range_scale=1.0, method='normal-max',std=1)
 
 
     # Convert to tensors
@@ -748,10 +756,10 @@ def build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names):
     FEE_Metadata_std = {}
     # None means we want to force the network to estimate the uncertainty
     # This is somewhat arbitrary and may require tuning
-    range_scale = 0.05 # 5% of the range of the parameter is considered the default uncertainty, i.e. fairly accurate
-    method = 'uniform'
+    range_scale = 0.01 # 1% of the range of the parameter is considered the default uncertainty, i.e. fairly accurate
+    method = 'normal-max'
     for key in metadata_FEE_param_names:
-        FEE_Metadata_std[key] = compute_std_from_range(FEERanges[key], method=method)*range_scale
+        FEE_Metadata_std[key] = compute_std_from_range(FEERanges[key], method=method, std=3)*range_scale
 
     return FEE_Metadata_std
 
