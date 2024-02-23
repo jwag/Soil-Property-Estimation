@@ -1143,10 +1143,15 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta'], # Just testing right now
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz', 'diff_d'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v28 default-thin - Running to compare against run 27 same except change mean of mae-nll to use fee force only. Want to see how use of combined force vs fee force in nll loss affects parameters. ",
+        'notes' : [ "v33 default-thin - try adding diff_d unc back in. to see if that has an effect, but removing it from null unc.",
+                    "v32 default-thin - removing beta and diff_d unc ests. to improve unc vs error correlation. leaving vz..- definitely better than 31 for phi and delta unc corr",
+                    "v31 default-thin - removing all of the unc est params for corresponding fee params that aren't being est. except for vz. Idea is that is a noisy signal that significantly affects the direction of the frictional forces. Maybe it can account for some of the phi noise without diluting the measurements",
+                    "v30 default-thin - moving back to combined force for nll mean (see notes in word doc). running with null_scale=1 and max std. Adding a bunch of params for unc est",
+                    "v29 default-thin - Using FEE force only in mae-nll to capture residual force uncer. Adding back in beta to see if it helps with decreasing delta unc or with phi a bit. setting null_scale to 2 (should probably change logvar ranges instead)",
+                    "v28 default-thin - Running to compare against run 27 same except change mean of mae-nll to use fee force only. Want to see how use of combined force vs fee force in nll loss affects parameters. ",
                     "v27 default-thin - trying modification of mae-nll to use combined force again. hope is that this will result in uncertainties that correlate better with error.-- Pretty good phi correlation with null=1",
                     "v26 default-thin - turing null weight to 0 (not disabling) and only estimating unc of params we want to track"
                     "v25 default-thin - try again with new tensorboard session.",
@@ -1227,13 +1232,14 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['eval'] # ['train', 'test', 'eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    # task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 27; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 29; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

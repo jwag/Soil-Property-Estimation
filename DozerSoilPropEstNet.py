@@ -698,6 +698,12 @@ class DozerSoilPropEstNet(nn.Module):
 
                 # Only apply nullspace uncertainty estimation to the FEE params that are estimated and have logvars
                 J_est_keys = list(set(self.unknown_FEE_params_logvars.copy()).intersection(set(self.unknown_FEE_params.copy())))
+                if 'diff_d' in J_est_keys:
+                    # remove diff_d alltogether as we have a secondary loss on d that we use to keep it small and we know the value fairly well...
+                    J_est_keys.remove('diff_d')
+                if 'beta' in J_est_keys:
+                    # remove beta from J_est_keys as we don't estimate beta directly
+                    J_est_keys.remove('beta')
                 n_null_est = len(J_est_keys)
                 J_est_keys.sort()
                 J_est_keys_unmod = J_est_keys.copy() # Useful for combining with estimated FEE params logvars
@@ -1573,8 +1579,8 @@ class CuttingForceLoss(nn.Module):
             # matters given we arent using end2end uncertainty
             # Should maybe detatch valid here?
             # Debugging using full force for unc estimation...
-            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
-            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
             # Technically we are calling this a regularization loss as it shouldn't affect the force prediction
             reg_loss_sum += F_loss_nll
