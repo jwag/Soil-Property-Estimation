@@ -681,11 +681,7 @@ class DozerSoilPropEstNet(nn.Module):
             f_fee_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J_dict = self.FEE(combined_fee_params)
 
             if self.add_uncertainty:
-                # Combine the known and unknown FEE params logvars
-                combined_fee_params_logvars = self.combine_known_and_est_FEE_params(fee_inp_dict_un['metadata'], estimates_un['metadata'], is_logvar=True)
-                combined_fee_params_logvars = self.expand_and_flatten_FEE_params(combined_fee_params_logvars, is_logvar=True)
-                FEE_params_logvars = self.extract_FEE_params_logvars_tensor(combined_fee_params_logvars)
-                
+
                 # Now formulate the Jacobian vector taking care to ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
                 J_keys = self.metadata_FEE_param_names.copy()
                 # Remove diff_d from J_keys as we compute the jacobian wrt d not diff_d
@@ -743,6 +739,9 @@ class DozerSoilPropEstNet(nn.Module):
                     full_logvars_dict_un['metadata'][key+'_logvar_null'] = pow(FEE_params_std_null_metadata[key],2).log()
                     # Take the maximum of the null std and force propogation std. Idea is that the null std is the minimum std for estimatabiilty
                     full_logvars_dict_un['metadata'][key+'_logvar'] = pow(torch.maximum(FEE_params_std_null_metadata[key].abs(), torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp())), 2).log()
+                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
+                    # Overwrite the std of the estimated FEE params with the combined uncertainties to encourage reducing the null space unc. 
+                    # estimates_un['metadata'][key+'_logvar'] = full_logvars_dict_un['metadata'][key+'_logvar']
                     # Add the std of the estimated FEE params to the std of the null FEE params then square and take the log to get the logvar
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                 full_logvars_dict_n = self.normalize(full_logvars_dict_un)
@@ -754,7 +753,11 @@ class DozerSoilPropEstNet(nn.Module):
                 # FEE_params_std_null = FEE_params_std_null.permute(0,2,1).repeat(1,self.pred_len*self.dim_out,1)
                 # FEE_params_vars_null = pow(FEE_params_std_null, 2)
                 # FEE_params_vars_null = FEE_params_vars_null.repeat((self.pred_len,1))
-
+                    
+                # Combine the known and unknown FEE params logvars
+                combined_fee_params_logvars = self.combine_known_and_est_FEE_params(fee_inp_dict_un['metadata'], estimates_un['metadata'], is_logvar=True)
+                combined_fee_params_logvars = self.expand_and_flatten_FEE_params(combined_fee_params_logvars, is_logvar=True)
+                FEE_params_logvars = self.extract_FEE_params_logvars_tensor(combined_fee_params_logvars)
 
                 # Compute the variance of the FEE force propogated from the variance of the FEE params
                 # TODO: Document this math from my photo and add to paper

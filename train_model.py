@@ -163,6 +163,7 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
             if unc_param_name in est_params.keys() and unc_param_name+'_null' in est_params.keys(): # unc_param_name in unknown_FEE_params:
                 val_std = logvar_to_std(est_params[unc_param_name+'_nn']).detach().cpu()
                 color = 'b' # use same color if we are estimating uncertainty
+                axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
 
                 # Also plot the nullspace uncertainty
                 val_std_null = logvar_to_std(est_params[unc_param_name+'_null']).detach().cpu()
@@ -172,16 +173,22 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
                 # axs[i].fill_between(pred_step, est_val+val_std, est_val+val_std+val_std_null, alpha=0.5, color=color_null)
                 # Overlay the null uncertainty. The max is what is treated as the true uncertainty
                 axs[i].fill_between(pred_step, est_val-val_std_null, est_val+val_std_null, alpha=0.5, color=color_null)
+
+                # Fill in the remaining uncertainty with the nn uncertainty
+                # axs[i].fill_between(pred_step, est_val-val_std_null, est_val-val_std_null-val_std, alpha=0.5, color=color)
+                # axs[i].fill_between(pred_step, est_val+val_std_null, est_val+val_std_null+val_std, alpha=0.5, color=color)
             elif unc_param_name in est_params.keys(): #implied and unc_param_name not in unknown_FEE_params:
                 val_std = logvar_to_std(est_params[unc_param_name]).detach().cpu()
                 color = 'b'
+                # 1 sigma confidence interval
+                axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
             else:
                 val_std = logvar_to_std(params[unc_param_name]).detach().cpu()
                 # use purple if we are not estimating uncertainty
                 color = 'tab:purple'
+                # 1 sigma confidence interval
+                axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
 
-            # 1 sigma confidence interval
-            axs[i].fill_between(pred_step, est_val-val_std, est_val+val_std, alpha=0.5, color=color)
 
         axs[i].set_ylabel(latex_FEE_params[ylabel])
         axs[-1].set_xlabel('Step')
@@ -1143,10 +1150,12 @@ if __name__ == '__main__':
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz', 'diff_d'], # not trying w or s_q
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v33 default-thin - try adding diff_d unc back in. to see if that has an effect, but removing it from null unc.",
+        'notes' : [ "v35 default-thin - That didn't work so it is reverted. Running again still without diff_d. to establish a new baseline. - stopping early because equivalent to 32",
+                    "v34 default-thin - Testing out adding null unc into propogated unc to encourage system to move to area of parameter space that is more estimatable.",
+                    "v33 default-thin - try adding diff_d unc back in. to see if that has an effect, but removing it from null unc.-Not a big effect, but maybe made phi a bit worse, delta a bit better?",
                     "v32 default-thin - removing beta and diff_d unc ests. to improve unc vs error correlation. leaving vz..- definitely better than 31 for phi and delta unc corr",
                     "v31 default-thin - removing all of the unc est params for corresponding fee params that aren't being est. except for vz. Idea is that is a noisy signal that significantly affects the direction of the frictional forces. Maybe it can account for some of the phi noise without diluting the measurements",
                     "v30 default-thin - moving back to combined force for nll mean (see notes in word doc). running with null_scale=1 and max std. Adding a bunch of params for unc est",
