@@ -293,7 +293,7 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
     Est_Vals = torch.tensor([])
     Est_Std = None
     Vx_Vals = torch.tensor([])
-    for rd in FEE_params_dict[soil_key]['relative_density']:
+    for rd in FEE_params_dict[soil_key]['relative_density']: # In here somewhere resume for plotting partial stds...
         rd_key = 'relative_density_{:0.2f}'.format(rd.item())
         rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
         est_vals = FEE_params_dict[soil_key][param_name][rd_key]
@@ -1153,7 +1153,9 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v38 default-thin - changed scaling back to uniform. changed clipping bounds to 1 std at max error though.",
+        'notes' : [ "v40 default-thin - Pretty happy with v39. Now trying with FEE force centered NLL loss to see if we can accomodate the residual forces into the uncertainties without making the correlations worse.",
+                    "v39 default-thin - retraining without clipping logvars. Only clip at the end when we are trying to perform the correlation... individual parameter plots will not be clipped currently. Should be very similar to 32",
+                    "v38 default-thin - changed scaling back to uniform. changed clipping bounds to 1 std at max error though.",
                     "v37 default-thin - changed logvar scaling again so that values correspond with 1 std at max error. removed clipping from null bc it should already be limited through inv norm of null_std"
                     "v36 default-thin - Changed logvar scaling which will affect the null vector. Also trying out clipping of logvars to keep them from being too big or too small. Want to see the effect on the correlation.",
                     "v35 default-thin - That didn't work so it is reverted. Running again still without diff_d. to establish a new baseline. - stopping early because equivalent to 32",
@@ -1251,7 +1253,7 @@ if __name__ == '__main__':
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 29; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 39; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

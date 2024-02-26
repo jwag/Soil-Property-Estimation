@@ -305,15 +305,18 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
     # full_FEE_params_keys = list(FEE_params_clipped.keys())
     valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
     for param in full_FEE_params_keys:
-        if param in FEEClipBounds.keys() and '_logvar' not in param: # Don't clip the logvars
+        if param in FEEClipBounds.keys():
             if FEEClipBounds[param][0] is not None:
                 v = (FEE_params_clipped[param] >= FEEClipBounds[param][0])
-                valid = torch.logical_and(valid, v)
+                if '_logvar' not in param: # Don't invalidate the sample if the logvar is out of bounds
+                    valid = torch.logical_and(valid, v)
             if FEEClipBounds[param][1] is not None:
                 v = (FEE_params_clipped[param] <= FEEClipBounds[param][1])
-                valid = torch.logical_and(valid, v)
+                if '_logvar' not in param: # Don't invalidate the sample if the logvar is out of bounds
+                    valid = torch.logical_and(valid, v)
             if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
-                FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
+                if '_logvar' not in param: # Debugging. don't clamp the logvars
+                    FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
         # Don't warn for end2end as it is not in the FEEClipBounds
         # Also don't warn for logvars as they are not in the FEEClipBounds
         elif '_logvar' not in param and param not in ['end2endx', 'end2endz']:
