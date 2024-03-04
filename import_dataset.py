@@ -932,7 +932,7 @@ class TransformMetadata(object):
         # TODO: In future dataset with variable terrain height this will need to be modified for
         #       variable rho and alpha
         metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-        metadata['beta'] = 0.3 # Debuggging
+        metadata['beta'] = np.pi/4 - 0.5*metadata['phi'] #https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
         metadata['diff_d'] = 0.0
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1

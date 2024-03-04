@@ -131,13 +131,13 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
     fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], rd[0]))
     for i, param_name in enumerate(fee_params_to_plot):
         
-        if param_name != 'beta': # We don't have an actual ground truth beta
-            if param_name == 'diff_d':
-                param = params['d']
-            else:
-                param = params[param_name]
-            param = param.detach().cpu()
-            axs[i].plot(pred_step, param, label='Psuedo-Truth', color='g')
+        # if param_name != 'beta': # We don't have an actual ground truth beta
+        if param_name == 'diff_d':
+            param = params['d']
+        else:
+            param = params[param_name]
+        param = param.detach().cpu()
+        axs[i].plot(pred_step, param, label='Psuedo-Truth', color='g')
         if param_name in unknown_FEE_params: # Only plot the estimated value if it is an unknown parameter
             if param_name == 'diff_d':
                 est_val = est_params[param_name] + params['d']
@@ -979,7 +979,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
-                        add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'])
+                        add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'], beta_from_phi=self.hparams['beta_from_phi'])
 
 def find_best_epoch(ckpt_folder):
     """
@@ -1149,11 +1149,18 @@ if __name__ == '__main__':
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
+        'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v40 default-thin - Pretty happy with v39. Now trying with FEE force centered NLL loss to see if we can accomodate the residual forces into the uncertainties without making the correlations worse.",
+        'notes' : [ "v41 default-thin - testing with beta from phi",
+                    "v6 FEE-FY24 - Trying now with NLL centered on combined force. null_scale=1",
+                    "v5 FEE-FY24 - Testing on FY24 dataset now. with NLL centered on FEE force and null_scale=1",
+                    "v48 FEE - Centering mean of nll loss on combined forc. running with null_scale=-1",
+                    "v47 fee - running again bc interrupted",
+                    "v46 FEE - Testing this config on FEE dataset to see how unc est works and make sure param est still works",
+                    "v40 default-thin - Pretty happy with v39. Now trying with FEE force centered NLL loss to see if we can accomodate the residual forces into the uncertainties without making the correlations worse.",
                     "v39 default-thin - retraining without clipping logvars. Only clip at the end when we are trying to perform the correlation... individual parameter plots will not be clipped currently. Should be very similar to 32",
                     "v38 default-thin - changed scaling back to uniform. changed clipping bounds to 1 std at max error though.",
                     "v37 default-thin - changed logvar scaling again so that values correspond with 1 std at max error. removed clipping from null bc it should already be limited through inv norm of null_std"
@@ -1250,10 +1257,10 @@ if __name__ == '__main__':
     # task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 39; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 4; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 39; d_eval = 0.1
+    # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 6; d_eval = 0.1
+    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 40; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"

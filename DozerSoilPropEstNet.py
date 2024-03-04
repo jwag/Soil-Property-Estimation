@@ -473,7 +473,7 @@ class DozerSoilPropEstNet(nn.Module):
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
                  unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
                  NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True,
-                 add_uncertainty=False, add_end2end_uncertainty=False):
+                 add_uncertainty=False, add_end2end_uncertainty=False, beta_from_phi=False):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -503,6 +503,10 @@ class DozerSoilPropEstNet(nn.Module):
         self.add_end2end = add_end2end
         self.add_uncertainty = add_uncertainty
         self.add_end2end_uncertainty = add_end2end_uncertainty
+        self.beta_from_phi = beta_from_phi
+        if self.beta_from_phi:
+            assert 'phi' in unknown_FEE_params, 'Cannot have beta_from_phi without phi in unknown_FEE_params'
+            assert 'beta' in unknown_FEE_params, 'Cannot have beta_from_phi without beta in unknown_FEE_params_logvars' # Might need to change this
         assert not (self.add_end2end_uncertainty and not self.add_end2end), 'Cannot add end2end uncertainty without adding end2end forces'
         assert not (not self.physics_infused and self.add_end2end), 'Cannot add end2end forces without physics infused model'
         self.normalize = NormalizeTransform # For rescaling output forces
@@ -527,6 +531,8 @@ class DozerSoilPropEstNet(nn.Module):
         if self.physics_infused:
             # Est. FEE params are fixed across param_len
             self.n_unknown_fee = len(self.unknown_FEE_params)
+            if self.beta_from_phi and 'beta' in self.unknown_FEE_params:
+                self.n_unknown_fee -= 1
             # Number of known FEE params depends on which known FEE params have varied values within the param_len
             _, known_FEE_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params)
             # Take the end index for the last known param as the size of the compressed tensor. Should be same as _.shape[1]
@@ -628,7 +634,7 @@ class DozerSoilPropEstNet(nn.Module):
                     start_ind = 0
                     end_ind = self.n_unknown_fee
                     est_params_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params))
+                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params, beta_from_phi=self.beta_from_phi))
 
                     start_ind = end_ind
                     end_ind += self.n_unknown_fee_logvars
@@ -638,7 +644,7 @@ class DozerSoilPropEstNet(nn.Module):
                     start_ind = 0
                     end_ind = self.n_unknown_fee
                     est_params_n = torch.clone(out[:, start_ind:end_ind])
-                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params))
+                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params, beta_from_phi=self.beta_from_phi))
                 
                 start_ind = end_ind
                 end_ind += self.dim_out
@@ -661,13 +667,13 @@ class DozerSoilPropEstNet(nn.Module):
             else:
                 if self.add_uncertainty:
                     est_params_n = torch.clone(out[:, :self.n_unknown_fee])
-                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params))
+                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params, beta_from_phi=self.beta_from_phi))
 
                     est_params_logvars_n = torch.clone(out[:, self.n_unknown_fee:])
                     estimates_n['metadata'].update(self.unpack_fee_params(est_params_logvars_n, self.unknown_FEE_params_logvars, is_logvar=True))
                 else:
                     est_params_n = torch.clone(out)
-                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params))
+                    estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.unknown_FEE_params, beta_from_phi=self.beta_from_phi))
 
             # Instead of making this dict might just be able to call this function directly
             # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
@@ -679,7 +685,14 @@ class DozerSoilPropEstNet(nn.Module):
             fee_inp_dict_n = {}
             fee_inp_dict_n['metadata'] = copy.deepcopy(input['metadata'])
             fee_inp_dict_un = self.inverse_normalize(fee_inp_dict_n)
-            combined_fee_params = self.combine_known_and_est_FEE_params(fee_inp_dict_un['metadata'], estimates_un['metadata'])
+            combined_fee_params = self.combine_known_and_est_FEE_params(fee_inp_dict_un['metadata'], estimates_un['metadata'], beta_from_phi=self.beta_from_phi)
+            # Add back in beta if we are estimating it from phi
+            if self.beta_from_phi:
+                beta_from_phi_dict_un = copy.deepcopy(_unnorm_dict)
+                beta_from_phi_dict_un['metadata']['beta'] = combined_fee_params['beta']
+                beat_from_phi_dict_n = self.normalize(beta_from_phi_dict_un)
+                estimates_n['metadata']['beta'] = beat_from_phi_dict_n['metadata']['beta']
+
             combined_fee_params = self.expand_and_flatten_FEE_params(combined_fee_params)
             f_fee_un, N_gamma_beta, dN_gamma_beta, N_c, angsum, delta_leq_phi, J_dict = self.FEE(combined_fee_params)
 
@@ -725,7 +738,7 @@ class DozerSoilPropEstNet(nn.Module):
                 null_logvar_dict_un = self.inverse_normalize(null_logvar_dict_n)
                 null_std_un = torch.sqrt(torch.stack([ null_logvar_dict_un['metadata'][key+'_logvar'] for key in J_est_keys]).exp())
 
-                rtol = 0.01 # TODO: Should be a parameter of the network that can change after training
+                rtol = 1e-2 # TODO: Should be a parameter of the network that can change after training
                 atol = None
                 batch_eye = torch.eye(n_null_est,device=inp_device).repeat((batch_sz,1,1))
                 # The use of linalg.lstsq is supposedly more stable than the inverse method i.e. J_est.pinv(rcond=rcond)@J_est
@@ -749,7 +762,7 @@ class DozerSoilPropEstNet(nn.Module):
                     # Take the maximum of the null std and force propogation std. Idea is that the null std is the minimum std for estimatabiilty
                     full_logvars_dict_un['metadata'][key+'_logvar'] = torch.maximum(param_logvar, estimates_un['metadata'][key+'_logvar'])
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = estimates_un['metadata'][key+'_logvar'] # DEBUGGING no nulll now
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = param_logvar
+                    # full_logvars_dict_un['metadata'][key+'_logvar'] = param_logvar # Debugging no force unc
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                     # Overwrite the std of the estimated FEE params with the combined uncertainties to encourage reducing the null space unc. 
                     # estimates_un['metadata'][key+'_logvar'] = full_logvars_dict_un['metadata'][key+'_logvar']
@@ -867,7 +880,7 @@ class DozerSoilPropEstNet(nn.Module):
     
     # Will return a dictionary with all FEE params or FEE param logvars without diff_d or diff_d_logvar
     # Thsi is where the logic of how diff_d and d interact is implemented
-    def combine_known_and_est_FEE_params(self, known_fee_params_dict, est_FEE_params_dict, is_logvar=False):
+    def combine_known_and_est_FEE_params(self, known_fee_params_dict, est_FEE_params_dict, is_logvar=False, beta_from_phi=False):
         assert torch.all(known_fee_params_dict['normalized'] == est_FEE_params_dict['normalized']), 'Known and estimated FEE params must have the same normalization status'
         combined_fee_params_dict = {}
         for key in self.metadata_FEE_param_names:
@@ -877,6 +890,9 @@ class DozerSoilPropEstNet(nn.Module):
                 combined_fee_params_dict[key] = known_fee_params_dict[key].clone()
             if key in est_FEE_params_dict:
                 combined_fee_params_dict[key] = est_FEE_params_dict[key].clone()
+            if key == 'beta' and beta_from_phi:
+                # Add in value for beta derived from phi
+                combined_fee_params_dict[key] = torch.pi/4 - 0.5*est_FEE_params_dict['phi'].clone()
             if key not in combined_fee_params_dict:
                 raise Exception('Key {} not found in either known or estimated FEE params'.format(key))
         
@@ -969,9 +985,13 @@ class DozerSoilPropEstNet(nn.Module):
         return out, pack_inds
     
     # TODO: If needed we can make this work with pack_inds instead of assuming the order of the keys
-    def unpack_fee_params(self, packed_params, param_names, is_logvar=False):
+    def unpack_fee_params(self, packed_params, param_names, is_logvar=False, beta_from_phi=False):
         params_dict = {}
-        for i, name in enumerate(param_names):
+        param_names_copy = param_names.copy()
+        if beta_from_phi and 'beta' in param_names_copy:
+            # Skip adding beta here. Will be added later when properly normalized
+            param_names_copy.remove('beta')
+        for i, name in enumerate(param_names_copy):
             if is_logvar:
                 name = name + '_logvar'
             params_dict[name] = packed_params[:, i]
@@ -1593,8 +1613,8 @@ class CuttingForceLoss(nn.Module):
             # matters given we arent using end2end uncertainty
             # Should maybe detatch valid here?
             # Debugging using full force for unc estimation...
-            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
-            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee) 
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
             # Technically we are calling this a regularization loss as it shouldn't affect the force prediction
             reg_loss_sum += F_loss_nll
