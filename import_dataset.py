@@ -10,7 +10,8 @@ import copy
 
 # Defining here because I'm not sure where else to put it
 metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                              'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz', 's_q']
+                            'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz', 's_q']
+                            # 'rho', 'w', 'Q', 'd', 'beta', 'res_beta', 'diff_d', 'vx', 'vz', 's_q']
 metadata_FEE_param_names.sort() # Sort the list so that it is always in the same order and sort can be used elsewhere
 
 # Useful for decoding the metadata tensor into the params in the FEE network
@@ -649,7 +650,12 @@ def build_FEELimits( metadata_FEE_param_names):
     # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
     # FEEClipBounds['beta'] = [0.2, 0.5] #tweaking lower to encourage smaller values
-    FEEClipBounds['beta'] = [0.2, 0.6]
+    # FEEClipBounds['beta'] = [0.2, 0.6] 
+    # The .1 rad buffer is somewhat arbitrary, but shouldn't be 0 as this results in the nan values
+    beta_buffer = 0.1
+    FEEClipBounds['beta'] = [torch.pi/4 - 0.5*FEEClipBounds['phi'][1] + beta_buffer, torch.pi/4 - 0.5*FEEClipBounds['phi'][0] - beta_buffer]
+    # Not clipping res_beta as it is added to beta in the network prior to clipping beta
+    # FEEClipBounds['res_beta'] = [None, None]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
@@ -668,6 +674,11 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERegBounds['d'][0] = None
     FEERegBounds['c'][1] = 20e3 
     FEERegBounds['phi'] = [15*torch.pi/180, 55*torch.pi/180]
+    # Allow for some deviation of beta from the phi derived value
+    # allowed_res_beta_ = 0.1
+    # FEERegBounds['res_beta'] = [-allowed_res_beta_, allowed_res_beta_]
+    # TODO: Consider adding tighter regularization of beta
+    # FEERegBounds['beta'] = [torch.pi/4 - 0.5*FEERegBounds['phi'][1] - allowed_res_beta_, torch.pi/4 - 0.5*FEERegBounds['phi'][0] + allowed_res_beta_]
     FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
     # We do want to regularize diff_d to stay small even though we don't want to clip it
     allowed_diff_d_ = 0.5 # 10 cm total
@@ -713,7 +724,10 @@ def build_FEELimits( metadata_FEE_param_names):
     # This is a bit hacky, but based on graphing beta for the known alpha, rho, and range of delta and phi values
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
     # FEERanges['beta'] = [0.2, 0.3] # Making a lot smaller to encourage smaller values
-    FEERanges['beta'] = [0.2, 0.6] 
+    # FEERanges['beta'] = [0.2, 0.6]
+    # allowed_res_beta_ = 0.1
+    # FEERanges['res_beta'] = [-allowed_res_beta_, allowed_res_beta_]
+    FEERanges['beta'] = [torch.pi/4 - 0.5*FEERanges['phi'][1], torch.pi/4 - 0.5*FEERanges['phi'][0]] # Could increase range by res beta, but that would just change scaling of the regularization
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
@@ -850,6 +864,7 @@ def build_force_covar_ranges(std, physics_infused=False):
         # We will assume that these are 100% of the force covariance for simplicty
         J_keys = get_metadata_FEE_param_names()
         del J_keys[J_keys.index('diff_d')] # diff_d is not used in the FEE model itself
+        # del J_keys[J_keys.index('res_beta')] # res_beta is not used in the FEE model itself
         del J_keys[J_keys.index('s_q')] 
         n_el = len(J_keys)
         # Add a dimension for the number of elements after the first dimension
@@ -933,6 +948,7 @@ class TransformMetadata(object):
         #       variable rho and alpha
         metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['beta'] = np.pi/4 - 0.5*metadata['phi'] #https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+        # metadata['res_beta'] = 0.0
         metadata['diff_d'] = 0.0
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1

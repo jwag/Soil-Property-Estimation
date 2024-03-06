@@ -337,7 +337,7 @@ def gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, FEERa
         del param_names[param_names.index('relative_density')]
         del param_names[param_names.index('end2endx')]
         del param_names[param_names.index('end2endz')]
-        del param_names[param_names.index('beta')]
+        # del param_names[param_names.index('beta')]
         # Remove all param names that have logvar in the name as well
         param_names = [param_name for param_name in param_names if not re.search(r'_logvar', param_name)]
         for param_name in param_names:
@@ -1071,7 +1071,7 @@ if __name__ == '__main__':
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
-                    'diff_d_mse_reg': 0.05,
+                    'diff_d_mse_reg': 0.2,
                     'c_mae_reg': 0.03, # Not Used
                     'beta_mae_reg': 1.0, # Not Used
                     'phi_mae_reg': 0.01, # Not Used
@@ -1148,13 +1148,18 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta','beta', 'diff_d'],
-        'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'diff_d'],
+        'beta_from_phi': False, # If true then beta will be estimated from phi using pi/4-.5*phi
         # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v41 default-thin - testing with beta from phi",
+        'notes' : [ "v46 default-thin - adding back in diff_d, still pgt beta from phi, upped diff_d_mse_reg to 0.2 from 0.05",
+                    "v45 default-thin - Think that bug in 43 uncovered that if diff_d is very small that when beta is provided from ground truth phi, the model ests. phi much better. Disabling diff_d for test. - helped a bit, but still same mag loss ish. much better phi est for sand and gravel though. should consider increasing diff_d_mse. better perf must be due to large nll loss forcing network out of local min.",
+                    "v44 default-thin - fixing bug in combining uncertainties that made last force unc use only pre-computed small fixed values",
+                    "v43 default-thin - testing with beta derived from pseudo-ground truth phi. Hoping to see phi be more corect if beta computed via pi/4-.5*phi",
+                    "v42 default-thin - testing with beta from phi but changed clipping to be larger range",
+                    "v41 default-thin - testing with beta from phi",
                     "v6 FEE-FY24 - Trying now with NLL centered on combined force. null_scale=1",
                     "v5 FEE-FY24 - Testing on FY24 dataset now. with NLL centered on FEE force and null_scale=1",
                     "v48 FEE - Centering mean of nll loss on combined forc. running with null_scale=-1",
