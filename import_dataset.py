@@ -10,8 +10,7 @@ import copy
 
 # Defining here because I'm not sure where else to put it
 metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-                            'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz', 's_q']
-                            # 'rho', 'w', 'Q', 'd', 'beta', 'res_beta', 'diff_d', 'vx', 'vz', 's_q']
+                            'rho', 'w', 'Q', 'd', 'beta', 'vx', 'vz', 's_q']
 metadata_FEE_param_names.sort() # Sort the list so that it is always in the same order and sort can be used elsewhere
 
 # Useful for decoding the metadata tensor into the params in the FEE network
@@ -173,10 +172,14 @@ def unchunk_data(data):
     
     def process_output_metadata(out_meta, batch_idx, pred_len=10):
         if hasattr(out_meta, 'shape'):
-            ret_meta = torch.unsqueeze(out_meta[batch_idx],dim=0)
-            # expand the single sample to the length of the prediction sequence
-            ret_meta = ret_meta.expand(pred_len)
-            samp_type = 'single_expanded_to_multi'
+            if len(out_meta.shape) == 2: # This is a pred_len sequence (likely from residual)
+                ret_meta = out_meta[batch_idx]
+                samp_type = 'multi'
+            else: # This is a single sample for the seq_len
+                ret_meta = torch.unsqueeze(out_meta[batch_idx],dim=0)
+                # expand the single sample to the length of the prediction sequence
+                ret_meta = ret_meta.expand(pred_len)
+                samp_type = 'single_expanded_to_multi'
         else:
             ret_meta = out_meta[batch_idx]
             samp_type = 'single_non_tensor'
@@ -287,16 +290,14 @@ def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violat
         FEE_params_clipped[param] = FEE_params[param]
     # TODO: This should be done in one location instead of here and in the FEE model
     additional_FEE_params_keys = []
-    # Add angsum and delta_leq_phi and augment d using diff_d as this is how it is done in the loss
+    # Compute angsum and delta_leq_phi then add them to the full_FEE_params_keys list 
+    # TODO: Rework this so that these values are obtained from the network itself. Shouldn't be doing this math in multiple places
     if 'delta' in FEE_params_keys or 'rho' in FEE_params_keys or 'phi' in FEE_params_keys or 'beta' in FEE_params_keys:
         FEE_params_clipped['angsum'] = FEE_params_clipped['delta'] + FEE_params_clipped['rho'] + FEE_params_clipped['phi'] + FEE_params_clipped['beta']
         additional_FEE_params_keys.append('angsum')
     if 'phi' in FEE_params_keys or 'delta' in FEE_params_keys:
         FEE_params_clipped['delta_leq_phi'] = FEE_params_clipped['phi'] - FEE_params_clipped['delta']
         additional_FEE_params_keys.append('delta_leq_phi')
-    if 'diff_d' in FEE_params_keys:
-        FEE_params_clipped['d'] = FEE_params_clipped['d'] + FEE_params_clipped['diff_d']
-        additional_FEE_params_keys.append('d')
     # Note that we are using the FEEClipBounds not the FEERegBounds here meanning that d is 
     # clipped to be > 0 and the FEE is deemed invalid if d < 0. This is what we want because
     # we don't want the plotting to show the FEE parameters for only valid model configurations
@@ -403,9 +404,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
         rd_key = 'relative_density_{:0.2f}'.format(rd.item())
         # Loop through params for this sequence
         for param_name in FEE_params_pred.keys():
-            if param_name == 'diff_d':
-                est_val = FEE_params_vx['d'] + FEE_params_pred['diff_d']
-                param_name = 'd'
+            if '_res' in param_name:
+                continue # Don't include the residuals in the charts
             else:
                 est_val = FEE_params_pred[param_name]
             if param_name not in est_FEE_params_dict[soil_key]:
@@ -416,8 +416,8 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
                 else:
                     est_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((est_FEE_params_dict[soil_key][param_name][rd_key], est_val), dim=0)
         for param_name in FEE_params_vx.keys():
-            if param_name == 'diff_d':
-                continue # We don't want diff_d in the vx dict we just want d
+            if '_res' in param_name:
+                continue # Don't include the residuals in the charts
             else:
                 vx_val = FEE_params_vx[param_name]
             if param_name not in vx_FEE_params_dict[soil_key]:
@@ -550,18 +550,12 @@ def batch_std_mean(loader, metadata_FEE_param_names):
             for mkey in metadata_FEE_param_names:
                 std[key][mkey], mean[key][mkey] = compute_std_mean_from_moments(fst_moment[key][mkey], snd_moment[key][mkey], cnt[key][mkey])
                 # Possibly override the mean and std for parameters that we don't have measurements of in the dataset
-                # e.g. beta, diff_d. SHould use limits from FEERanges probably
+                # e.g. beta. SHould use limits from FEERanges probably
                 if mkey == 'beta':
-                    continue
-                    mean[key][mkey] = (0.0 - torch.pi/2)/2
-                    std[key][mkey] = 0.25
-                elif mkey == 'diff_d':
                     # Force to be NaN so that it throws an error if we try to use it later
                     mean[key][mkey] = torch.tensor([np.NAN])
                     std[key][mkey] = torch.tensor([np.NAN])
                     continue
-                    mean[key][mkey] = 0.0
-                    std[key][mkey] = 0.05
         else:
             std[key], mean[key] = compute_std_mean_from_moments(fst_moment[key], snd_moment[key], cnt[key])
     return std, mean
@@ -654,14 +648,14 @@ def build_FEELimits( metadata_FEE_param_names):
     # The .1 rad buffer is somewhat arbitrary, but shouldn't be 0 as this results in the nan values
     beta_buffer = 0.1
     FEEClipBounds['beta'] = [torch.pi/4 - 0.5*FEEClipBounds['phi'][1] + beta_buffer, torch.pi/4 - 0.5*FEEClipBounds['phi'][0] - beta_buffer]
-    # Not clipping res_beta as it is added to beta in the network prior to clipping beta
-    # FEEClipBounds['res_beta'] = [None, None]
+    # Not clipping beta_res as it is added to beta in the network prior to clipping beta
+    FEEClipBounds['beta_res'] = [None, None]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
-    # We are not clipping diff_d because it is added to d in the network prior to clipping d
-    FEEClipBounds['diff_d'] = [None, None]
+    # We are not clipping d_res because it is added to d in the network prior to clipping d
+    FEEClipBounds['d_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     # Max commanded velocity is 1 m/s, but system is a bit oscillatory sometimes resulting in higher velocities. 
     FEEClipBounds['vx'] = [-2, 2]
     FEEClipBounds['vz'] = [-2, 2] 
@@ -680,9 +674,9 @@ def build_FEELimits( metadata_FEE_param_names):
     # TODO: Consider adding tighter regularization of beta
     # FEERegBounds['beta'] = [torch.pi/4 - 0.5*FEERegBounds['phi'][1] - allowed_res_beta_, torch.pi/4 - 0.5*FEERegBounds['phi'][0] + allowed_res_beta_]
     FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
-    # We do want to regularize diff_d to stay small even though we don't want to clip it
-    allowed_diff_d_ = 0.5 # 10 cm total
-    FEERegBounds['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    # We do want to regularize d_res to stay small even though we don't want to clip it
+    allowed_d_res_ = 0.5 # 10 cm total
+    FEERegBounds['d_res'] = [-allowed_d_res_, allowed_d_res_]
     FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
 
 
@@ -725,14 +719,14 @@ def build_FEELimits( metadata_FEE_param_names):
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
     # FEERanges['beta'] = [0.2, 0.3] # Making a lot smaller to encourage smaller values
     # FEERanges['beta'] = [0.2, 0.6]
-    # allowed_res_beta_ = 0.1
-    # FEERanges['res_beta'] = [-allowed_res_beta_, allowed_res_beta_]
+    allowed_beta_res_ = 0.1
+    FEERanges['beta_res'] = [-allowed_beta_res_, allowed_beta_res_]
     FEERanges['beta'] = [torch.pi/4 - 0.5*FEERanges['phi'][1], torch.pi/4 - 0.5*FEERanges['phi'][0]] # Could increase range by res beta, but that would just change scaling of the regularization
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
-    allowed_diff_d_ = 0.05 # 10 cm
-    FEERanges['diff_d'] = [-allowed_diff_d_, allowed_diff_d_]
+    allowed_d_res_ = 0.05 # 10 cm
+    FEERanges['d_res'] = [-allowed_d_res_, allowed_d_res_]
     FEERanges['vx'] = [0, 1] # Max commanded velocity is 1 m/s
     FEERanges['vz'] = [-1, 1] # Not sure what this should be exactly
     FEERanges['delta_leq_phi'] = FEERanges['delta'] # phi - delta >= 0 # shouldn't really be used now, but would be cleaner if we did
@@ -863,9 +857,7 @@ def build_force_covar_ranges(std, physics_infused=False):
         # These are the contributions to the force covariance from the FEE parameters
         # We will assume that these are 100% of the force covariance for simplicty
         J_keys = get_metadata_FEE_param_names()
-        del J_keys[J_keys.index('diff_d')] # diff_d is not used in the FEE model itself
-        # del J_keys[J_keys.index('res_beta')] # res_beta is not used in the FEE model itself
-        del J_keys[J_keys.index('s_q')] 
+        del J_keys[J_keys.index('s_q')] # s_q is not currently estimatable or computed by the FEE Jacobian
         n_el = len(J_keys)
         # Add a dimension for the number of elements after the first dimension
         # should be (min/max, J element, 2x2cov) = (2, n_el, 2, 2)
@@ -883,8 +875,6 @@ class TransformMetadata(object):
     def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
-        # self.metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
-        #                       'rho', 'w', 'Q', 'd', 'beta', 'diff_d', 'vx', 'vz']
         self.metadata_FEE_param_names = metadata_FEE_param_names
 
         # The length of time backwards from the end of the sample that will be included
@@ -948,8 +938,6 @@ class TransformMetadata(object):
         #       variable rho and alpha
         metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
         metadata['beta'] = np.pi/4 - 0.5*metadata['phi'] #https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
-        # metadata['res_beta'] = 0.0
-        metadata['diff_d'] = 0.0
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1
         neg_start = min(neg_start, len(data['velocity']))

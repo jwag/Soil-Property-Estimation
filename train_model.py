@@ -33,7 +33,7 @@ import re
 f_x_max = 30000.0
 f_z_max = 20000.0
 f_mag_max = math.sqrt(f_x_max**2+f_z_max**2)
-latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\\rho$', "alpha": '$\\alpha$', "w": '$w$', "diff_d": "$\Delta d$", "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
+latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\\rho$', "alpha": '$\\alpha$', "w": '$w$', "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
 # Function x**(1/2)
 def sqrt_forward(x):
     return x**(1/2)
@@ -131,34 +131,19 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
     fig.suptitle('$\hat{\Theta}_u$'+':  Sequence: {}, Soil: {}, $I_d$={:0.2f}'.format(seq, input['metadata']['soil_type'], rd[0]))
     for i, param_name in enumerate(fee_params_to_plot):
         
-        # if param_name != 'beta': # We don't have an actual ground truth beta
-        if param_name == 'diff_d':
-            param = params['d']
-        else:
-            param = params[param_name]
+        param = params[param_name]
         param = param.detach().cpu()
         axs[i].plot(pred_step, param, label='Psuedo-Truth', color='g')
         if param_name in unknown_FEE_params: # Only plot the estimated value if it is an unknown parameter
-            if param_name == 'diff_d':
-                est_val = est_params[param_name] + params['d']
-                ylabel = 'd'
-            else:
-                est_val = est_params[param_name]
-                ylabel = param_name
-            est_val = est_val.detach().cpu()
+            est_val = est_params[param_name].detach().cpu()
+            ylabel = param_name
             axs[i].plot(pred_step, est_val, label='Estimated', color='b')
         if add_uncertainty:
             if param_name not in unknown_FEE_params:
                 # Need to use the true value of the parameter to center the uncertaity on
-                if param_name == 'diff_d':
-                    raise ValueError("diff_d should be in unknown_FEE_params if in unknown_FEE_params_logvars")
                 est_val = params[param_name].detach().cpu()
                 ylabel = param_name
-            # Let d_logvar be used for variance if diff_d uncertainty isn't being estimated
-            if param_name == 'diff_d' and not('diff_d_logvar' in est_params.keys()):
-                unc_param_name = 'd_logvar'
-            else:
-                unc_param_name = param_name+'_logvar'
+            unc_param_name = param_name+'_logvar'
             # We have nullspace uncertainty too we want to plot
             if unc_param_name in est_params.keys() and unc_param_name+'_null' in est_params.keys(): # unc_param_name in unknown_FEE_params:
                 val_std = logvar_to_std(est_params[unc_param_name+'_nn']).detach().cpu()
@@ -196,10 +181,7 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
         # Set range of y axis using expected FEERanges
         range_buffer_factor = 0.1
         if param_name in FEERanges.keys():
-            if param_name == 'diff_d':
-                range = FEERanges['d']
-            else:
-                range = FEERanges[param_name]
+            range = FEERanges[param_name]
             range = range.cpu().numpy()
             range_buffer = (range[1]-range[0])*range_buffer_factor
             range = [range[0]-range_buffer, range[1]+range_buffer]
@@ -874,7 +856,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
         return CuttingForceLoss(self.hparams['physics_infused'], self.hparams['add_end2end'], self.hparams['add_uncertainty'],
                                 self.normalize_transform, self.inverse_data_transform, self.FEERegBounds, get_metadata_FEE_param_names(),
-                                self.hparams["unknown_FEE_params"], self.hparams['unknown_FEE_params_logvars'], self.hparams["loss_type"], self.hparams["loss_weights"],
+                                self.hparams["unknown_FEE_params"], self.hparams['residual_FEE_params'], self.hparams['unknown_FEE_params_logvars'], self.hparams["loss_type"], self.hparams["loss_weights"],
                                 self.hparams["pred_len"])
 
     def _build_trainer(self):
@@ -976,7 +958,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
+                        residual_FEE_params=self.hparams['residual_FEE_params'], unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
                         add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'], beta_from_phi=self.hparams['beta_from_phi'])
@@ -1071,10 +1053,8 @@ if __name__ == '__main__':
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
-                    'diff_d_mse_reg': 0.2,
-                    'c_mae_reg': 0.03, # Not Used
-                    'beta_mae_reg': 1.0, # Not Used
-                    'phi_mae_reg': 0.01, # Not Used
+                    'd_res_mse_reg': 0.2, # possibly revert to 0.05
+                    # 'beta_res_mae_reg': 0.1, # possibly revert to 0.05 # comment in our out to disable these res reg terms
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
@@ -1148,13 +1128,15 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'diff_d'],
-        'beta_from_phi': False, # If true then beta will be estimated from phi using pi/4-.5*phi
-        # 'unknown_FEE_params': ['beta','diff_d'], # Don't estiamte any FEE params just use to get end2end
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta'],
+        'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
+        'residual_FEE_params': ['d', 'beta'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v46 default-thin - adding back in diff_d, still pgt beta from phi, upped diff_d_mse_reg to 0.2 from 0.05",
+        'notes' : [ "v54 default-thin - debugging with beta_from_phi enabled",
+                    "v47-53 default-thin - debugging changes to residual fee params now",
+                    "v46 default-thin - adding back in diff_d, still pgt beta from phi, upped diff_d_mse_reg to 0.2 from 0.05",
                     "v45 default-thin - Think that bug in 43 uncovered that if diff_d is very small that when beta is provided from ground truth phi, the model ests. phi much better. Disabling diff_d for test. - helped a bit, but still same mag loss ish. much better phi est for sand and gravel though. should consider increasing diff_d_mse. better perf must be due to large nll loss forcing network out of local min.",
                     "v44 default-thin - fixing bug in combining uncertainties that made last force unc use only pre-computed small fixed values",
                     "v43 default-thin - testing with beta derived from pseudo-ground truth phi. Hoping to see phi be more corect if beta computed via pi/4-.5*phi",
@@ -1262,10 +1244,10 @@ if __name__ == '__main__':
     # task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
+    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 6; d_eval = 0.1
-    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 40; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 40; d_eval = 0.1
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
