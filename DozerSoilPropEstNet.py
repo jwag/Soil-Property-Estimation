@@ -426,6 +426,12 @@ class FEE(nn.Module):
         #   Also add the normalization before the ouput layer possibly or add it at the loss, but maybe add a flag that says whether to normalize or not
         return F_, N_gamma_beta, dN_gamma_beta, N_c, angsum_no_limits, delta_leq_phi, J # TODO: Consider returning params here instead of directly from transformer and include limits...
 
+    def get_beta_from_phi(self, phi):
+        # Compute beta from phi with some assumptions about the other soil properties
+        # see: https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+        beta = torch.pi/4 - 0.5*phi
+        return beta
+    
 def expand_and_flatten(Dict, pred_len, keys=None):
     # Expand the tensor to be pred_len long for each batch if it is 1D
     # Then Flatten the tensor to be 1D
@@ -894,33 +900,57 @@ class DozerSoilPropEstNet(nn.Module):
         assert torch.all(known_fee_params_dict['normalized'] == False), 'Known FEE params must be un-normalized before combining with estimated FEE params'
         assert torch.all(est_FEE_params_dict['normalized'] == False), 'Estimated FEE params must be un-normalized before combining with known FEE params'
         combined_fee_params_dict = {}
-        for key in self.metadata_FEE_param_names:
-            if beta_from_phi and key == 'beta':
-                if 'phi' in est_FEE_params_dict:
-                    # TODO: Consider detaching gradient here so as to not have beta est affect phi est.
-                    combined_fee_params_dict[key] = torch.pi/4 - 0.5*est_FEE_params_dict['phi'].clone().detach()
-                else:
-                    combined_fee_params_dict[key] = torch.pi/4 - 0.5*known_fee_params_dict['phi'].clone()
+        params = self.metadata_FEE_param_names.copy()
+        params.remove('beta') # We will add beta back in after this loop to simplify logic
+        for key in params:
             if key in self.residual_FEE_params:
                 est_res_params = est_FEE_params_dict[key+'_res'].clone()
-                if beta_from_phi and key == 'beta':
-                    # beta was computed from phi above and placed in the combined dict
-                    base_params = combined_fee_params_dict[key].clone()
-                else:
-                    base_params = known_fee_params_dict[key].clone()
+                base_params = known_fee_params_dict[key].clone()
                 if est_res_params.shape != base_params.shape:
                     # Assumption is that base_params is size (batch_sz,pred_len), where as base_params is only (batch_sz)
                     # so we need to unsqueeze it to add them together
                     est_res_params = est_res_params.unsqueeze(dim=1)
                 # Now combine the base with the residual
                 combined_fee_params_dict[key] = base_params + est_res_params
-            elif key in self.unknown_FEE_params:
+            elif key in self.unknown_FEE_params: # and not a residual param
                 combined_fee_params_dict[key] = est_FEE_params_dict[key].clone()
-            elif key in self.known_FEE_params:
+            elif key in self.known_FEE_params: # and not a residual param or unknown param
                 combined_fee_params_dict[key] = known_fee_params_dict[key].clone()
             else:
                 # Should never occur if we did our set math right in the init
                 raise Exception('Key {} not found in either known or estimated FEE params'.format(key))
+        
+        # Now add beta back in accounting for fact that it may additionally be computed from phi
+        # I don't like how there is so much repition here, but it ensures that beta could be computed from phi
+        # even in the case that phi is a residual param
+        if beta_from_phi:
+            # TODO: Think about detatching here to keep estimation of beta separte from that of phi even if it is a residual param
+            phi_for_beta = combined_fee_params_dict['phi'].clone().detach()
+        if 'beta' in self.residual_FEE_params:
+            est_res_params = est_FEE_params_dict['beta_res'].clone()
+            if beta_from_phi:
+                # beta was computed from phi above and placed in the combined dict
+                base_params = self.FEE.get_beta_from_phi(phi_for_beta)
+            else:
+                base_params = known_fee_params_dict['beta'].clone()
+            if est_res_params.shape != base_params.shape:
+                # Assumption is that base_params is size (batch_sz,pred_len), where as base_params is only (batch_sz)
+                # so we need to unsqueeze it to add them together
+                est_res_params = est_res_params.unsqueeze(dim=1)
+            # Now combine the base with the residual
+            combined_fee_params_dict['beta'] = base_params + est_res_params
+        elif 'beta' in self.unknown_FEE_params: # and not a residual param
+            if beta_from_phi: # beta is unknown, but not residual, and computed from phi, therefore it is not independent
+                # beta was computed from phi above and placed in the combined dict
+                combined_fee_params_dict['beta'] = self.FEE.get_beta_from_phi(phi_for_beta)
+            else: # beta is unknown, but not residual, and not computed from phi, therefore it is independently estimated
+                combined_fee_params_dict['beta'] = est_FEE_params_dict['beta'].clone()
+        elif 'beta' in self.known_FEE_params: # and not a residual param or unknown param
+            # beta_from_phi cannot be true if beta is a known param
+            combined_fee_params_dict['beta'] = known_fee_params_dict['beta'].clone()
+        else:
+            # Should never occur if we did our set math right in the init
+            raise Exception('Key {} not found in either known or estimated FEE params'.format('beta'))
         
         combined_fee_params_dict['normalized'] = known_fee_params_dict['normalized'].clone()
         return combined_fee_params_dict
