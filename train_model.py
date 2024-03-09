@@ -404,8 +404,8 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
-    markers = ['o', '^', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
-    force_labels = ['$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg}) + F^r_\mathrm{avg}$', '$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg})$', '$F^\mathrm{FEE}(\Theta})$']
+    markers = ['^', 'o', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    force_labels = ['$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg}) + F^r_\mathrm{avg}$', '$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg})$', '$F^\mathrm{FEE}(\Theta)$']
     linestyles = ['-.', '-', '--']
     soil_keys = list(est_FEE_params_dict.keys())
     for s, soil_key in enumerate(soil_keys):
@@ -521,9 +521,7 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
     legend_helper_func = lambda m,c,l: plt.plot([],[],marker=m, color=c, ls=l)[0]
     soil_handles = [legend_helper_func("s", colors[s], 'none') for s in range(len(soil_keys))]
     force_handles = [legend_helper_func(markers[f_i], "k", linestyles[f_i]) for f_i in range(len(force_labels))]
-    soil_labels = list(est_FEE_params_dict.keys())
-    force_handles = [legend_helper_func(markers[s], "k") for s in range(len(est_FEE_params_dict))]
-    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_labels, handletextpad=0,loc='upper left',fontsize=fontsize-4)
+    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_keys, handletextpad=0,loc='upper left',fontsize=fontsize-4)
     axs[0].add_artist(soil_legend)
     force_legend = axs[0].legend(handles=force_handles, labels=force_labels, handletextpad=0,loc='lower left',fontsize=fontsize-4)
     axs[0].add_artist(force_legend)
@@ -550,13 +548,13 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict):
     # Averaging over forces not over parameters
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
-    markers = ['o', '^', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    markers = ['^', 'o', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
     linestyles = ['-.', '-', '--']
     # Warning: This order is hardcoded here
     supported_est_force_keys = ['cuttingForce', 'cuttingForce_FEE']
     supported_vx_force_keys = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
     # [est_cuttingForce err, est cuttingForce_FEE err, vx cuttingForce_FEE_beta_from_phi err]
-    force_labels = ['$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{FEE})\\right|_\mathrm{avg}$', 
+    force_labels = ['$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{r})\\right|_\mathrm{avg}$', 
                     '$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$',
                     '$\left|F - F^\mathrm{FEE}(\Theta)\\right|_\mathrm{avg}$']
     soil_keys = list(est_Forces_dict.keys())
@@ -609,10 +607,9 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict):
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
     # axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
     legend_helper_func = lambda m,c,l: plt.plot([],[],marker=m, color=c, ls=l)[0]
-    soil_labels = list(est_FEE_params_dict.keys())
     soil_handles = [legend_helper_func("s", colors[s], 'none') for s in range(len(soil_keys))]
     force_handles = [legend_helper_func(markers[f_i], "k", linestyles[f_i]) for f_i in range(len(force_labels))]
-    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_labels, handletextpad=0,loc='upper left',fontsize=fontsize-4)
+    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_keys, handletextpad=0,loc='upper left',fontsize=fontsize-4)
     axs[0].add_artist(soil_legend)
     force_legend = axs[0].legend(handles=force_handles, labels=force_labels, handletextpad=0,loc='lower left',fontsize=fontsize-4)
     axs[0].add_artist(force_legend)
