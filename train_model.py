@@ -1130,16 +1130,16 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
                     'd_res_mse_reg': 0.2, # possibly revert to 0.05
-                    # 'beta_res_mae_reg': 0.1, # possibly revert to 0.05 # comment in our out to disable these res reg terms
+                    'beta_res_mse_reg': 0.05, # comment in our out to disable these res reg terms
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
@@ -1219,7 +1219,10 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v54 default-thin - debugging with beta_from_phi enabled",
+        'notes' : [ "v51 FEE - (best force)re-enabling beta_res, but with beta_res_mse_reg=0.05, and beta_from_phi=True. hoping to compromise between 49 and 50 to get low force error and better param est across all params avoiding tradeoff between clay and other soils.",
+                    "v50 FEE - trying without beta_res, but with beta_from_phi",
+                    "v49 FEE - (best overall params) Testing on FEE dataset with beta from phi changes and increased d_res_mse weight.",
+                    "v54 default-thin - debugging with beta_from_phi enabled",
                     "v47-53 default-thin - debugging changes to residual fee params now",
                     "v46 default-thin - adding back in diff_d, still pgt beta from phi, upped diff_d_mse_reg to 0.2 from 0.05",
                     "v45 default-thin - Think that bug in 43 uncovered that if diff_d is very small that when beta is provided from ground truth phi, the model ests. phi much better. Disabling diff_d for test. - helped a bit, but still same mag loss ish. much better phi est for sand and gravel though. should consider increasing diff_d_mse. better perf must be due to large nll loss forcing network out of local min.",
@@ -1325,14 +1328,14 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    # task = ['train', 'eval'] # ['train', 'test', 'eval']
-    task = ['eval']
+    task = ['train', 'eval'] # ['train', 'test', 'eval']
+    # task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 6; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 54; d_eval = 0.1
+    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 54; d_eval = 0.1
     # Only invalidate if our blade is above the ground
     # Angsum isn't technically a problem here because we are only looking at individual parameters and aggregating them
     # however if it is violated that means that that specific estimate would not produce valid forces if it were used in the FEE

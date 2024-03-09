@@ -1478,12 +1478,19 @@ class CuttingForceLoss(nn.Module):
                 # Add in residual mae or mse regularization if desired
                 elif '_res' in param:
                     mse_loss_name = param+'_mse'
+                    mae_loss_name = param+'_mae'
                     if mse_loss_name in self.FEE_losses:
                         reg_loss_fn =  self.FEE_losses[mse_loss_name]
                         rl = reg_loss_fn.forward(out_n['metadata'][param])
                         # Log the un-weighted loss to help debugging. (still normalized though)
                         reg_loss['FEE/reg/'+mse_loss_name] = rl/reg_loss_fn.weight
-                        reg_loss_sum += rl            
+                        reg_loss_sum += rl 
+                    elif mae_loss_name in self.FEE_losses:
+                        reg_loss_fn =  self.FEE_losses[mae_loss_name]
+                        rl = reg_loss_fn.forward(out_n['metadata'][param])
+                        # Log the un-weighted loss to help debugging. (still normalized though)
+                        reg_loss['FEE/reg/'+mae_loss_name] = rl/reg_loss_fn.weight
+                        reg_loss_sum += rl
 
             # if d_un is undefined then use the truth d but throw a warning
             if 'd' not in self.unknown_FEE_params:
