@@ -346,7 +346,7 @@ def gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, FEERa
     return Tables, Figs
 
 
-def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
+def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
     # Make some plot showing the each of the FEE Params vs the relative density
     figs = {}
     for soil_key in est_FEE_params_dict.keys():
@@ -400,11 +400,15 @@ def plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges):
     
     return figs
 
-def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0):
+def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
-    colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k']
-    for s, soil_key in enumerate(est_FEE_params_dict.keys()):
+    colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
+    markers = ['o', '^', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    force_labels = ['$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg}) + F^r_\mathrm{avg}$', '$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg})$', '$F^\mathrm{FEE}(\Theta})$']
+    linestyles = ['-.', '-', '--']
+    soil_keys = list(est_FEE_params_dict.keys())
+    for s, soil_key in enumerate(soil_keys):
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
         vx_param_names = list(vx_FEE_params_dict[soil_key].keys())
         del est_param_names[est_param_names.index('relative_density')]
@@ -465,8 +469,10 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
                 end2end_z = 0
             # del vx_params['end2end']
             # SHould have s_q from metadata now
-            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate')
-            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate')
+            # TODO: Should really be clipping the params prior to providing to FEE to ensure valid forces
+            # additionally clip angsum as it is derived from the parameters and wouldn't be clipped anyway
+            est_F[i], est_beta, est_F_comp[i,0], est_F_comp[i,1] = FEE(**est_params, minimizer='accurate', print_ang_sum=False, clip_angsum=True)
+            vx_F[i], vx_beta, vx_F_comp[i,0], vx_F_comp[i,1] = FEE(**vx_params, minimizer='accurate', print_ang_sum=False, clip_angsum=True)
             est_F_comp_w_end2end[i] = est_F_comp[i] + np.array([end2end_x, end2end_z])
         
         # Sort the results by relative density to nice line plot
@@ -489,14 +495,14 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         # vx_pl = axs[0].plot(rds, abs(vx_F)/f_mag_max*100, marker='s', linestyle='--', c=colors[s]) #, label=soil_key)
         # axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot x component of force
-        est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker='o', c=colors[s], label=soil_key) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        est_end2end_pl = axs[0].plot(rds, abs(est_F_comp_w_end2end[:,0])/f_x_max*100, marker='^', linestyle='-', c=colors[s], label=soil_key)#soil_key+'-w/ $F^r$')
-        vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        est_end2end_pl = axs[0].plot(rds, abs(est_F_comp_w_end2end[:,0])/f_x_max*100, marker=markers[0], c=colors[s], ls=linestyles[0])#soil_key+'-w/ $F^r$')
+        est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker=markers[1], c=colors[s], ls=linestyles[1]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker=markers[2], c=colors[s], ls=linestyles[2])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
         axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot z component of force
-        est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker='o', c=colors[s]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        est_end2end_pl = axs[1].plot(rds, abs(est_F_comp_w_end2end[:,1])/f_z_max*100, marker='^', linestyle='-', c=colors[s])#, label=soil_key+'-w/ $F^r$')
-        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker='s', linestyle='--', c=colors[s])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        est_end2end_pl = axs[1].plot(rds, abs(est_F_comp_w_end2end[:,1])/f_z_max*100, marker=markers[0], c=colors[s], ls=linestyles[0])#, label=soil_key+'-w/ $F^r$')
+        est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker=markers[1], c=colors[s], ls=linestyles[1]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker=markers[2], c=colors[s], ls=linestyles[2])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
         axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
     # set figure size
     fontsize = 16
@@ -512,7 +518,15 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
     # axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
-    axs[0].legend(handletextpad=0,loc='upper left',fontsize=fontsize-4)
+    legend_helper_func = lambda m,c,l: plt.plot([],[],marker=m, color=c, ls=l)[0]
+    soil_handles = [legend_helper_func("s", colors[s], 'none') for s in range(len(soil_keys))]
+    force_handles = [legend_helper_func(markers[f_i], "k", linestyles[f_i]) for f_i in range(len(force_labels))]
+    soil_labels = list(est_FEE_params_dict.keys())
+    force_handles = [legend_helper_func(markers[s], "k") for s in range(len(est_FEE_params_dict))]
+    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_labels, handletextpad=0,loc='upper left',fontsize=fontsize-4)
+    axs[0].add_artist(soil_legend)
+    force_legend = axs[0].legend(handles=force_handles, labels=force_labels, handletextpad=0,loc='lower left',fontsize=fontsize-4)
+    axs[0].add_artist(force_legend)
 
     return fig
 
@@ -530,6 +544,80 @@ def plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, 
         # axs[0].legend()
         # axs[-1].set_xlabel('Relative Density')
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
+
+def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict):
+    # Make some plot showing the predicted force errors
+    # Averaging over forces not over parameters
+    fig, axs = plt.subplots(2, 1)
+    colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
+    markers = ['o', '^', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    linestyles = ['-.', '-', '--']
+    # Warning: This order is hardcoded here
+    supported_est_force_keys = ['cuttingForce', 'cuttingForce_FEE']
+    supported_vx_force_keys = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
+    # [est_cuttingForce err, est cuttingForce_FEE err, vx cuttingForce_FEE_beta_from_phi err]
+    force_labels = ['$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{FEE})\\right|_\mathrm{avg}$', 
+                    '$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$',
+                    '$\left|F - F^\mathrm{FEE}(\Theta)\\right|_\mathrm{avg}$']
+    soil_keys = list(est_Forces_dict.keys())
+    est_force_keys = list(est_Forces_dict[soil_keys[0]].keys())
+    del est_force_keys[est_force_keys.index('relative_density')]
+    assert est_force_keys == supported_est_force_keys, "Estimated Force keys are not as expected"
+    vx_force_keys = list(vx_Forces_dict[soil_keys[0]].keys())
+    del vx_force_keys[vx_force_keys.index('relative_density')]
+    assert vx_force_keys == supported_vx_force_keys, "Vortex Force keys are not as expected"
+    del vx_force_keys[vx_force_keys.index('cuttingForce')] # remove the truth cutting force
+
+    def compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, f_i, axs):
+        F_mae = np.zeros((rds.shape[0],2))
+        for rd_i, rd in enumerate(rds):
+            rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+            F_err = truth_force[rd_key] - comp_force[rd_key]
+            F_mae[rd_i] = torch.mean(torch.abs(F_err), dim=0)
+        F_pl = axs[0].plot(rds, abs(F_mae[:,0])/f_x_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
+        # Plot z component of force
+        F_pl = axs[1].plot(rds, abs(F_mae)[:,1]/f_z_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
+        return F_mae, F_pl
+
+    for s, soil_key in enumerate(soil_keys):
+        rds = est_Forces_dict[soil_key]['relative_density']
+        truth_force = vx_Forces_dict[soil_key]['cuttingForce']
+        # WARNING: The order these loops run in is hardcoded above to ensure the labels are correct
+        for f_ie, force_key in enumerate(est_force_keys):
+            comp_force = est_Forces_dict[soil_key][force_key]
+            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, f_ie, axs)
+        rds = vx_Forces_dict[soil_key]['relative_density']
+        for f_iv, force_key in enumerate(vx_force_keys):
+            comp_force = vx_Forces_dict[soil_key][force_key]
+            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, (f_ie+1)+f_iv, axs)
+
+    # Draw 100% line
+    axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
+    axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
+    # set figure size
+    fontsize = 16
+    fig.set_size_inches(16, 9)
+    axs[1].set_xlabel('$I_d$ (%)',fontsize = fontsize)
+    # axs[0].set_ylabel('$\left|\hat{F}^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
+    # axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
+    axs[0].set_ylabel('$\left|F_x - \hat{F}_x\\right|$ (% of max)', fontsize=fontsize)
+    # axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse)) # TODO: possibly change this
+    axs[1].set_ylabel('$\left|F_x - \hat{F}_x\\right|$ (% of max)', fontsize=fontsize)
+    # axs[1].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
+    fig.suptitle('Force Prediction Error vs. $I_d$', fontsize=fontsize+6)
+    axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
+    axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
+    # axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
+    legend_helper_func = lambda m,c,l: plt.plot([],[],marker=m, color=c, ls=l)[0]
+    soil_labels = list(est_FEE_params_dict.keys())
+    soil_handles = [legend_helper_func("s", colors[s], 'none') for s in range(len(soil_keys))]
+    force_handles = [legend_helper_func(markers[f_i], "k", linestyles[f_i]) for f_i in range(len(force_labels))]
+    soil_legend = axs[0].legend(handles=soil_handles, labels=soil_labels, handletextpad=0,loc='upper left',fontsize=fontsize-4)
+    axs[0].add_artist(soil_legend)
+    force_legend = axs[0].legend(handles=force_handles, labels=force_labels, handletextpad=0,loc='lower left',fontsize=fontsize-4)
+    axs[0].add_artist(force_legend)
+
+    return fig
 
 def generate_plots(pl_module, log_data, seqs):
     force_figs = {}
@@ -1240,14 +1328,26 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
-    # task = ['eval']
+    # task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 6; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 40; d_eval = 0.1
+    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 54; d_eval = 0.1
+    # Only invalidate if our blade is above the ground
+    # Angsum isn't technically a problem here because we are only looking at individual parameters and aggregating them
+    # however if it is violated that means that that specific estimate would not produce valid forces if it were used in the FEE
+    # if not clipped. However, we are clipping prior to providing to the FEE so we will leave it for now.
+    param_invalidation_params = ['d']
+    # Angsum is derived from the other params so it is the only param that will cause the FEE to produce invalid forces even after clipping.
+    # But we now can clip angsum in the non network FEE function in the same way as is done in the network FEE function so we won't invalidate
+    force_invalidation_params = []
+    run_forces = True # speeds up eval if we don't care about the force graphs
+    run_param_unc = True
+    run_param_avgs = True
+    run_rollouts = True
     data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
@@ -1272,6 +1372,8 @@ if __name__ == '__main__':
             dz.test()
 
     if 'eval' in task:
+        if not (run_forces or run_param_avgs or run_param_unc or run_rollouts):
+            raise ValueError("No evaluation tasks selected")
         if dz is None:
             # TODO: Consider loading best not last all of the time for evaluation
             dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=data_dir_eval, disable_logging=False) # Loading data_dir instead for debugging
@@ -1297,62 +1399,73 @@ if __name__ == '__main__':
             os.makedirs(fig_dir)
 
         if hparams['physics_infused']:
-            est_FEE_params_dict, vx_FEE_params_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_limit_violation_behavior='remove')
+            if run_param_avgs or run_param_unc or run_forces:
+                est_FEE_params_dict, vx_FEE_params_dict, est_Forces_dict, vx_Forces_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_invalidation_params=param_invalidation_params, force_invalidation_params=force_invalidation_params, run_forces=run_forces)
 
-            param_unc_tables, param_unc_figs = gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, dz.FEEClipBounds)
-            # print all the tables in one file
-            filepath = os.path.join(fig_dir, "param_unc_tables")
-            with open(filepath+'.txt', 'w') as f:
-                for T in param_unc_tables:
-                    title = T[0]
-                    table = T[1]
-                    f.write(title)
-                    f.write("\n")
-                    f.write(str(table))
-                    f.write("\n\n")
-            # Print all the figures, using the figure title as the file name
-            for fig in param_unc_figs:
-                if fig == None:
-                    continue
-                filepath = os.path.join(fig_dir, fig._suptitle.get_text())
+            if run_param_unc:
+                param_unc_tables, param_unc_figs = gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, dz.FEEClipBounds)
+                # print all the tables in one file
+                filepath = os.path.join(fig_dir, "param_unc_tables")
+                with open(filepath+'.txt', 'w') as f:
+                    for T in param_unc_tables:
+                        title = T[0]
+                        table = T[1]
+                        f.write(title)
+                        f.write("\n")
+                        f.write(str(table))
+                        f.write("\n\n")
+                # Print all the figures, using the figure title as the file name
+                for fig in param_unc_figs:
+                    if fig == None:
+                        continue
+                    filepath = os.path.join(fig_dir, fig._suptitle.get_text())
+                    filepath = filepath.replace(':', '--')
+                    filepath = filepath.replace(' ', '_')
+                    fig.savefig(filepath+'.png')
+                    fig.savefig(filepath+'.svg')
+            if run_forces:
+                force_fig = plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict)
+                # Save figure in log directory
+                filepath = os.path.join(fig_dir, "Force_Errors")
                 filepath = filepath.replace(':', '--')
-                filepath = filepath.replace(' ', '_')
-                fig.savefig(filepath+'.png')
-                fig.savefig(filepath+'.svg')
-            param_figs = plot_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, dz.FEERanges)
-            f_v_rd_fig = plot_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
-            # Save figures in log directory
-            for soil_type in param_figs.keys():
-                fig = param_figs[soil_type]
-                filepath = os.path.join(fig_dir, soil_type+"_params")
+                force_fig.savefig(filepath+'.png')
+                force_fig.savefig(filepath+'.svg')
+            if run_param_avgs:
+                param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, dz.FEERanges)
+                f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
+                # Save figures in log directory
+                for soil_type in param_figs.keys():
+                    fig = param_figs[soil_type]
+                    filepath = os.path.join(fig_dir, soil_type+"_params")
+                    filepath = filepath.replace(':', '--')
+                    fig.savefig(filepath+'.png')
+                    fig.savefig(filepath+'.svg')
+                filepath = os.path.join(fig_dir, "F_v_rd")
                 filepath = filepath.replace(':', '--')
-                fig.savefig(filepath+'.png')
-                fig.savefig(filepath+'.svg')
-            filepath = os.path.join(fig_dir, "F_v_rd")
-            filepath = filepath.replace(':', '--')
-            f_v_rd_fig.savefig(filepath+'.png')
-            f_v_rd_fig.savefig(filepath+'.svg')
+                f_v_rd_fig.savefig(filepath+'.png')
+                f_v_rd_fig.savefig(filepath+'.svg')
         
-        n_seq = 3
-        rnd_vis_gen = random.Random()
-        # Could use dz.rnd_vis_gen here, but that might result in different sequences being visualized run to run if training differs
-        # rnd_vis_gen.seed(dz.hparams.get("random_vis_state", 42))
-        rnd_vis_gen.seed(0)
-        seqs = rnd_vis_gen.sample(range(len(preds['input'])), n_seq)
-        force_figs, fee_figs = generate_plots(dz, preds, seqs)
-        # Save figures in log directory
-        for seq in force_figs.keys():
-            fig = force_figs[seq]
-            filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_force")
-            # filepath = filepath.replace(':', '--')
-            fig.savefig(filepath+'.png')
-            fig.savefig(filepath+'.svg')
-        for seq in fee_figs.keys():
-            fig = fee_figs[seq]
-            filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_fee_params")
-            # filepath = filepath.replace(':', '--')
-            fig.savefig(filepath+'.png')
-            fig.savefig(filepath+'.svg')
+        if run_rollouts:
+            n_seq = 3
+            rnd_vis_gen = random.Random()
+            # Could use dz.rnd_vis_gen here, but that might result in different sequences being visualized run to run if training differs
+            # rnd_vis_gen.seed(dz.hparams.get("random_vis_state", 42))
+            rnd_vis_gen.seed(0)
+            seqs = rnd_vis_gen.sample(range(len(preds['input'])), n_seq)
+            force_figs, fee_figs = generate_plots(dz, preds, seqs)
+            # Save figures in log directory
+            for seq in force_figs.keys():
+                fig = force_figs[seq]
+                filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_force")
+                # filepath = filepath.replace(':', '--')
+                fig.savefig(filepath+'.png')
+                fig.savefig(filepath+'.svg')
+            for seq in fee_figs.keys():
+                fig = fee_figs[seq]
+                filepath = os.path.join(fig_dir, "sequence_"+str(seq)+"_fee_params")
+                # filepath = filepath.replace(':', '--')
+                fig.savefig(filepath+'.png')
+                fig.savefig(filepath+'.svg')
 
         plt.show()
 

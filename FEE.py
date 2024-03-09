@@ -12,7 +12,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
 
     # ## Parameters
     # # Soil properties
@@ -35,6 +35,18 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
     # vx and vz are for scaling
     # If not provided set to a larger value keep the scaling from having a significant effect
 
+    # Change this if you change limits in importData.py
+    angsum_buffer_deg = 2
+    # angsum = delta + rho + phi + beta
+    angsumClipBounds = [(0.0+angsum_buffer_deg)*math.pi/180, (180- angsum_buffer_deg)*math.pi/180]
+
+    def clip_angsum(angsum_no_limits):
+        if clip_angsum:
+            # Making these limits the same as those in importData.py 
+            angsum = max(angsumClipBounds[0], min(angsum_no_limits, angsumClipBounds[1]))
+        else:
+            angsum = angsum_no_limits
+        return angsum
 
     def N_gamma_fn(beta, print_ang_sum=False):
 
@@ -42,19 +54,21 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
         # beta:                   soil failure angle
         # F:                      cutting force per tool width
 
-        # Weight of soil wedge coeficient
-        N_gamma = ( (cot(rho) + cot(beta)) * math.sin(alpha + phi + beta) ) / (2 *  math.sin(delta + rho + phi + beta) )
+        angsum_no_limits = delta + rho + phi + beta
+        angsum = clip_angsum(angsum_no_limits)
 
-        ang_sum = delta + rho + phi + beta
+        # Weight of soil wedge coeficient
+        N_gamma = ( (cot(rho) + cot(beta)) * math.sin(alpha + phi + beta) ) / (2 *  math.sin(angsum) )
+
         # Hack to fix bug with basin hopping see https://github.com/scipy/scipy/issues/7799
         scale_N_gamma = 1000
         intercept_N_gamma = 5
         violation1 = 0
         violation2 = 0
-        if ( ang_sum <= 0):
-            violation1 = abs(ang_sum)
-        elif(ang_sum >= math.pi):
-            violation1 = abs(ang_sum - math.pi)
+        if ( angsum_no_limits <= 0):
+            violation1 = abs(angsum_no_limits)
+        elif(angsum_no_limits >= math.pi):
+            violation1 = abs(angsum_no_limits - math.pi)
         if (beta <= 0):
             violation2 = abs(beta)
         elif(beta >= math.pi/2):
@@ -64,7 +78,7 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
             
 
         if ( print_ang_sum):
-            print("ang_sum = delta + rho + phi + beta = " + str(ang_sum*180/math.pi))
+            print("ang_sum = delta + rho + phi + beta = " + str(angsum_no_limits*180/math.pi))
 
         return N_gamma
 
@@ -74,14 +88,17 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
         # beta:                   soil failure angle
         # F:                      cutting force per tool width
 
+        angsum_no_limits = delta + rho + phi + beta
+        angsum = clip_angsum(angsum_no_limits)
+
         # Weight of soil wedge coeficient
         N_gamma = N_gamma_fn(beta,print_ang_sum)
         # Surcharge force coeficient
-        N_Q = ( math.sin(alpha + phi + beta)) / ( math.sin(delta + rho + phi + beta) )
+        N_Q = ( math.sin(alpha + phi + beta)) / ( math.sin(angsum) )
         # Cohesive/Normal forces?
-        N_c = ( math.cos(phi) ) / ( math.sin(beta) * math.sin(delta + rho + phi + beta) )
+        N_c = ( math.cos(phi) ) / ( math.sin(beta) * math.sin(angsum) )
         # Adhesive force coeficient
-        N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(delta + rho + phi + beta) )
+        N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(angsum) )
 
         C_gamma = w * (gamma * pow(d,2) * N_gamma)
         C_c = w * (c * d * N_c)
@@ -151,7 +168,9 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
     delta = scale*delta
     c_a = scale*c_a
     
-    if min_force:
+    if d <= 0: # If we're not cutting, the model is invalid. Return 0
+        F = 0
+    elif min_force:
         if minimizer=='fast':
             res = minimize_scalar(N_gamma_fn, bounds=[5/180 * math.pi, 60/180 * math.pi ], method='bounded')
             beta = res.x

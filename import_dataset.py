@@ -7,6 +7,7 @@ from sklearn.model_selection import train_test_split
 import math
 import warnings
 import copy
+from FEE import FEE
 
 # Defining here because I'm not sure where else to put it
 metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
@@ -105,6 +106,15 @@ def extract_FEE_params(metadata, FEE_param_names, is_logvar=False):
             FEE_params[param_name] = metadata[param_name]
     return FEE_params
 
+def extract_Forces(data, keys, pred_steps=None):
+    # Extract the Forces from the data and organize them into a dictionary
+    # This is used for plotting the Forces vs relative density
+    Forces = {}
+    for key in keys:
+        if key in data:
+            Forces[key] = data[key]
+    return Forces
+
 # Combine data together that was originally part of the same sequence
 # This assumes that the data is in the same order. i.e. shuffle=False in the dataloader
 # although this is not strictly necessary
@@ -187,13 +197,13 @@ def unchunk_data(data):
 
     # For cleaning up the logic below
     # will insert a sample from input and output into the new sequence
-    # Modifies input_new and output_new in place
+    # Modifies input_new and output_new in place (OK because they are lists and not tensors and are therefore mutable)
     def add_sample(input, output, batch_idx):
         seq_len = len(input[in_keys[0]][batch_idx]) # the length of data fed to the model
         pred_len = len(output[out_keys[0]][batch_idx]) # Should be equal to pred_len
         if input_new[-1] == {}: # This is the first sample in the sequence
             input_new[-1]['step'] = torch.arange(seq_len, dtype=torch.float32)
-            output_new[-1]['pred_step'] = torch.arange(seq_len - pred_len, seq_len, dtype=torch.float32)
+            output_new[-1]['pred_step'] = torch.arange(seq_len - pred_len, seq_len, dtype=torch.int32)
             # output_new[-1]['est_step'] = torch.tensor([seq_len-1], dtype=torch.float32)
             for key in in_keys:
                 input_new[-1][key], _ = process_input(input[key], batch_idx)
@@ -221,8 +231,8 @@ def unchunk_data(data):
             first_step = last_step + 1
             start_step =  first_step + seq_len - pred_len
             end_step = first_step + seq_len
-            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(first_step, end_step, dtype=torch.float32)))
-            output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(start_step,end_step, dtype=torch.float32)))
+            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(first_step, end_step, dtype=torch.int32)))
+            output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(start_step,end_step, dtype=torch.int32)))
             # output_new[-1]['est_step'] = torch.cat((output_new[-1]['est_step'], torch.unsqueeze(output_new[-1]['est_step'][-1],dim=0)+seq_len))
 
             # Add a for loop through the metadata params identifying which is seq_len and which is pred_len adn then concatenating them appropriately
@@ -280,80 +290,131 @@ def unchunk_data(data):
             current_seq = next_seq
     return {'input':input_new, 'output':output_new}
 
-def clip_FEE_params(FEE_params, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior='remove'): 
+def clip_FEE_params(FEE_params, FEEClipBounds, invalidation_params): 
     # Clip the FEE parameters to the bounds specified in FEEClipBounds
     # and return the clipped parameters along with an index of which samples had clipped parameters
     FEE_params_keys = list(FEE_params.keys())
-    FEE_params_clipped = copy.deepcopy(FEE_params_vx)
-    # Override the known params with the predicted params
-    for param in FEE_params_keys:
-        FEE_params_clipped[param] = FEE_params[param]
-    # TODO: This should be done in one location instead of here and in the FEE model
-    additional_FEE_params_keys = []
-    # Compute angsum and delta_leq_phi then add them to the full_FEE_params_keys list 
-    # TODO: Rework this so that these values are obtained from the network itself. Shouldn't be doing this math in multiple places
-    if 'delta' in FEE_params_keys or 'rho' in FEE_params_keys or 'phi' in FEE_params_keys or 'beta' in FEE_params_keys:
-        FEE_params_clipped['angsum'] = FEE_params_clipped['delta'] + FEE_params_clipped['rho'] + FEE_params_clipped['phi'] + FEE_params_clipped['beta']
-        additional_FEE_params_keys.append('angsum')
-    if 'phi' in FEE_params_keys or 'delta' in FEE_params_keys:
-        FEE_params_clipped['delta_leq_phi'] = FEE_params_clipped['phi'] - FEE_params_clipped['delta']
-        additional_FEE_params_keys.append('delta_leq_phi')
+    FEE_params_clipped = copy.deepcopy(FEE_params)
+    valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
     # Note that we are using the FEEClipBounds not the FEERegBounds here meanning that d is 
     # clipped to be > 0 and the FEE is deemed invalid if d < 0. This is what we want because
     # we don't want the plotting to show the FEE parameters for only valid model configurations
 
-    # only clipping based on the FEE parameters we are estimating
-    full_FEE_params_keys = list(set(FEE_params_keys + additional_FEE_params_keys))
-    # full_FEE_params_keys = list(FEE_params_clipped.keys())
-    valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
-    for param in full_FEE_params_keys:
-        if param in FEEClipBounds.keys():
-            if FEEClipBounds[param][0] is not None:
-                v = (FEE_params_clipped[param] >= FEEClipBounds[param][0])
-                if '_logvar' not in param: # Don't invalidate the sample if the logvar is out of bounds
-                    valid = torch.logical_and(valid, v)
-            if FEEClipBounds[param][1] is not None:
-                v = (FEE_params_clipped[param] <= FEEClipBounds[param][1])
-                if '_logvar' not in param: # Don't invalidate the sample if the logvar is out of bounds
-                    valid = torch.logical_and(valid, v)
-            if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
-                if '_logvar' not in param: # Debugging. don't clamp the logvars
-                    FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
-        # Don't warn for end2end as it is not in the FEEClipBounds
-        # Also don't warn for logvars as they are not in the FEEClipBounds
-        elif '_logvar' not in param and param not in ['end2endx', 'end2endz']:
-            warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
-    
-    # Remove the parameters that are not in the original FEE_params dicth that we are clipping
-    # The valid is derived from the combined FEE_params though
-    FEE_params_clipped_keys = list(FEE_params_clipped.keys())
-    for param in FEE_params_clipped_keys:
-        if param not in FEE_params_keys:
-            del FEE_params_clipped[param]
-    
-        # Just return the original params if we don't want to clip or remove
-    if param_limit_violation_behavior == 'none':
-        FEE_params_clipped = FEE_params
-    elif param_limit_violation_behavior == 'remove':
-        # Remove the samples that have invalid parameters
-        for param in FEE_params_keys:
-                FEE_params_clipped[param] = FEE_params_clipped[param][valid]
-    # elif param_limit_violation_behavior == 'clip': # do nothing as we have already clipped the params
-    elif param_limit_violation_behavior != 'clip':
-        raise ValueError('Invalid param_limit_violation_behavior: {}'.format(param_limit_violation_behavior))
+    # Helper function to clip the FEE_params_clipped in clip_keys and update the valid index
+    # Warning because valid is a tensor and is immutable, it is not able to be updated in place
+    # so it is returned and must be reassigned to the valid variable
+    def clip_param_subset(clip_keys, FEE_params_clipped, valid):
+        for param in clip_keys:
+            if param in FEEClipBounds.keys():
+                if FEEClipBounds[param][0] is not None:
+                    v = (FEE_params_clipped[param] >= FEEClipBounds[param][0])
+                    if param in invalidation_params: # only invalidate the sample if the parameter is in the invalidation_params list
+                        valid = torch.logical_and(valid, v)
+                if FEEClipBounds[param][1] is not None:
+                    v = (FEE_params_clipped[param] <= FEEClipBounds[param][1])
+                    if param in invalidation_params:
+                        valid = torch.logical_and(valid, v)
+                if FEEClipBounds[param][0] is not None or FEEClipBounds[param][1] is not None:
+                    if '_logvar' not in param: # Debugging. don't clamp the logvars
+                        FEE_params_clipped[param] = torch.clamp(FEE_params_clipped[param],min=FEEClipBounds[param][0], max=FEEClipBounds[param][1])
+            # Don't warn for end2end as it is not in the FEEClipBounds
+            # Also don't warn for logvars as they are not in the FEEClipBounds
+            elif '_logvar' not in param and param not in ['end2endx', 'end2endz']:
+                warnings.warn('FEE parameter {} not found in FEEClipBounds'.format(param))
+        return FEE_params_clipped, valid
+
+    FEE_params_clipped, valid = clip_param_subset(FEE_params_keys, FEE_params_clipped, valid)
+    # TODO: This should be done in one location instead of here and in the FEE model
+    additional_FEE_params_keys = []
+    # Compute angsum and delta_leq_phi then add them to the full_FEE_params_keys list 
+    # TODO: Rework this so that these values are obtained from the network itself. Shouldn't be doing this math in multiple places
+    # if 'delta' in FEE_params_keys or 'rho' in FEE_params_keys or 'phi' in FEE_params_keys or 'beta' in FEE_params_keys:
+    FEE_params_clipped['angsum'] = FEE_params_clipped['delta'] + FEE_params_clipped['rho'] + FEE_params_clipped['phi'] + FEE_params_clipped['beta']
+    additional_FEE_params_keys.append('angsum')
+    # if 'phi' in FEE_params_keys or 'delta' in FEE_params_keys:
+    FEE_params_clipped['delta_leq_phi'] = FEE_params_clipped['phi'] - FEE_params_clipped['delta']
+    additional_FEE_params_keys.append('delta_leq_phi')
+    # Clip additional parameters after the initial clipping to enable invalidation based on the clipped values
+    FEE_params_clipped, valid = clip_param_subset(additional_FEE_params_keys, FEE_params_clipped, valid)
+
+    # Commenting out so that all params are returned. removing invalid params can be done outside of this function
+    # for param in FEE_params_keys:
+    #         FEE_params_clipped[param] = FEE_params_clipped[param][valid]
     
     return FEE_params_clipped, valid
 
 
-def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='remove'):
-    # Extract the FEE parameters from the data and organize them by soil type and relative density
+def add_samples_to_rd_soil_dicts(vx_sample, pred_sample, valid_params, soil_key, rd, est_dict, vx_dict):
+    # Modify the dictionaries in place to add the vx and pred samples (OK because they are dictionaries and not tensors and are therefore mutable)
+    # Only include the valid parameters
+    for param in vx_sample.keys():
+        vx_sample[param] = vx_sample[param][valid_params]
+    for param in pred_sample.keys():
+        pred_sample[param] = pred_sample[param][valid_params]
+
+    if soil_key not in est_dict:
+        est_dict[soil_key] = {}
+        vx_dict[soil_key] = {}
+    if 'relative_density' not in est_dict[soil_key]:
+        est_dict[soil_key]['relative_density'] = rd
+        vx_dict[soil_key]['relative_density'] = rd
+    else:
+        existing_rd = (rd == vx_dict[soil_key]['relative_density'])
+        if not torch.any(existing_rd):
+            est_dict[soil_key]['relative_density'] = torch.cat((est_dict[soil_key]['relative_density'], rd), dim=0)
+            vx_dict[soil_key]['relative_density'] = torch.cat((vx_dict[soil_key]['relative_density'], rd), dim=0)
+    # convert index to string for use as key
+    rd_key = 'relative_density_{:0.2f}'.format(rd.item())
+    # Loop through params for this sequence
+    for param_name in pred_sample.keys():
+        if '_res' in param_name:
+            continue # Don't include the residuals in the charts
+        else:
+            est_val = pred_sample[param_name]
+        if param_name not in est_dict[soil_key]:
+            est_dict[soil_key][param_name] = {rd_key: est_val}
+        else:
+            if rd_key not in est_dict[soil_key][param_name]:
+                est_dict[soil_key][param_name][rd_key] = est_val
+            else:
+                est_dict[soil_key][param_name][rd_key] = torch.cat((est_dict[soil_key][param_name][rd_key], est_val), dim=0)
+    for param_name in vx_sample.keys():
+        if '_res' in param_name:
+            continue # Don't include the residuals in the charts
+        else:
+            vx_val = vx_sample[param_name]
+        if param_name not in vx_dict[soil_key]:
+            vx_dict[soil_key][param_name] = {rd_key: vx_val}
+        else:
+            if rd_key not in vx_dict[soil_key][param_name]:
+                vx_dict[soil_key][param_name][rd_key] = vx_val
+            else:
+                vx_dict[soil_key][param_name][rd_key] = torch.cat((vx_dict[soil_key][param_name][rd_key], vx_val), dim=0)
+
+
+def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_invalidation_params=['d'], force_invalidation_params=[], run_forces=True):
+    # Extract the FEE parameters and Forces from the data and organize them by soil type and relative density
     # This is used for plotting the FEE parameters vs relative density
-    # param_limit_violation_behavior: 'remove' or 'clip' or 'none'
+    # param_invalidation_params: list of FEE params that when clip bounds are violated, those samples are removed from the collated FEE params dicts
+    # force_invalidation_params: list of FEE params that when clip bounds are violated, those samples are removed from the collated force dicts
     est_FEE_params_dict = {}
+    est_Forces_dict = {}
     vx_FEE_params_dict = {}
-    valid_frac = 1.0
+    vx_Forces_dict = {}
+    param_valid_frac = 1.0
+    est_force_valid_frac = 1.0
+    vx_force_valid_frac = 1.0
+    force_valid_frac = 1.0
     total_seqs = 0
-    for seq in range(len(preds['input'])):
+    print("Extracting Predicted FEE parameters and Forces. Computing Pseudo-ground-truth Forces. Organizing by soil type and relative density")
+    n_seqs = len(preds['input'])
+    print_update = 0.0
+    for seq in range(n_seqs):
+        # Provide user with update on progress of loop every 10% of the way through
+        completion_percent = seq / float(n_seqs)
+        if completion_percent >= print_update:
+            print_update += 0.1
+            print("Extracting Predicted FEE parameters and Forces: {}/{} = {}%".format(seq, n_seqs, completion_percent*100))
         # renormalize the data
         if torch.any(preds['input'][seq]['metadata']['normalized']):
             input = dz.inverse_data_transform(preds['input'][seq])
@@ -378,57 +439,64 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_limit_violation_behavior='
             end2end = output['end2end'].detach().cpu()
             FEE_params_pred['end2endx'] = end2end[:,0]
             FEE_params_pred['end2endz'] = end2end[:,1]
-        # Check if the parameters are within the bounds of the FEE model
-        # If not, either clip them or don't include them in the charts
-        FEE_params_pred, valid = clip_FEE_params(FEE_params_pred, FEE_params_vx, FEEClipBounds, param_limit_violation_behavior)
-        valid_frac = (valid_frac*total_seqs + torch.mean(valid.float())) / (total_seqs + 1)
+        
+        if run_forces:
+            # Compute the derived FEE force from the pseudo ground truth
+            pred_len = len(input['metadata']['Q'])
+            input['cuttingForce_FEE_beta_from_phi'] = torch.zeros(pred_len, 2, dtype=torch.float32)
+            for i in range(pred_len):
+                vx_params = {}
+                for param in FEE_params_vx:
+                    vx_params[param] = FEE_params_vx[param][i]
+                # Only using the beta derived from phi currently. Could add optimized method later, but it will be time consuming
+                # WARNING: FEE function doesn't currenlty clip the parameters, but is F=0 for d <= 0.
+                # TODO: could try to make this function support batched inputs
+                # Clip angsum in the FEE function to avoid producing an invalid force
+                _, _, vx_Fx, vx_Fz = FEE(**vx_params, min_force=False, print_ang_sum=False, clip_angsum=True)
+                input['cuttingForce_FEE_beta_from_phi'][i,0] = vx_Fx
+                input['cuttingForce_FEE_beta_from_phi'][i,1] = vx_Fz
+            # Extract forces that we want to organize by soil type and relative density
+            forces_keys_vx = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
+            forces_keys_pred = ['cuttingForce', 'cuttingForce_FEE']
+            Forces_vx = extract_Forces(input, forces_keys_vx)
+            # Pull out the only the forces that align with the predicted forces steps
+            Forces_vx['cuttingForce'] = Forces_vx['cuttingForce'][output['pred_step']]
+            Forces_pred = extract_Forces(output, forces_keys_pred)
+            # Check if the parameters are within the bounds of the FEE model
+            # If not, either clip them or don't include them in the charts
+        combined_FEE_params = copy.deepcopy(FEE_params_vx)
+        # Override the known params with the predicted params
+        for param in FEE_params_pred.keys():
+            combined_FEE_params[param] = FEE_params_pred[param].clone()
+        combined_FEE_params, valid_params = clip_FEE_params(combined_FEE_params, FEEClipBounds, param_invalidation_params)
+        param_valid_frac = (param_valid_frac*total_seqs + torch.mean(valid_params.float())) / (total_seqs + 1)
+        some_valid_param = torch.any(valid_params)
+        # Use the clipped estimated FEE params
+        for param in FEE_params_pred.keys():
+            FEE_params_pred[param] = combined_FEE_params[param]
+        if run_forces:
+            _, valid_est_forces = clip_FEE_params(combined_FEE_params, FEEClipBounds, force_invalidation_params)
+            est_force_valid_frac = (est_force_valid_frac*total_seqs + torch.mean(valid_est_forces.float())) / (total_seqs + 1)
+            _, valid_vx_forces = clip_FEE_params(FEE_params_vx, FEEClipBounds, force_invalidation_params)
+            vx_force_valid_frac = (vx_force_valid_frac*total_seqs + torch.mean(valid_vx_forces.float())) / (total_seqs + 1)
+            # If either the vx or est parameters are deemed invalid for force collation then remove both
+            valid_forces = torch.logical_and(valid_est_forces, valid_vx_forces)
+            force_valid_frac = (force_valid_frac*total_seqs + torch.mean(valid_forces.float())) / (total_seqs + 1)
+            some_valid_forces = torch.any(valid_forces)
         total_seqs += 1
-        if not torch.any(valid): # Don't include the entire sequence if all of the parameters are invalid
-            continue
-        # Only include the valid parameters
-        if param_limit_violation_behavior == 'remove':
-            for param in FEE_params_vx.keys():
-                FEE_params_vx[param] = FEE_params_vx[param][valid]
-        if soil_key not in est_FEE_params_dict:
-            est_FEE_params_dict[soil_key] = {}
-            vx_FEE_params_dict[soil_key] = {}
-        if 'relative_density' not in est_FEE_params_dict[soil_key]:
-            est_FEE_params_dict[soil_key]['relative_density'] = rd
-            vx_FEE_params_dict[soil_key]['relative_density'] = rd
-        else:
-            existing_rd = (rd == vx_FEE_params_dict[soil_key]['relative_density'])
-            if not torch.any(existing_rd):
-                est_FEE_params_dict[soil_key]['relative_density'] = torch.cat((est_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
-                vx_FEE_params_dict[soil_key]['relative_density'] = torch.cat((vx_FEE_params_dict[soil_key]['relative_density'], rd), dim=0)
-        # convert index to string for use as key
-        rd_key = 'relative_density_{:0.2f}'.format(rd.item())
-        # Loop through params for this sequence
-        for param_name in FEE_params_pred.keys():
-            if '_res' in param_name:
-                continue # Don't include the residuals in the charts
-            else:
-                est_val = FEE_params_pred[param_name]
-            if param_name not in est_FEE_params_dict[soil_key]:
-                est_FEE_params_dict[soil_key][param_name] = {rd_key: est_val}
-            else:
-                if rd_key not in est_FEE_params_dict[soil_key][param_name]:
-                    est_FEE_params_dict[soil_key][param_name][rd_key] = est_val
-                else:
-                    est_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((est_FEE_params_dict[soil_key][param_name][rd_key], est_val), dim=0)
-        for param_name in FEE_params_vx.keys():
-            if '_res' in param_name:
-                continue # Don't include the residuals in the charts
-            else:
-                vx_val = FEE_params_vx[param_name]
-            if param_name not in vx_FEE_params_dict[soil_key]:
-                vx_FEE_params_dict[soil_key][param_name] = {rd_key: vx_val}
-            else:
-                if rd_key not in vx_FEE_params_dict[soil_key][param_name]:
-                    vx_FEE_params_dict[soil_key][param_name][rd_key] = vx_val
-                else:
-                    vx_FEE_params_dict[soil_key][param_name][rd_key] = torch.cat((vx_FEE_params_dict[soil_key][param_name][rd_key], vx_val), dim=0)
-    print("Fraction of valid sequences: {:.2f}".format(valid_frac))
-    return est_FEE_params_dict, vx_FEE_params_dict
+        
+        if some_valid_param:
+            add_samples_to_rd_soil_dicts(FEE_params_vx, FEE_params_pred, valid_params, soil_key, rd, est_FEE_params_dict, vx_FEE_params_dict)
+            
+        if run_forces and some_valid_forces:
+            add_samples_to_rd_soil_dicts(Forces_vx, Forces_pred, valid_forces, soil_key, rd, est_Forces_dict, vx_Forces_dict)
+    print("Fraction of valid param sequences: {:.2f}".format(param_valid_frac))
+    if run_forces:
+        print("Fraction of valid estimated force sequences: {:.2f}".format(est_force_valid_frac))
+        print("Fraction of valid vortex force sequences: {:.2f}".format(vx_force_valid_frac))
+        print("Fraction of valid combined force sequences: {:.2f}".format(force_valid_frac))
+
+    return est_FEE_params_dict, vx_FEE_params_dict, est_Forces_dict, vx_Forces_dict
 
 def std_mean(loader):
     data = next(iter(loader))
@@ -651,6 +719,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # Not clipping beta_res as it is added to beta in the network prior to clipping beta
     FEEClipBounds['beta_res'] = [None, None]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
+    # WARNING: If this value is changed, the values in FEE.py FEE() should be changed as well
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
