@@ -1628,8 +1628,8 @@ class CuttingForceLoss(nn.Module):
             # matters given we arent using end2end uncertainty
             # Should maybe detatch valid here?
             # Debugging using full force for unc estimation...
-            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
-            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee) 
+            # F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce_FEE'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee)
+            F_loss_nll = F_loss_fn.forward_valid(out_un['cuttingForce'].detach(), out_un['cuttingForce_FEE_covar'], truth_un[loss_key], valid_fee) 
             metrics['FEE/weighted_F_nll'] = F_loss_nll/F_loss_fn.weight
             # Technically we are calling this a regularization loss as it shouldn't affect the force prediction
             reg_loss_sum += F_loss_nll

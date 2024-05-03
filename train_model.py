@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.legend_handler import HandlerTuple
 import pandas as pd
 import numpy as np
+import copy
 from sklearn.linear_model import LinearRegression
 from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logvar_to_std,  batch_std_mean, build_FEELimits, \
                                         build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, build_same_norm_keys_dict, \
@@ -400,13 +401,15 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
     
     return figs
 
-def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0):
+def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0, no_end2end=True):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
-    markers = ['^', 'o', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
-    force_labels = ['$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg}) + F^r_\mathrm{avg}$', '$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg})$', '$F^\mathrm{FEE}(\Theta)$']
-    linestyles = ['-.', '-', '--']
+    markers = ['o', 's', '^', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    force_labels = ['$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg})$', '$F^\mathrm{FEE}(\Theta)$']
+    if not no_end2end:
+        force_labels.append('$F^\mathrm{FEE}(\hat{\Theta}_\mathrm{avg}) + F^r_\mathrm{avg}$')
+    linestyles = ['-', '--', '-.']
     soil_keys = list(est_FEE_params_dict.keys())
     for s, soil_key in enumerate(soil_keys):
         est_param_names = list(est_FEE_params_dict[soil_key].keys())
@@ -495,14 +498,16 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
         # vx_pl = axs[0].plot(rds, abs(vx_F)/f_mag_max*100, marker='s', linestyle='--', c=colors[s]) #, label=soil_key)
         # axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot x component of force
-        est_end2end_pl = axs[0].plot(rds, abs(est_F_comp_w_end2end[:,0])/f_x_max*100, marker=markers[0], c=colors[s], ls=linestyles[0])#soil_key+'-w/ $F^r$')
-        est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker=markers[1], c=colors[s], ls=linestyles[1]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker=markers[2], c=colors[s], ls=linestyles[2])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        est_pl = axs[0].plot(rds, abs(est_F_comp[:,0])/f_x_max*100, marker=markers[0], c=colors[s], ls=linestyles[0]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[0].plot(rds, abs(vx_F_comp[:,0])/f_x_max*100, marker=markers[1], c=colors[s], ls=linestyles[1])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        if not no_end2end:
+            est_end2end_pl = axs[0].plot(rds, abs(est_F_comp_w_end2end[:,0])/f_x_max*100, marker=markers[0], c=colors[s], ls=linestyles[2])#soil_key+'-w/ $F^r$')
         axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
         # Plot z component of force
-        est_end2end_pl = axs[1].plot(rds, abs(est_F_comp_w_end2end[:,1])/f_z_max*100, marker=markers[0], c=colors[s], ls=linestyles[0])#, label=soil_key+'-w/ $F^r$')
-        est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker=markers[1], c=colors[s], ls=linestyles[1]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
-        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker=markers[2], c=colors[s], ls=linestyles[2])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        est_pl = axs[1].plot(rds, abs(est_F_comp)[:,1]/f_z_max*100, marker=markers[0], c=colors[s], ls=linestyles[0]) #, label='{}'.format(soil_key)+'-$\hat{F}^\mathrm{FEE}$')
+        vx_pl = axs[1].plot(rds, abs(vx_F_comp[:,1])/f_z_max*100, marker=markers[1], c=colors[s], ls=linestyles[1])#, label='{}'.format(soil_key)+'-$F^\mathrm{FEE}$')
+        if not no_end2end:
+            est_end2end_pl = axs[1].plot(rds, abs(est_F_comp_w_end2end[:,1])/f_z_max*100, marker=markers[2], c=colors[s], ls=linestyles[2])#, label=soil_key+'-w/ $F^r$')
         axs[1].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
     # set figure size
     fontsize = 16
@@ -543,24 +548,32 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
         # axs[-1].set_xlabel('Relative Density')
             # l = ax1.legend([(est_pl_handles), (vx_pl_handles)], ['Estimated', 'Vortex'],handler_map={tuple: HandlerTuple(ndivide=None)})
 
-def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict):
+def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=True):
     # Make some plot showing the predicted force errors
     # Averaging over forces not over parameters
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
-    markers = ['^', 'o', 's', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
-    linestyles = ['-.', '-', '--']
+    markers = ['o', 's', '^', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    linestyles = ['-', '--', '-.']
     # Warning: This order is hardcoded here
-    supported_est_force_keys = ['cuttingForce', 'cuttingForce_FEE']
+    supported_est_force_keys = ['cuttingForce_FEE', 'cuttingForce']
     supported_vx_force_keys = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
     # [est_cuttingForce err, est cuttingForce_FEE err, vx cuttingForce_FEE_beta_from_phi err]
-    force_labels = ['$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{r})\\right|_\mathrm{avg}$', 
-                    '$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$',
+
+    force_labels = ['$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$',
                     '$\left|F - F^\mathrm{FEE}(\Theta)\\right|_\mathrm{avg}$']
+    if not no_end2end:
+        force_labels = force_labels.append('$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{r})\\right|_\mathrm{avg}$')
+    
     soil_keys = list(est_Forces_dict.keys())
     est_force_keys = list(est_Forces_dict[soil_keys[0]].keys())
     del est_force_keys[est_force_keys.index('relative_density')]
-    assert est_force_keys == supported_est_force_keys, "Estimated Force keys are not as expected"
+    assert set(est_force_keys) == set(supported_est_force_keys), "Estimated Force keys are not as expected"
+    # Set ordering to the expected ordering
+    est_force_keys = copy.deepcopy(supported_est_force_keys)
+    if no_end2end:
+        # Remove the cuttingForce which includes the end2end forces
+        del est_force_keys[est_force_keys.index('cuttingForce')]
     vx_force_keys = list(vx_Forces_dict[soil_keys[0]].keys())
     del vx_force_keys[vx_force_keys.index('relative_density')]
     assert vx_force_keys == supported_vx_force_keys, "Vortex Force keys are not as expected"
@@ -613,6 +626,12 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict):
     axs[0].add_artist(soil_legend)
     force_legend = axs[0].legend(handles=force_handles, labels=force_labels, handletextpad=0,loc='lower left',fontsize=fontsize-4)
     axs[0].add_artist(force_legend)
+    # Set Y axis range to value
+    Fx_max = 60
+    Fz_max = 40
+    F_min = -5
+    axs[0].set_ylim(F_min, Fx_max)
+    axs[1].set_ylim(F_min, Fz_max)
 
     return fig
 
@@ -635,7 +654,11 @@ def generate_plots(pl_module, log_data, seqs):
         # ...log a Matplotlib Figure showing the model's predictions on a
         # random mini-batch
         if pl_module.hparams['physics_infused']:
-            fig = plot_FEE_params(input, output, seq, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['unknown_FEE_params_logvars'], pl_module.hparams['add_uncertainty'], pl_module.FEERanges)
+            plot_ranges =  copy.deepcopy(dz.FEERanges)
+            # Change range for c to handle large values for non-fee datasets
+            if pl_module.hparams['dataset_shorthand'] != 'Vortex-FEE':
+                plot_ranges['c'][1] = 20000.0
+            fig = plot_FEE_params(input, output, seq, pl_module.hparams['unknown_FEE_params'], pl_module.hparams['unknown_FEE_params_logvars'], pl_module.hparams['add_uncertainty'], plot_ranges)
             fee_figs[seq] = fig
     return force_figs, fee_figs
 
@@ -1130,9 +1153,9 @@ def dataset_helper(dataset_shorthand):
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    # dataset_shorthand = 'Vortex-FEE'
+    dataset_shorthand = 'Vortex-FEE'
     # dataset_shorthand = 'Vortex-default'
-    dataset_shorthand = 'Vortex-default-thin'
+    # dataset_shorthand = 'Vortex-default-thin'
     # dataset_shorthand = 'FEE-FY24'
     data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1219,7 +1242,10 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v57 default-thin - trying with centering nll around FEE force. want to see if we can better incoroporate end2end force into the uncertainties.",
+        'notes' : [ "v53 FEE - Running for 100 instead of 50.(not used for RD24)",
+                    "v7 FEE-FY24 - Running with same config as v56 of default-thin for RD24 plots.",
+                    "v52 FEE - Running with same config as v56 of default-thin for RD24 plots. (USED FOR RD24)",
+                    "v57 default-thin - trying with centering nll around FEE force. want to see if we can better incoroporate end2end force into the uncertainties. (USED FOR RD24)",
                     "v56 default-thin - try with lowered d_res_mse_reg (not a big difference other than more valid seqs)", 
                     "v55 default-thin - trying with changes to beta_res_mse_reg.,"
                     "v51 FEE - (best force)re-enabling beta_res, but with beta_res_mse_reg=0.05, and beta_from_phi=True. hoping to compromise between 49 and 50 to get low force error and better param est across all params avoiding tradeoff between clay and other soils.",
@@ -1331,14 +1357,14 @@ if __name__ == '__main__':
                    "v1 FEE - Old version 49 end2end, no uncertainty"]
     }
 
-    task = ['train', 'eval'] # ['train', 'test', 'eval']
-    # task = ['eval']
+    # task = ['train', 'eval'] # ['train', 'test', 'eval']
+    task = ['eval']
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    # dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 48; d_eval = 0.2
+    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 52; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
-    # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 6; d_eval = 0.1
-    dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 54; d_eval = 0.1
+    # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
+    # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
     # Only invalidate if our blade is above the ground
     # Angsum isn't technically a problem here because we are only looking at individual parameters and aggregating them
     # however if it is violated that means that that specific estimate would not produce valid forces if it were used in the FEE
@@ -1434,7 +1460,11 @@ if __name__ == '__main__':
                 force_fig.savefig(filepath+'.png')
                 force_fig.savefig(filepath+'.svg')
             if run_param_avgs:
-                param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, dz.FEERanges)
+                plot_ranges =  copy.deepcopy(dz.FEERanges)
+                # Change range for c to handle large values for non-fee datasets
+                if dz.hparams['dataset_shorthand'] != 'Vortex-FEE':
+                    plot_ranges['c'][1] = 20000.0
+                param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, plot_ranges)
                 f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
                 # Save figures in log directory
                 for soil_type in param_figs.keys():
