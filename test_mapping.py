@@ -22,7 +22,7 @@ xp = cp
 if __name__== "__main__":
     # Configure Elevation Mapping
     # Get the directory of the script
-    # Which should be located at: ws_dir/elevation_mapping_cupy/elevation_mapping_cupy/script/elevation_mapping.py
+    # Which should be located at: ws_dir/test_mapping.py
     script_dir = os.path.dirname(os.path.realpath(__file__))
     config_dir = os.path.join(script_dir, 'elevation_mapping_cupy', 'elevation_mapping_cupy', 'config')
     # Navigate down to the core config directory
@@ -49,6 +49,9 @@ if __name__== "__main__":
     param.map_length = 15.0
     param.pointcloud_channel_fusions = {"rgb": "color"}#, "default": "average"}
     param.update()
+    sensor_ID = list(param.subscriber_cfg.keys())[0]
+    Sigma_b_r_MB = xp.eye(3,3)*0.1
+    Sigma_Theta_MB = xp.eye(3,3)*0.1
     elevation = ElevationMap(param)
     layers = [
         "elevation",
@@ -87,7 +90,7 @@ if __name__== "__main__":
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1
-    H = 300
+    H = 600
     # A single trial is composed of multiple episodes that get recorded seprately
     episodes_per_trial = 1
     if not os.path.exists(DIR_NAME):
@@ -139,9 +142,9 @@ if __name__== "__main__":
             recording_surcharge[s] = obs['surchargeForce']
             recording_FEE_force[s] = obs['FEEForce']
             recording_lidar[s] = obs['lidar']
-            R = np.eye(3)
-            t = np.zeros(3)
-            elevation.input_pointcloud(obs['lidar'], channels, R, t, 0, 0)
+            C_MB = np.eye(3)
+            b_r_MB = np.zeros(3)
+            elevation.input_pointcloud(sensor_ID, obs['lidar'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
 
             a = env.get_keyboard_action(a_last)
             a_full = env.get_full_action(a_last)
@@ -167,7 +170,7 @@ if __name__== "__main__":
                 rho = (90-metadata['blade_angle_deg'])*math.pi/180
                 w = metadata['tool_width']
                 soil_surface_height = metadata['cut_depth_offset']
-                d = -(obs['position'][2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+                d = -(obs['position'][2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
                 env.set_overlay_text('Cut Depth: {}'.format(d))
             # end = time.time()
             # print ("Freq for loop: {}".format(1/(end-start)))
