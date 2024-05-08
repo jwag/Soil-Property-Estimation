@@ -21,50 +21,32 @@ xp = cp
 
 if __name__== "__main__":
     # Configure Elevation Mapping
-    # Get the directory of the script
-    # Which should be located at: ws_dir/test_mapping.py
-    script_dir = os.path.dirname(os.path.realpath(__file__))
-    config_dir = os.path.join(script_dir, 'elevation_mapping_cupy', 'elevation_mapping_cupy', 'config')
-    # Navigate down to the core config directory
-    # located here: ws_dir/elevation_mapping_cupy/elevation_mapping_cupy/config/core/plugin_config.yaml
-    core_dir = os.path.join(config_dir, 'core')
-    # Navigate down to the directory for the vortex_simple_blade platform
-    vortex_simple_blade_dir = os.path.join(config_dir, 'setups', 'vortex_simple_blade')
+    RUN_EM = True
+    if RUN_EM:
+        # Get the directory of the script
+        # Which should be located at: ws_dir/test_mapping.py
+        script_dir = os.path.dirname(os.path.realpath(__file__))
+        config_dir = os.path.join(script_dir, 'elevation_mapping_cupy', 'elevation_mapping_cupy', 'config')
+        # Navigate down to the core config directory
+        # located here: ws_dir/elevation_mapping_cupy/elevation_mapping_cupy/config/core/plugin_config.yaml
+        core_dir = os.path.join(config_dir, 'core')
+        # Navigate down to the directory for the vortex_simple_blade platform
+        vortex_simple_blade_dir = os.path.join(config_dir, 'setups', 'vortex_simple_blade')
 
-    xp.random.seed(123)
-    param = Parameter(
-        use_chainer=False, weight_file=os.path.join(core_dir, "weights.dat"), plugin_config_file=os.path.join(vortex_simple_blade_dir, "plugin_config.yaml"),
-    )
-    # param.additional_layers = ["rgb", "grass", "tree", "people"]
-    # param.fusion_algorithms = ["color", "class_bayesian", "class_bayesian", "class_bayesian"]
-    param.additional_layers = []
-    # param.fusion_algorithms = ["pointcloud_color"]
-    param.initial_variance = 1000.0
-    param.initialized_variance = 1000.0
-    param.max_height_range = 100.0
-    param.mahalanobis_thresh = 100.0
-    param.sensor_noise_factor = 1e-10
-    param.ramped_height_range_a = 100.0
-    param.resolution = 0.1
-    param.map_length = 15.0
-    param.pointcloud_channel_fusions = {"rgb": "color"}#, "default": "average"}
-    param.update()
-    sensor_ID = list(param.subscriber_cfg.keys())[0]
-    Sigma_b_r_MB = xp.eye(3,3)*0.1
-    Sigma_Theta_MB = xp.eye(3,3)*0.1
-    elevation = ElevationMap(param)
-    layers = [
-        "elevation",
-        "variance",
-        # "traversability",
-        "min_filter",
-        "smooth",
-        # "inpaint",
-        # "rgb",
-    ]
-
-    channels = ["x", "y", "z"] + param.additional_layers
-    print(channels)
+        xp.random.seed(123)
+        param = Parameter(
+            use_chainer=False, weight_file=os.path.join(core_dir, "weights.dat"), plugin_config_file=os.path.join(vortex_simple_blade_dir, "plugin_config.yaml"),
+        )
+        param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
+        param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
+        param.update()
+        # Sigma_b_r_MB = xp.eye(3,3)*0.1
+        # Sigma_Theta_MB = xp.eye(3,3)*0.1
+        Sigma_b_r_MB = xp.zeros((3,3))
+        Sigma_Theta_MB = xp.zeros((3,3))
+        elevation = ElevationMap(param)
+        channels = ["x", "y", "z"] + param.additional_layers
+        print(channels)
 
     ##############
 
@@ -95,6 +77,8 @@ if __name__== "__main__":
     episodes_per_trial = 1
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
+    
+    # Perform multiple trials
     for i in range (num_trials):
         # plt.ion()
         if no_timestamp:
@@ -118,6 +102,8 @@ if __name__== "__main__":
             FEE_compatible=FEE_compatible)
         obs = env.reset(options=options)
         env.render(mode)
+
+        # Setup Recording variables
         a_last = env.start_cmd # Initialize with random command
         a_last[1] = a_last[1] + obs['position'][1] #Turn relative z command into absolute
         a_full = env.get_full_action(a_last)
@@ -128,8 +114,21 @@ if __name__== "__main__":
         recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
         recording_FEE_force = np.zeros((N,)+obs['FEEForce'].shape, dtype=np.float32)
         # recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
-        recording_lidar = np.zeros((N,)+obs['lidar'].shape, dtype=np.float32)
+        recording_lidar_f = np.zeros((N,)+obs['lidar_front'].shape, dtype=np.float32)
+        recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
         recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
+
+        # Configure the sensor transforms
+        T_BF = env.soil_metadata['T_chassis_to_flidar']
+        C_BF = T_BF[0:3,0:3]
+        B_r_BF = T_BF[0:3,3]
+        elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
+        T_BR = env.soil_metadata['T_chassis_to_rlidar']
+        C_BR = T_BR[0:3,0:3]
+        B_r_BR = T_BR[0:3,3]
+        elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
+
+        # Start the trial
         print("Starting Trial {}".format(i))
         time.sleep(1)
         for s in range(N):
@@ -141,10 +140,15 @@ if __name__== "__main__":
             # recording_depth[s] = obs['depthImage']
             recording_surcharge[s] = obs['surchargeForce']
             recording_FEE_force[s] = obs['FEEForce']
-            recording_lidar[s] = obs['lidar']
-            C_MB = np.eye(3)
-            b_r_MB = np.zeros(3)
-            elevation.input_pointcloud(sensor_ID, obs['lidar'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+            recording_lidar_f[s] = obs['lidar_front']
+            recording_lidar_r[s] = obs['lidar_rear']
+            # Extract the transformation matrix from the environment
+            T_MB = env.get_chassis_transform(obs['position'])
+            C_MB = T_MB[0:3,0:3]
+            b_r_MB = T_MB[0:3,3]
+            if RUN_EM:
+                elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+                elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
 
             a = env.get_keyboard_action(a_last)
             a_full = env.get_full_action(a_last)
@@ -170,38 +174,41 @@ if __name__== "__main__":
                 rho = (90-metadata['blade_angle_deg'])*math.pi/180
                 w = metadata['tool_width']
                 soil_surface_height = metadata['cut_depth_offset']
-                d = -(obs['position'][2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
+                d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
                 env.set_overlay_text('Cut Depth: {}'.format(d))
             # end = time.time()
             # print ("Freq for loop: {}".format(1/(end-start)))
 
+        # Break trial into episodes and save them separately
         for i in range(episodes_per_trial):
             full_filename = filename + '_' + str(i) + '.npz'
             steps = np.arange(i*H,(i+1)*H)
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
                                                surchargeForce=recording_surcharge[steps], FEEForce=recording_FEE_force[steps], #depth=recording_depth[steps],
-                                               lidar=recording_lidar[steps], action=recording_action[steps], metadata=env.soil_metadata)
+                                               lidar_front=recording_lidar_f[steps], lidar_rear=recording_lidar_r[steps],
+                                               action=recording_action[steps], metadata=env.soil_metadata)
             # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
 
         # Elevation Mapping Plot
-        map_data = np.zeros((elevation.cell_n - 2, elevation.cell_n - 2), dtype=np.float32)
-        elevation.get_map_with_name_ref("elevation", map_data)
-        # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
-        map_data[0:10,0:2] = 0.1
-        map_data[0:2,0:10] = -0.1
-        plt.imshow(map_data)
-        plt.show()
+        if RUN_EM:
+            map_data = np.zeros((elevation.cell_n - 2, elevation.cell_n - 2), dtype=np.float32)
+            elevation.get_map_with_name_ref("elevation", map_data)
+            # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
+            map_data[0:10,0:2] = 0.1
+            map_data[0:2,0:10] = -0.1
+            plt.imshow(map_data)
+            plt.show()
 
         # Plotting
-        FEE.plot_FEE_vs_measured(full_filename)
-        data = np.load(full_filename, allow_pickle=True)
+        # FEE.plot_FEE_vs_measured(full_filename)
+        # data = np.load(full_filename, allow_pickle=True)
 
-        FEE.plot_forces(data)
-        FEE.plot_positions(data)
-        FEE.plot_velocities(data)
-        # FEE.plot_depth(data)
-        plt.show()
+        # FEE.plot_forces(data)
+        # FEE.plot_positions(data)
+        # FEE.plot_velocities(data)
+        # # FEE.plot_depth(data)
+        # plt.show()
 
         # Be nice to yourself. You are doing a good job. :)
