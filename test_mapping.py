@@ -59,16 +59,17 @@ if __name__== "__main__":
     DIR_NAME = 'data_mapping/debug0'
     TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     no_timestamp = True
-    randomize_hm = False
-    randomize_slope = False
+    randomize_hm = True
+    randomize_slope = True
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
     insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
+    em_min_translation = 0.1
     randomize_z_start = False
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Clay'
-    init_rel_density = 90.0
+    init_rel_density = 20.0
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1
@@ -127,6 +128,7 @@ if __name__== "__main__":
         C_BR = T_BR[0:3,0:3]
         B_r_BR = T_BR[0:3,3]
         elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
+        T_MG0 = None
 
         # Start the trial
         print("Starting Trial {}".format(i))
@@ -149,8 +151,20 @@ if __name__== "__main__":
             if RUN_EM:
                 elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
                 elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+                T_MG1 = env.get_blade_transform(obs['position'])
+                if T_MG0 is None:
+                    # Initialize the blade transform
+                    T_MG0 = T_MG1.copy()
+                elif xp.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                    elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, roll=0.0)
+                    # Update the blade transform
+                    T_MG0 = T_MG1.copy()
 
             a = env.get_keyboard_action(a_last)
+            # z_err_limit = 0.1
+            # z_err = a[1] - obs['position'][1]
+            # if abs(z_err) > z_err_limit:
+            #     a[1] =  obs['position'][1] + z_err_limit * np.sign(z_err)
             a_full = env.get_full_action(a_last)
             # override with constant vel
             # a = [1.5,0.05]
@@ -193,13 +207,47 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
-            map_data = np.zeros((elevation.cell_n - 2, elevation.cell_n - 2), dtype=np.float32)
-            elevation.get_map_with_name_ref("elevation", map_data)
-            # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
-            map_data[0:10,0:2] = 0.1
-            map_data[0:2,0:10] = -0.1
-            plt.imshow(map_data)
+            from matplotlib import colors, cm
+            nrows = ncols = elevation.cell_n - 2
+            z = np.zeros((nrows, ncols), dtype=np.float32)
+            vars = np.zeros((nrows, ncols), dtype=np.float32)
+            elevation.get_map_with_name_ref("elevation", z)
+            elevation.get_map_with_name_ref("variance", vars)
+            valid = np.logical_not(np.isnan(z))
+            # Get coordinates of the map
+            center = np.zeros((3,1), dtype=np.float32)
+            elevation.get_position(center)
+            xmin = center[0] - elevation.resolution * nrows / 2
+            xmax = center[0] + elevation.resolution * nrows / 2
+            ymin = center[1] - elevation.resolution * ncols / 2
+            ymax = center[1] + elevation.resolution * ncols / 2
+            x = np.linspace(xmin, xmax, ncols)
+            y = np.linspace(ymin,  ymax, nrows)
+            x, y = np.meshgrid(x, y)
+            fig, ax = plt.subplots(subplot_kw=dict(projection='3d'))
+            cmap = cm.get_cmap('Spectral')
+            var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
+            norm = colors.Normalize(vmin=0.0, vmax=var_max)
+            rgba = cmap(norm(vars))
+            surf = ax.plot_surface(x, y, z, rstride=1, cstride=1, facecolors=rgba,
+                                    linewidth=0, antialiased=False, shade=False)
+            # add color bar which maps variances to colors
+            mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
+            mappable.set_array(vars)
+            fig.colorbar(mappable, ax=ax, shrink=0.5)
+            ax.set_title('Elevation Map')
+            ax.set_xlabel('x [m]')
+            ax.set_ylabel('y [m]')
+            ax.set_zlabel('z [m]')
+            ax.set_zlim(-3.0, 3.0)
             plt.show()
+            # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
+            # map_data[0:10,0:2] = 0.1
+            # map_data[0:2,0:10] = -0.1
+            # plt.imshow(map_data)
+            # plt.show()
+        
+
 
         # Plotting
         # FEE.plot_FEE_vs_measured(full_filename)
