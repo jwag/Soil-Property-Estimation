@@ -22,6 +22,8 @@ xp = cp
 if __name__== "__main__":
     # Configure Elevation Mapping
     RUN_EM = True
+    em_seed = 123
+    env_seed = em_seed
     if RUN_EM:
         # Get the directory of the script
         # Which should be located at: ws_dir/test_mapping.py
@@ -32,8 +34,7 @@ if __name__== "__main__":
         core_dir = os.path.join(config_dir, 'core')
         # Navigate down to the directory for the vortex_simple_blade platform
         vortex_simple_blade_dir = os.path.join(config_dir, 'setups', 'vortex_simple_blade')
-
-        xp.random.seed(123)
+        xp.random.seed(em_seed)
         param = Parameter(
             use_chainer=False, weight_file=os.path.join(core_dir, "weights.dat"), plugin_config_file=os.path.join(vortex_simple_blade_dir, "plugin_config.yaml"),
         )
@@ -45,6 +46,12 @@ if __name__== "__main__":
         Sigma_b_r_MB = xp.zeros((3,3))
         Sigma_Theta_MB = xp.zeros((3,3))
         elevation = ElevationMap(param)
+        # Initialize map to have a zero elevaiton everywere
+        corner = param.true_map_length/2.0
+        map_z_init = 5.0
+        init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
+        # elevation.initialize_map(init_points, method="linear")
+        # elevation.elevation_map[0,:,0:5] = 0.3
         channels = ["x", "y", "z"] + param.additional_layers
         print(channels)
 
@@ -66,6 +73,7 @@ if __name__== "__main__":
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
     em_min_translation = 0.1
     randomize_z_start = False
+    plot_hm = True
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Clay'
@@ -96,12 +104,12 @@ if __name__== "__main__":
             blade_x=blade_x, 
             blade_vx=blade_vx,
             randomize_z_start=randomize_z_start, 
-            plot_hm=True,
+            plot_hm=plot_hm,
             soil_type=soil_type,
             init_rel_density=init_rel_density,
             particle_config=particle_config,
             FEE_compatible=FEE_compatible)
-        obs = env.reset(options=options)
+        obs = env.reset(seed=env_seed, options=options)
         env.render(mode)
 
         # Setup Recording variables
@@ -133,6 +141,7 @@ if __name__== "__main__":
         # Start the trial
         print("Starting Trial {}".format(i))
         time.sleep(1)
+        start = time.time()
         for s in range(N):
             # start = time.time()
             # TODO: Preallocate list so that this is faster!!!
@@ -148,6 +157,13 @@ if __name__== "__main__":
             T_MB = env.get_chassis_transform(obs['position'])
             C_MB = T_MB[0:3,0:3]
             b_r_MB = T_MB[0:3,3]
+            # Test transfomrs
+            # make homogenous coordinates for lidar obs
+            # lidar_front_hm = np.concatenate((obs['lidar_front'], np.ones((obs['lidar_front'].shape[0],1))), axis=1)
+            # lidar_rear_hm = np.concatenate((obs['lidar_rear'], np.ones((obs['lidar_rear'].shape[0],1))), axis=1)
+            # # Transform the lidar points to the map frame
+            # lidar_front_map = np.dot(T_MB@T_BF, lidar_front_hm.T).T
+            # lidar_rear_map = np.dot(T_MB@T_BR, lidar_rear_hm.T).T
             if RUN_EM:
                 elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
                 elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
@@ -156,11 +172,16 @@ if __name__== "__main__":
                     # Initialize the blade transform
                     T_MG0 = T_MG1.copy()
                 elif xp.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                    testtest=1
                     elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, roll=0.0)
                     # Update the blade transform
                     T_MG0 = T_MG1.copy()
 
             a = env.get_keyboard_action(a_last)
+            # Debugging the swept volume
+            # a = np.array([1.0,0.1])
+            # if s >100:
+            #     a = np.array([1.0,-0.1])
             # z_err_limit = 0.1
             # z_err = a[1] - obs['position'][1]
             # if abs(z_err) > z_err_limit:
@@ -193,6 +214,8 @@ if __name__== "__main__":
             # end = time.time()
             # print ("Freq for loop: {}".format(1/(end-start)))
 
+        end = time.time()
+        print ("Freq for trial: {}".format(N/(end-start)))
         # Break trial into episodes and save them separately
         for i in range(episodes_per_trial):
             full_filename = filename + '_' + str(i) + '.npz'
@@ -207,12 +230,15 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
+            coloration_mode = "elevation"
             from matplotlib import colors, cm
             nrows = ncols = elevation.cell_n - 2
             z = np.zeros((nrows, ncols), dtype=np.float32)
             vars = np.zeros((nrows, ncols), dtype=np.float32)
             elevation.get_map_with_name_ref("elevation", z)
             elevation.get_map_with_name_ref("variance", vars)
+            # TODO: Remove this line later
+            z[z == map_z_init] = np.nan # Don't plot the initial map value
             valid = np.logical_not(np.isnan(z))
             # Get coordinates of the map
             center = np.zeros((3,1), dtype=np.float32)
@@ -223,14 +249,22 @@ if __name__== "__main__":
             ymax = center[1] + elevation.resolution * ncols / 2
             x = np.linspace(xmin, xmax, ncols)
             y = np.linspace(ymin,  ymax, nrows)
-            x, y = np.meshgrid(x, y)
+            x, y = np.meshgrid(x, y, indexing='ij')
             fig, ax = plt.subplots(subplot_kw=dict(projection='3d'))
             cmap = cm.get_cmap('Spectral')
-            var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
-            norm = colors.Normalize(vmin=0.0, vmax=var_max)
-            rgba = cmap(norm(vars))
+            if coloration_mode == "variance":
+                var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
+                norm = colors.Normalize(vmin=0.0, vmax=var_max)
+                rgba = cmap(norm(vars))
+            elif coloration_mode == "elevation":
+                z_max = np.nanmax(z[valid])
+                z_min = np.nanmin(z[valid])
+                norm = colors.Normalize(vmin=z_min, vmax=z_max)
+                rgba = cmap(norm(z))
             surf = ax.plot_surface(x, y, z, rstride=1, cstride=1, facecolors=rgba,
-                                    linewidth=0, antialiased=False, shade=False)
+                                    linewidth=0.5, antialiased=False, shade=True)
+            # Add lines to the surface plot
+            # ax.plot_wireframe(x, y, z, color='black', linewidth=0.5)
             # add color bar which maps variances to colors
             mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
             mappable.set_array(vars)
