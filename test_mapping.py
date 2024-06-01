@@ -82,7 +82,7 @@ if __name__== "__main__":
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1
-    H = 600
+    H = 900
     # A single trial is composed of multiple episodes that get recorded seprately
     episodes_per_trial = 1
     if not os.path.exists(DIR_NAME):
@@ -139,6 +139,7 @@ if __name__== "__main__":
             B_r_BR = T_BR[0:3,3]
             elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
             T_MG0 = None
+            var_h = 0.05 # Should come from uncertainty in the blade position in the z direction
 
         # Start the trial
         print("Starting Trial {}".format(i))
@@ -176,8 +177,7 @@ if __name__== "__main__":
                     # Initialize the blade transform
                     T_MG0 = T_MG1.copy()
                 elif xp.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
-                    testtest=1
-                    elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, roll=0.0)
+                    elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
                     # Update the blade transform
                     T_MG0 = T_MG1.copy()
 
@@ -238,7 +238,7 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
-            coloration_mode = "elevation"
+            coloration_mode = "variance"
             from matplotlib import colors, cm
             nrows = ncols = elevation.cell_n - 2
             z = np.zeros((nrows, ncols), dtype=np.float32)
@@ -261,7 +261,8 @@ if __name__== "__main__":
             fig, ax = plt.subplots(subplot_kw=dict(projection='3d'))
             cmap = cm.get_cmap('Spectral')
             if coloration_mode == "variance":
-                var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
+                # var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
+                var_max = np.nanmax(vars[valid])
                 norm = colors.Normalize(vmin=0.0, vmax=var_max)
                 rgba = cmap(norm(vars))
             elif coloration_mode == "elevation":
