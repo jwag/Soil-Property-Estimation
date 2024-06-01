@@ -61,6 +61,7 @@ if __name__== "__main__":
     env = gym.make('simple-blade-v0')
     # mode = 'human_matplotlib'
     mode = 'human_vortex'
+    # mode = None
     plt.ioff()
     # env.render(mode)
     DIR_NAME = 'data_mapping/debug0'
@@ -73,7 +74,7 @@ if __name__== "__main__":
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
     em_min_translation = 0.1
     randomize_z_start = False
-    plot_hm = True
+    plot_hm = False
     blade_x = None
     blade_vx = 0.0
     soil_type = 'Clay'
@@ -127,21 +128,23 @@ if __name__== "__main__":
         recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
         recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
 
-        # Configure the sensor transforms
-        T_BF = env.soil_metadata['T_chassis_to_flidar']
-        C_BF = T_BF[0:3,0:3]
-        B_r_BF = T_BF[0:3,3]
-        elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
-        T_BR = env.soil_metadata['T_chassis_to_rlidar']
-        C_BR = T_BR[0:3,0:3]
-        B_r_BR = T_BR[0:3,3]
-        elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
-        T_MG0 = None
+        if RUN_EM:
+            # Configure the sensor transforms
+            T_BF = env.soil_metadata['T_chassis_to_flidar']
+            C_BF = T_BF[0:3,0:3]
+            B_r_BF = T_BF[0:3,3]
+            elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
+            T_BR = env.soil_metadata['T_chassis_to_rlidar']
+            C_BR = T_BR[0:3,0:3]
+            B_r_BR = T_BR[0:3,3]
+            elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
+            T_MG0 = None
 
         # Start the trial
         print("Starting Trial {}".format(i))
         time.sleep(1)
         start = time.time()
+        # step_start = start
         for s in range(N):
             # start = time.time()
             # TODO: Preallocate list so that this is faster!!!
@@ -153,18 +156,19 @@ if __name__== "__main__":
             recording_FEE_force[s] = obs['FEEForce']
             recording_lidar_f[s] = obs['lidar_front']
             recording_lidar_r[s] = obs['lidar_rear']
-            # Extract the transformation matrix from the environment
-            T_MB = env.get_chassis_transform(obs['position'])
-            C_MB = T_MB[0:3,0:3]
-            b_r_MB = T_MB[0:3,3]
-            # Test transfomrs
-            # make homogenous coordinates for lidar obs
-            # lidar_front_hm = np.concatenate((obs['lidar_front'], np.ones((obs['lidar_front'].shape[0],1))), axis=1)
-            # lidar_rear_hm = np.concatenate((obs['lidar_rear'], np.ones((obs['lidar_rear'].shape[0],1))), axis=1)
-            # # Transform the lidar points to the map frame
-            # lidar_front_map = np.dot(T_MB@T_BF, lidar_front_hm.T).T
-            # lidar_rear_map = np.dot(T_MB@T_BR, lidar_rear_hm.T).T
+            
             if RUN_EM:
+                # Extract the transformation matrix from the environment
+                T_MB = env.get_chassis_transform(obs['position'])
+                C_MB = T_MB[0:3,0:3]
+                b_r_MB = T_MB[0:3,3]
+                # Test transfomrs
+                # make homogenous coordinates for lidar obs
+                # lidar_front_hm = np.concatenate((obs['lidar_front'], np.ones((obs['lidar_front'].shape[0],1))), axis=1)
+                # lidar_rear_hm = np.concatenate((obs['lidar_rear'], np.ones((obs['lidar_rear'].shape[0],1))), axis=1)
+                # # Transform the lidar points to the map frame
+                # lidar_front_map = np.dot(T_MB@T_BF, lidar_front_hm.T).T
+                # lidar_rear_map = np.dot(T_MB@T_BR, lidar_rear_hm.T).T
                 elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
                 elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
                 T_MG1 = env.get_blade_transform(obs['position'])
@@ -178,6 +182,7 @@ if __name__== "__main__":
                     T_MG0 = T_MG1.copy()
 
             a = env.get_keyboard_action(a_last)
+            # a = env.action_space.sample()
             # Debugging the swept volume
             # a = np.array([1.0,0.1])
             # if s >100:
@@ -195,24 +200,27 @@ if __name__== "__main__":
             a_last = a.copy()
             #start = time.time()
             obs, reward, done, info = env.step(a_full[[0,2]])
+            env.render(mode)
             # end = time.time()
             # print ("Freq for step: {}".format(1/(end-start)))
-            if s % 5 == 0:
-                env.render(mode)
-                metadata = env.soil_metadata
-                phi = metadata['soil_internal_friction_angle']
-                c = metadata['soil_cohesion']
-                gamma = metadata['soil_moist_unit_weight']
-                delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
-                c_a = metadata['soil_tool_adhesion']
-                alpha = 0.0
-                rho = (90-metadata['blade_angle_deg'])*math.pi/180
-                w = metadata['tool_width']
-                soil_surface_height = metadata['cut_depth_offset']
-                d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
-                env.set_overlay_text('Cut Depth: {}'.format(d))
-            # end = time.time()
-            # print ("Freq for loop: {}".format(1/(end-start)))
+            # if s % 5 == 0:
+            #     env.render(mode)
+            #     metadata = env.soil_metadata
+            #     phi = metadata['soil_internal_friction_angle']
+            #     c = metadata['soil_cohesion']
+            #     gamma = metadata['soil_moist_unit_weight']
+            #     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
+            #     c_a = metadata['soil_tool_adhesion']
+            #     alpha = 0.0
+            #     rho = (90-metadata['blade_angle_deg'])*math.pi/180
+            #     w = metadata['tool_width']
+            #     soil_surface_height = metadata['cut_depth_offset']
+            #     d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
+            #     env.set_overlay_text('Cut Depth: {}'.format(d))
+
+            # step_end = time.time()
+            # print ("Freq for step: {}".format(1/(step_end-step_start)))
+            # step_start = step_end
 
         end = time.time()
         print ("Freq for trial: {}".format(N/(end-start)))
@@ -280,8 +288,6 @@ if __name__== "__main__":
             # map_data[0:2,0:10] = -0.1
             # plt.imshow(map_data)
             # plt.show()
-        
-
 
         # Plotting
         # FEE.plot_FEE_vs_measured(full_filename)
@@ -292,5 +298,5 @@ if __name__== "__main__":
         # FEE.plot_velocities(data)
         # # FEE.plot_depth(data)
         # plt.show()
-
+        env.close()
         # Be nice to yourself. You are doing a good job. :)
