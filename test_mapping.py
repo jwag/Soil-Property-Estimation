@@ -48,7 +48,7 @@ if __name__== "__main__":
         elevation = ElevationMap(param)
         # Initialize map to have a zero elevaiton everywere
         corner = param.true_map_length/2.0
-        map_z_init = 5.0
+        map_z_init = 0.0
         init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
         # elevation.initialize_map(init_points, method="linear")
         # elevation.elevation_map[0,:,0:5] = 0.3
@@ -184,7 +184,7 @@ if __name__== "__main__":
             a = env.get_keyboard_action(a_last)
             # a = env.action_space.sample()
             # Debugging the swept volume
-            # a = np.array([1.0,0.1])
+            # a = np.array([1.0,0.5])
             # if s >100:
             #     a = np.array([1.0,-0.1])
             # z_err_limit = 0.1
@@ -238,13 +238,11 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
-            coloration_mode = "variance"
+            coloration_mode = "elevation_loose"
             from matplotlib import colors, cm
             nrows = ncols = elevation.cell_n - 2
             z = np.zeros((nrows, ncols), dtype=np.float32)
-            vars = np.zeros((nrows, ncols), dtype=np.float32)
             elevation.get_map_with_name_ref("elevation", z)
-            elevation.get_map_with_name_ref("variance", vars)
             # TODO: Remove this line later
             z[z == map_z_init] = np.nan # Don't plot the initial map value
             valid = np.logical_not(np.isnan(z))
@@ -260,23 +258,27 @@ if __name__== "__main__":
             x, y = np.meshgrid(x, y, indexing='ij')
             fig, ax = plt.subplots(subplot_kw=dict(projection='3d'))
             cmap = cm.get_cmap('Spectral')
-            if coloration_mode == "variance":
-                # var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
-                var_max = np.nanmax(vars[valid])
-                norm = colors.Normalize(vmin=0.0, vmax=var_max)
-                rgba = cmap(norm(vars))
-            elif coloration_mode == "elevation":
+            if coloration_mode == "elevation":
                 z_max = np.nanmax(z[valid])
                 z_min = np.nanmin(z[valid])
                 norm = colors.Normalize(vmin=z_min, vmax=z_max)
                 rgba = cmap(norm(z))
+                layer = z
+            else:
+                layer = np.zeros((nrows, ncols), dtype=np.float32)
+                elevation.get_map_with_name_ref(coloration_mode, layer)
+                # var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
+                layer_max = np.nanmax(layer[valid])
+                # TODO: Deal with min value
+                norm = colors.Normalize(vmin=0.0, vmax=layer_max)
+                rgba = cmap(norm(layer))
             surf = ax.plot_surface(x, y, z, rstride=1, cstride=1, facecolors=rgba,
                                     linewidth=0.5, antialiased=False, shade=True)
             # Add lines to the surface plot
             # ax.plot_wireframe(x, y, z, color='black', linewidth=0.5)
             # add color bar which maps variances to colors
             mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
-            mappable.set_array(vars)
+            mappable.set_array(layer)
             fig.colorbar(mappable, ax=ax, shrink=0.5)
             ax.set_title('Elevation Map')
             ax.set_xlabel('x [m]')
