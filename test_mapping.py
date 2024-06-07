@@ -10,6 +10,7 @@ import FEE
 
 from elevation_mapping_cupy.parameter import Parameter
 from elevation_mapping_cupy.elevation_mapping import ElevationMap
+from elevation_mapping_cupy.plot_utils import surf_elev_map_plot_pretty, bar_elev_map_plot, surf_elev_map_plot
 
 import cupy as cp
 
@@ -46,12 +47,14 @@ if __name__== "__main__":
         Sigma_b_r_MB = xp.zeros((3,3))
         Sigma_Theta_MB = xp.zeros((3,3))
         elevation = ElevationMap(param)
-        # Initialize map to have a zero elevaiton everywere
-        corner = param.true_map_length/2.0
-        map_z_init = 0.0
-        init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
-        # elevation.initialize_map(init_points, method="linear")
-        # elevation.elevation_map[0,:,0:5] = 0.3
+        flat_a_priori = True
+        if flat_a_priori:
+            # Initialize map to have a zero elevaiton everywere
+            corner = param.true_map_length/2.0
+            map_z_init = 0.0
+            init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
+            elevation.initialize_map(init_points, method="linear")
+            # elevation.elevation_map[0,:,0:5] = 0.3
         channels = ["x", "y", "z"] + param.additional_layers
         print(channels)
 
@@ -82,7 +85,7 @@ if __name__== "__main__":
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1
-    H = 900
+    H = 600
     # A single trial is composed of multiple episodes that get recorded seprately
     episodes_per_trial = 1
     if not os.path.exists(DIR_NAME):
@@ -238,53 +241,25 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
-            coloration_mode = "elevation_loose"
-            from matplotlib import colors, cm
+            coloration_modes = ["elevation", "variance", "elevation_loose"]
             nrows = ncols = elevation.cell_n - 2
-            z = np.zeros((nrows, ncols), dtype=np.float32)
-            elevation.get_map_with_name_ref("elevation", z)
-            # TODO: Remove this line later
-            z[z == map_z_init] = np.nan # Don't plot the initial map value
-            valid = np.logical_not(np.isnan(z))
             # Get coordinates of the map
             center = np.zeros((3,1), dtype=np.float32)
             elevation.get_position(center)
-            xmin = center[0] - elevation.resolution * nrows / 2
-            xmax = center[0] + elevation.resolution * nrows / 2
-            ymin = center[1] - elevation.resolution * ncols / 2
-            ymax = center[1] + elevation.resolution * ncols / 2
-            x = np.linspace(xmin, xmax, ncols)
-            y = np.linspace(ymin,  ymax, nrows)
-            x, y = np.meshgrid(x, y, indexing='ij')
-            fig, ax = plt.subplots(subplot_kw=dict(projection='3d'))
-            cmap = cm.get_cmap('Spectral')
-            if coloration_mode == "elevation":
-                z_max = np.nanmax(z[valid])
-                z_min = np.nanmin(z[valid])
-                norm = colors.Normalize(vmin=z_min, vmax=z_max)
-                rgba = cmap(norm(z))
-                layer = z
-            else:
-                layer = np.zeros((nrows, ncols), dtype=np.float32)
-                elevation.get_map_with_name_ref(coloration_mode, layer)
-                # var_max = np.minimum(np.nanmax(vars[valid]), elevation.param.max_variance)
-                layer_max = np.nanmax(layer[valid])
-                # TODO: Deal with min value
-                norm = colors.Normalize(vmin=0.0, vmax=layer_max)
-                rgba = cmap(norm(layer))
-            surf = ax.plot_surface(x, y, z, rstride=1, cstride=1, facecolors=rgba,
-                                    linewidth=0.5, antialiased=False, shade=True)
-            # Add lines to the surface plot
-            # ax.plot_wireframe(x, y, z, color='black', linewidth=0.5)
-            # add color bar which maps variances to colors
-            mappable = cm.ScalarMappable(norm=norm, cmap=cmap)
-            mappable.set_array(layer)
-            fig.colorbar(mappable, ax=ax, shrink=0.5)
-            ax.set_title('Elevation Map')
-            ax.set_xlabel('x [m]')
-            ax.set_ylabel('y [m]')
-            ax.set_zlabel('z [m]')
-            ax.set_zlim(-3.0, 3.0)
+            z = np.zeros((nrows, ncols), dtype=np.float32)
+            elevation.get_map_with_name_ref("elevation", z)
+            if flat_a_priori:
+                z[z == map_z_init] = np.nan # Don't plot the initial map value
+            for coloration_mode in coloration_modes:
+                if coloration_mode == "elevation":
+                    layer = z
+                else:
+                    layer = np.zeros((nrows, ncols), dtype=np.float32)
+                    elevation.get_map_with_name_ref(coloration_mode, layer)
+
+                bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
+                # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
+                # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
             plt.show()
             # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
             # map_data[0:10,0:2] = 0.1
