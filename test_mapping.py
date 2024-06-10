@@ -47,7 +47,7 @@ if __name__== "__main__":
         Sigma_b_r_MB = xp.zeros((3,3))
         Sigma_Theta_MB = xp.zeros((3,3))
         elevation = ElevationMap(param)
-        flat_a_priori = True
+        flat_a_priori = False
         if flat_a_priori:
             # Initialize map to have a zero elevaiton everywere
             corner = param.true_map_length/2.0
