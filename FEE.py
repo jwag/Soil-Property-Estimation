@@ -242,8 +242,15 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False):
+def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+    # old_pos is a flag to use the old position data format:
+    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
+    # instead of the new format:
+    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
     data = np.load(fpath, allow_pickle=True)
+    if data['position'].shape[1] == 3 and not old_pos:
+        warnings.warn("Old position data format detected but not specified. Set old_pos=True")
+        old_pos = True
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
     delta = metadata['soil_tool_friction_angle']
@@ -295,7 +302,11 @@ def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scalin
     F_mag_FEE = np.zeros((N))
     for i in range(N):
         # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
-        d = -(data['position'][i,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
+        if old_pos:
+            d_prime = -(data['position'][i,2] - soil_surface_height)
+        else:
+            d_prime = -(data['position'][i,1] - soil_surface_height)
+        d = d_prime * math.sin(rho)/math.sin(rho-alpha)
         cut_depths[i] = d
         d += dd
         Q = data['surchargeForce'][i]
@@ -431,8 +442,20 @@ def plot_forces(data):
     plt.title("Recorded Forces")
     f_fig.set_size_inches(8, 6)
 
-def plot_positions(data):
-    p = data['position']
+def plot_positions(data, old_pos=False):
+    # old_pos is a flag to use the old position data format:
+    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
+    # instead of the new format:
+    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
+    if data['position'].shape[1] == 3 and not old_pos:
+        warnings.warn("Old position data format detected but not specified. Set old_pos=True")
+        old_pos = True
+    if old_pos:
+        p = data['position']
+    else:
+        swap_inds = [0,3,1]
+        p = data['position'][:,swap_inds]
+    
     a = data['action']
     p_fig = plt.figure()
     px_ax = p_fig.gca()
@@ -452,8 +475,19 @@ def plot_positions(data):
     plt.title("Recorded Positions")
     p_fig.set_size_inches(8, 6)
 
-def plot_velocities(data):
-    p = data['position']
+def plot_velocities(data, old_pos=False):
+    # old_pos is a flag to use the old position data format:
+    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
+    # instead of the new format:
+    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
+    if data['position'].shape[1] == 3 and not old_pos:
+        warnings.warn("Old position data format detected but not specified. Set old_pos=True")
+        old_pos = True
+    if old_pos:
+        p = data['position']
+    else:
+        swap_inds = [0,3,1]
+        p = data['position'][:,swap_inds]
     v = data['velocity']
     a = data['action']
     v_fig = plt.figure()

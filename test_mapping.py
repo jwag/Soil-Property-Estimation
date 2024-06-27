@@ -70,9 +70,10 @@ if __name__== "__main__":
     DIR_NAME = 'data_mapping/debug0'
     TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     no_timestamp = True
-    randomize_hm = True
-    randomize_slope = True
+    randomize_hm = False
+    randomize_slope = False
     slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+    # slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
     insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
     em_min_translation = 0.1
@@ -80,8 +81,8 @@ if __name__== "__main__":
     plot_hm = False
     blade_x = None
     blade_vx = 0.0
-    soil_type = 'Clay'
-    init_rel_density = 20.0
+    soil_type = 'Loam'
+    init_rel_density = 50.0
     particle_config = 'Enable'
     FEE_compatible = True
     num_trials = 1
@@ -130,6 +131,7 @@ if __name__== "__main__":
         recording_lidar_f = np.zeros((N,)+obs['lidar_front'].shape, dtype=np.float32)
         recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
         recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
+        recording_FEE_em_params = {}
 
         if RUN_EM:
             # Configure the sensor transforms
@@ -151,7 +153,6 @@ if __name__== "__main__":
         # step_start = start
         for s in range(N):
             # start = time.time()
-            # TODO: Preallocate list so that this is faster!!!
             recording_pos[s]  = obs['position']
             recording_vel[s] = obs['velocity']
             recording_force[s] = obs['cuttingForce']
@@ -179,24 +180,29 @@ if __name__== "__main__":
                 if T_MG0 is None:
                     # Initialize the blade transform
                     T_MG0 = T_MG1.copy()
-                elif xp.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
-                    elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
+                elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                    FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
+                    # For debugging purposes
+                    if FEE_em_params is not None:
+                        if recording_FEE_em_params == {}:
+                            recording_FEE_em_params = FEE_em_params
+                            recording_FEE_em_params['step'] = s
+                        else:
+                            for key in FEE_em_params.keys():
+                                recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], FEE_em_params[key]))
+                            recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s))
                     # Update the blade transform
                     T_MG0 = T_MG1.copy()
 
             a = env.get_keyboard_action(a_last)
-            # a = env.action_space.sample()
+            # a = env.action_space.sample() # override with random action
+            # a = [1.5,0.05] # override with constant vel
+            a_full = env.get_full_action(a)
             # Debugging the swept volume
-            # a = np.array([1.0,0.5])
+            # WARNING: a_full[1] is not accurate and set to a large value to indicate that
+            # a_full = np.array([1.0,100,0.5])
             # if s >100:
-            #     a = np.array([1.0,-0.1])
-            # z_err_limit = 0.1
-            # z_err = a[1] - obs['position'][1]
-            # if abs(z_err) > z_err_limit:
-            #     a[1] =  obs['position'][1] + z_err_limit * np.sign(z_err)
-            a_full = env.get_full_action(a_last)
-            # override with constant vel
-            # a = [1.5,0.05]
+            #     a_full = np.array([1.0,100,-0.1])
             recording_action[s]  = a_full
             # Note: it is important to use a copy here otherwise we end up shifting the control
             # signal by 1 timestep backward essentially adding a delay in the system
@@ -234,7 +240,7 @@ if __name__== "__main__":
             np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
                                                surchargeForce=recording_surcharge[steps], FEEForce=recording_FEE_force[steps], #depth=recording_depth[steps],
                                                lidar_front=recording_lidar_f[steps], lidar_rear=recording_lidar_r[steps],
-                                               action=recording_action[steps], metadata=env.soil_metadata)
+                                               action=recording_action[steps], em_metadata=recording_FEE_em_params, metadata=env.soil_metadata)
             # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
         # plt.ioff()
         env.render(mode)
@@ -268,13 +274,16 @@ if __name__== "__main__":
             # plt.show()
 
         # Plotting
-        # FEE.plot_FEE_vs_measured(full_filename)
-        # data = np.load(full_filename, allow_pickle=True)
+        FEE.plot_FEE_vs_measured(full_filename)
+        data = np.load(full_filename, allow_pickle=True)
 
-        # FEE.plot_forces(data)
-        # FEE.plot_positions(data)
-        # FEE.plot_velocities(data)
-        # # FEE.plot_depth(data)
-        # plt.show()
+        FEE.plot_forces(data)
+        FEE.plot_positions(data)
+        FEE.plot_velocities(data)
+        # FEE.plot_depth(data)
+        plt.show()
+
+        # env.hm_slope
+        # (obs['surchargeForce'] - FEE_em_params['Q'])/obs['surchargeForce']*100
         env.close()
         # Be nice to yourself. You are doing a good job. :)
