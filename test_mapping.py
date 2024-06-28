@@ -300,7 +300,6 @@ if __name__== "__main__":
                 bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
                 # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
                 # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
-            plt.show()
             # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
             # map_data[0:10,0:2] = 0.1
             # map_data[0:2,0:10] = -0.1
@@ -311,14 +310,14 @@ if __name__== "__main__":
         env.close()
         # Load the log that we just recorded
         data = FEE.load_log_data(full_filename)
-        em_metadata = data['em_metadata']
     elif RECORD_MODE == 'playback':
         # Override the data with the FEE params from EM 
-        em_metadata = recording_FEE_em_params
-    elif RECORD_MODE == 'plot':
-        em_metadata = data['em_metadata']
+        data = dict(data)
+        data['em_metadata'] = np.array(recording_FEE_em_params)
+    
     # Plotting
     FEE.plot_FEE_vs_measured(data)
+    FEE.plot_FEE_vs_measured(data, use_EM=True)
     FEE.plot_forces(data)
     FEE.plot_positions(data)
     FEE.plot_velocities(data)

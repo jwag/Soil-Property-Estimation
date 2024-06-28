@@ -246,14 +246,8 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def extract_FEE_params(data, s_q, use_atan, vel_scaling, window_len, override_sq, old_pos):
-    # old_pos is a flag to use the old position data format:
-    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
-    # instead of the new format:
-    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
-    if data['position'].shape[1] == 3 and not old_pos:
-        warnings.warn("Old position data format detected but not specified. Set old_pos=True")
-        old_pos = True
+def extract_FEE_params(data, s_q, use_EM, use_atan, vel_scaling, window_len, override_sq, old_pos):
+    N = data['position'].shape[0]
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
     delta = metadata['soil_tool_friction_angle']
@@ -263,28 +257,49 @@ def extract_FEE_params(data, s_q, use_atan, vel_scaling, window_len, override_sq
     c = metadata['soil_cohesion']
     gamma = metadata['soil_moist_unit_weight']
     c_a = metadata['soil_tool_adhesion']
-    alpha = 0.0
-    rho = (90-metadata['blade_angle_deg'])*math.pi/180
-    w = metadata['tool_width']
-    Q = data['surchargeForce']
     # Read s_q from metadata for new datasets
     if not override_sq:
         if 'surcharge_contribution_factor' in metadata:
             s_q = metadata['surcharge_contribution_factor']
         else:
             warnings.warn("s_q not found in metadata, using override value {}".format(s_q))
-    soil_surface_height = metadata['cut_depth_offset']
-    # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
-    if old_pos:
-        d_prime = -(data['position'][:,2] - soil_surface_height)
+    
+    if use_EM:
+        em_metadata = data['em_metadata'][()]
+        d = em_metadata['d']
+        rho = em_metadata['rho']
+        alpha = em_metadata['alpha']
+        w = em_metadata['w']
+        Q = em_metadata['Q']
+        step = em_metadata['step']
     else:
-        d_prime = -(data['position'][:,1] - soil_surface_height)
-    d = d_prime * math.sin(rho)/math.sin(rho-alpha)
+        # old_pos is a flag to use the old position data format:
+        #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
+        # instead of the new format:
+        #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
+        if data['position'].shape[1] == 3 and not old_pos:
+            warnings.warn("Old position data format detected but not specified. Set old_pos=True")
+            old_pos = True
+        alpha = 0.0
+        rho = (90-metadata['blade_angle_deg'])*math.pi/180
+        w = metadata['tool_width']
+        Q = data['surchargeForce'][:,0]
+        soil_surface_height = metadata['cut_depth_offset']
+        # TODO: Revisit this for sloped surfaces. This is assuming the measured position is 
+        if old_pos:
+            d_prime = -(data['position'][:,2] - soil_surface_height)
+        else:
+            d_prime = -(data['position'][:,1] - soil_surface_height)
+        d = d_prime * math.sin(rho)/math.sin(rho-alpha)
+        N = data['position'].shape[0]
+        step = range(N)
+    
+    
     vel = data['velocity']
     # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
     # This may cause issues because the blade is not terribly stiffly connected to the chassis
     # TODO: clean this up to get rid of loop perhaps
-    N = data['position'].shape[0]
+    
     vx = np.zeros((N))
     vz = np.zeros((N))
     if vel_scaling:
@@ -317,22 +332,34 @@ def extract_FEE_params(data, s_q, use_atan, vel_scaling, window_len, override_sq
     for key in params:
         if not isinstance(params[key], np.ndarray):
             params[key] = np.array([params[key]], dtype=np.float32)
-    return params
+    
+    all_param_names = ["phi", "c", "gamma", "delta", "c_a", "alpha", "rho", "w", "Q", "s_q", "d", "vx", "vz"]
+    # Determine which parameters are changing
+    em_params = []
+    variable_params = []
+    for param_name in all_param_names:
+        if params[param_name].shape[0] == 0:
+            break
+        elif params[param_name].shape[0] == N:
+            variable_params.append(param_name)
+        elif params[param_name].shape[0] == len(step):
+            em_params.append(param_name)
+    return params, all_param_names, variable_params, em_params, step
 
 def load_log_data(fpath):
     data = np.load(fpath, allow_pickle=True)
     return data
 
-def plot_FEE_vs_measured_log(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+def plot_FEE_vs_measured_log(fpath, use_EM=False, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
     # old_pos is a flag to use the old position data format:
     #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
     # instead of the new format:
     #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
     data = load_log_data(fpath)
-    plot_FEE_vs_measured(data, use_atan=use_atan, remove_gravity=remove_gravity, vel_scaling=vel_scaling, dphi=dphi, dc=dc, dgamma=dgamma, ddelta=ddelta, dc_a=dc_a, dd=dd, dalpha=dalpha, drho=drho, dw=dw, dQ=dQ, s_q=s_q, dbeta=dbeta, c1=c1, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+    plot_FEE_vs_measured(data, use_EM=use_EM, use_atan=use_atan, remove_gravity=remove_gravity, vel_scaling=vel_scaling, dphi=dphi, dc=dc, dgamma=dgamma, ddelta=ddelta, dc_a=dc_a, dd=dd, dalpha=dalpha, drho=drho, dw=dw, dQ=dQ, s_q=s_q, dbeta=dbeta, c1=c1, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
 
-def plot_FEE_vs_measured(data, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
-    params = extract_FEE_params(data, s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+def plot_FEE_vs_measured(data, use_EM=False, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+    params, all_param_names, variable_params, em_params, step = extract_FEE_params(data, s_q, use_EM=use_EM, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
     window_len = max(window_len, 1)
 
     # print("Original Parameters:")
@@ -350,16 +377,9 @@ def plot_FEE_vs_measured(data, use_atan=False, remove_gravity=False, vel_scaling
     params['d'] += dd
     params['Q'] += dQ
 
-
-    all_params = ["phi", "c", "gamma", "delta", "c_a", "alpha", "rho", "w", "Q", "s_q", "d", "vx", "vz"]
-    # Determine which parameters are changing
-    variable_params = []
-    for param_name in all_params:
-        if params[param_name].shape[0] > 1:
-            variable_params.append(param_name)
     # Set args for FEE to determine beta for the run
     test_args = {}
-    for param in all_params:
+    for param in all_param_names:
         test_args[param] = params[param][0]
     # Override args 
     test_args['d'] = 0.1 # Not used in computing beta.
@@ -373,18 +393,21 @@ def plot_FEE_vs_measured(data, use_atan=False, remove_gravity=False, vel_scaling
     beta += dbeta
     print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
 
-    N = data['position'].shape[0]
-    F_FEE = np.zeros((N,2))
-    F_mag_FEE = np.zeros((N))
-    for i in range(N):
-        if params['d'][i] > 0:
-            params_i = {}
-            for param in all_params:
-                if param in variable_params:
-                    params_i[param] = params[param][i]
-                else:
-                    params_i[param] = params[param]
-            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_i, c1=c1, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+    N_FEE = len(step)
+    F_FEE = np.zeros((N_FEE,2))
+    F_mag_FEE = np.zeros((N_FEE))
+    for i, s in enumerate(step):
+        params_s = {}
+        for param in all_param_names:
+            if param in variable_params:
+                params_s[param] = params[param][s]
+            elif param in em_params:
+                params_s[param] = params[param][i]
+            else:
+                params_s[param] = params[param]
+
+        if params_s['d'] > 0:
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
@@ -400,31 +423,49 @@ def plot_FEE_vs_measured(data, use_atan=False, remove_gravity=False, vel_scaling
     F = data['cuttingForce']
     if remove_gravity:
         F[:,1] -= 400 * 9.81
-    s = data['surchargeForce']
     F_react = params['d'] * 287000.0
     simFEE = data['FEEForce'] #* w # Testing if vortex reports force/unit tool width
-    f_fig = plt.figure(1)
+    f_fig = plt.figure()
     f_fig.clf()
     f_ax = f_fig.gca()
     d_ax = f_ax.twinx()
     f_ax.plot(F[:,0],'-r', label='X Force')
     f_ax.plot(F[:,1],'-b', label='Z Force') # Figure out where we want to account for gravity
-    f_ax.plot(s[:,0],'-m', label='Surcharge Z Force')
+    if use_EM:
+        marker = 'o'
+    else:
+        marker = ''
+    f_ax.plot(step, params['Q'],'-m', label='Surcharge Z Force', marker=marker, markersize=5)
     f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
     # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')
     f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
-    f_ax.plot(F_FEE[:,0],'--r', label='FEE X Force')
+    if use_EM:
+        marker = 'x'
+    else:
+        marker = ''
+    f_ax.plot(step, F_FEE[:,0],'--r', label='FEE X Force', marker=marker, markersize=5, )
     # f_ax.plot(F_react[:],'-g', label='Linear Reaction Force')
-    f_ax.plot(F_FEE[:,1],'--b', label='FEE Z Force') # TODO: Figure out where to flip sign
+    f_ax.plot(step, F_FEE[:,1],'--b', label='FEE Z Force', marker=marker, markersize=5, ) # TODO: Figure out where to flip sign
     f_ax.set_ylabel('Force (N)')
-    d_ax.plot(params['d'],'-c', label='Cut Depth')
+    if use_EM:
+        marker = 'v'
+    else:
+        marker = ''
+    d_ax.plot(step, params['d'],'-c', label='Cut Depth', marker=marker, markersize=5)
+    # set y axis range for d_ax
+    d_ax.set_ylim(-0.3, 0.3)
     d_ax.set_ylabel('Cut Depth (m)')
     h1, l1 = f_ax.get_legend_handles_labels()
     h2, l2 = d_ax.get_legend_handles_labels()
     f_ax.legend(h1+h2, l1+l2, loc=2)
     # Set fixed y limits
     f_ax.set_ylim(-40000, 40000)
-    plt.title("Recorded Forces vs. FEE Forces")
+    if use_EM:
+        title_str = "Recorded Forces vs. FEE Forces with EM Derived Parameters"
+    else:
+        title_str = "Recorded Forces vs. FEE Forces with Vortex Psuedo-Ground Truth Parameters"
+
+    plt.title(title_str)
     # Change size of figure
     f_fig.set_size_inches(8, 6)
 
