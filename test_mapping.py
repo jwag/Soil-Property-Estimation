@@ -23,9 +23,12 @@ xp = cp
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
-    RECORD_MODE = 'playback'
-    DIR_NAME = 'data_mapping/debug0'
-    TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
+    RECORD_MODE = 'plot'
+    DIR_NAME = 'data_mapping/EM_FEE_comparison'
+    # TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0'
+    TRIAL_NAME = 'SlopedXY_Loam_50rd_run_0'
+    TRIAL_NAME = 'SlopedXY_Clay_50rd_run_0'
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -58,7 +61,7 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
-        em_min_translation = 0.1
+        em_min_translation = 0.05
         # Sigma_b_r_MB = xp.eye(3,3)*0.1
         # Sigma_Theta_MB = xp.eye(3,3)*0.1
         Sigma_b_r_MB = xp.zeros((3,3))
@@ -87,16 +90,16 @@ if __name__== "__main__":
         # env.render(mode)
         no_timestamp = True
         randomize_hm = False
-        randomize_slope = False
-        slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
-        # slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
+        randomize_slope = True
+        # slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+        slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
         insert_obstacle = None
         obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
         randomize_z_start = False
         plot_hm = False
         blade_x = None
         blade_vx = 0.0
-        soil_type = 'Loam'
+        soil_type = 'Clay'
         init_rel_density = 50.0
         particle_config = 'Enable'
         FEE_compatible = True
@@ -304,23 +307,27 @@ if __name__== "__main__":
             # map_data[0:10,0:2] = 0.1
             # map_data[0:2,0:10] = -0.1
             # plt.imshow(map_data)
-            # plt.show()
+            plt.show()
     
     if RECORD_MODE == 'record':
         env.close()
         # Load the log that we just recorded
         data = FEE.load_log_data(full_filename)
+        em_metadata = data['em_metadata'][()]
     elif RECORD_MODE == 'playback':
         # Override the data with the FEE params from EM 
         data = dict(data)
-        data['em_metadata'] = np.array(recording_FEE_em_params)
+        em_metadata=recording_FEE_em_params
+    elif RECORD_MODE == 'plot':
+        em_metadata = data['em_metadata'][()]
     
     # Plotting
-    FEE.plot_FEE_vs_measured(data)
-    FEE.plot_FEE_vs_measured(data, use_EM=True)
-    FEE.plot_forces(data)
-    FEE.plot_positions(data)
-    FEE.plot_velocities(data)
+    FEE.plot_FEE_param_comparison(data, em_metadata)
+    # FEE.plot_FEE_vs_measured(data)
+    # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
+    # FEE.plot_forces(data)
+    # FEE.plot_positions(data)
+    # FEE.plot_velocities(data)
     # FEE.plot_depth(data)
     plt.show()
 

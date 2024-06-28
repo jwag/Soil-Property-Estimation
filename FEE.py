@@ -246,7 +246,8 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def extract_FEE_params(data, s_q, use_EM, use_atan, vel_scaling, window_len, override_sq, old_pos):
+def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, window_len, override_sq, old_pos):
+    window_len = max(window_len, 1)
     N = data['position'].shape[0]
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
@@ -265,7 +266,7 @@ def extract_FEE_params(data, s_q, use_EM, use_atan, vel_scaling, window_len, ove
             warnings.warn("s_q not found in metadata, using override value {}".format(s_q))
     
     if use_EM:
-        em_metadata = data['em_metadata'][()]
+        # em_metadata = data['em_metadata'][()]
         d = em_metadata['d']
         rho = em_metadata['rho']
         alpha = em_metadata['alpha']
@@ -350,33 +351,7 @@ def load_log_data(fpath):
     data = np.load(fpath, allow_pickle=True)
     return data
 
-def plot_FEE_vs_measured_log(fpath, use_EM=False, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
-    # old_pos is a flag to use the old position data format:
-    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
-    # instead of the new format:
-    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
-    data = load_log_data(fpath)
-    plot_FEE_vs_measured(data, use_EM=use_EM, use_atan=use_atan, remove_gravity=remove_gravity, vel_scaling=vel_scaling, dphi=dphi, dc=dc, dgamma=dgamma, ddelta=ddelta, dc_a=dc_a, dd=dd, dalpha=dalpha, drho=drho, dw=dw, dQ=dQ, s_q=s_q, dbeta=dbeta, c1=c1, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
-
-def plot_FEE_vs_measured(data, use_EM=False, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
-    params, all_param_names, variable_params, em_params, step = extract_FEE_params(data, s_q, use_EM=use_EM, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
-    window_len = max(window_len, 1)
-
-    # print("Original Parameters:")
-    # print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
-
-    # Increment parameters using provided deltas
-    params['phi'] += dphi
-    params['c'] += dc
-    params['gamma'] += dgamma
-    params['delta'] += ddelta
-    params['c_a'] += dc_a
-    params['alpha'] += dalpha
-    params['rho'] += drho
-    params['w'] += dw
-    params['d'] += dd
-    params['Q'] += dQ
-
+def compute_FEE_forces(params, step, all_param_names, variable_params, em_params, c1, dbeta=0.0):
     # Set args for FEE to determine beta for the run
     test_args = {}
     for param in all_param_names:
@@ -419,6 +394,35 @@ def plot_FEE_vs_measured(data, use_EM=False, use_atan=False, remove_gravity=Fals
         #         F_FEE[i,1] = 0 # this part isn't quite right, but is close
         #     else:
         #         F_FEE[i,:] = 0
+    return F_FEE, F_mag_FEE
+
+def plot_FEE_vs_measured_log(fpath, use_EM=False, em_metadata=None, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+    # old_pos is a flag to use the old position data format:
+    #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
+    # instead of the new format:
+    #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
+    data = load_log_data(fpath)
+    plot_FEE_vs_measured(data, use_EM=use_EM, em_metadata=em_metadata, use_atan=use_atan, remove_gravity=remove_gravity, vel_scaling=vel_scaling, dphi=dphi, dc=dc, dgamma=dgamma, ddelta=ddelta, dc_a=dc_a, dd=dd, dalpha=dalpha, drho=drho, dw=dw, dQ=dQ, s_q=s_q, dbeta=dbeta, c1=c1, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+
+def plot_FEE_vs_measured(data, use_EM=False, em_metadata=None, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+    params, all_param_names, variable_params, em_params, step = extract_FEE_params(data, em_metadata, s_q, use_EM=use_EM, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+
+    # print("Original Parameters:")
+    # print("phi={}, c={}, gamma={}, delta={}, c_a={}, alpha={}, rho={}, w={}, Q={}".format(phi, c, gamma, delta, c_a, alpha, rho, w, Q))
+
+    # Increment parameters using provided deltas
+    params['phi'] += dphi
+    params['c'] += dc
+    params['gamma'] += dgamma
+    params['delta'] += ddelta
+    params['c_a'] += dc_a
+    params['alpha'] += dalpha
+    params['rho'] += drho
+    params['w'] += dw
+    params['d'] += dd
+    params['Q'] += dQ
+
+    F_FEE, F_mag_FEE = compute_FEE_forces(params, step, all_param_names, variable_params, em_params, c1, dbeta=dbeta)
 
     F = data['cuttingForce']
     if remove_gravity:
@@ -473,6 +477,75 @@ def plot_FEE_vs_measured(data, use_EM=False, use_atan=False, remove_gravity=Fals
 
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
     # plt.plot(d, FEE, marker="o", markersize=10, markeredgecolor="blue", markerfacecolor="blue")
+
+def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scaling=True, window_len = 1, s_q=0.5, override_sq=False, old_pos=False):
+    # Make multiple plots to help compare FEE params from EM vs vortex pseudo-ground truth (PGT)
+    params_pgt, all_param_names, variable_params_pgt, em_params_pgt, step_pgt = extract_FEE_params(data, use_EM=False, em_metadata=None, s_q=s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+    F_FEE_pgt, F_mag_FEE_pgt = compute_FEE_forces(params_pgt, step_pgt, all_param_names, variable_params_pgt, em_params_pgt, c1)
+    params_em, all_param_names, variable_params_em, em_params_em, step_em = extract_FEE_params(data, use_EM=True, em_metadata=em_metadata, s_q=s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+    F_FEE_em, F_mag_FEE_em = compute_FEE_forces(params_em, step_em, all_param_names, variable_params_em, em_params_em, c1)
+
+    # Start with forces comparison (and depth and surcharge)
+    plot_vx_FEE = True
+    F = data['cuttingForce']
+    simFEE = data['FEEForce'] #* w # Testing if vortex reports force/unit tool width
+    f_fig = plt.figure()
+    f_fig.clf()
+    f_ax = f_fig.gca()
+    d_ax = f_ax.twinx()
+    f_ax.plot(F[:,0],'-r', label='X Force')
+    f_ax.plot(F[:,1],'-b', label='Z Force') # Figure out where we want to account for gravity
+    f_ax.plot(step_pgt, params_pgt['Q'],'-m', label='PGT Surcharge Z Force')
+    f_ax.plot(step_em, params_em['Q'],'-m', label='EM Surcharge Z Force', marker='o', markersize=5)
+    if plot_vx_FEE:
+        f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
+        # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')
+        f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
+    
+    f_ax.plot(step_pgt, F_FEE_pgt[:,0],'--r', label='PGT FEE X Force')
+    f_ax.plot(step_em, F_FEE_em[:,0],'--r', label='EM FEE X Force', marker='o', markersize=5)
+    # f_ax.plot(F_react[:],'-g', label='Linear Reaction Force')
+    f_ax.plot(step_pgt, F_FEE_pgt[:,1],'--b', label='PGT FEE Z Force')
+    f_ax.plot(step_em, F_FEE_em[:,1],'--b', label='EM FEE Z Force', marker='o', markersize=5)
+    f_ax.set_ylabel('Force (N)')
+    # Second axis for cut depth
+    d_ax.plot(step_pgt, params_pgt['d'],'-c', label='Cut Depth')
+    d_ax.plot(step_em, params_em['d'],'-c', label='Cut Depth', marker='o', markersize=5)
+    # set y axis range for d_ax
+    d_ax.set_ylim(-0.3, 0.3)
+    d_ax.set_ylabel('Cut Depth (m)')
+    h1, l1 = f_ax.get_legend_handles_labels()
+    h2, l2 = d_ax.get_legend_handles_labels()
+    f_ax.legend(h1+h2, l1+l2, loc=2)
+    # Set fixed y limits
+    f_ax.set_ylim(-40000, 40000)
+    plt.title("Comparison of PGT and EM Derived FEE Forces")
+    # Change size of figure
+    f_fig.set_size_inches(8, 6)
+
+    # Now lets do a comparison of alpha, rho, and w
+    ang_fig = plt.figure()
+    ang_ax = ang_fig.gca()
+    # Make a horizontal line for alpha pgt since it is constant
+    assert len(params_pgt['alpha']) == 1
+    ang_ax.axhline(y=params_pgt['alpha'][0], color='r', linestyle='--', label='PGT Alpha')
+    ang_ax.plot(step_em, params_em['alpha'], '-r', label='EM Alpha', marker='o', markersize=5)
+    # Make a horizontal line for rho pgt since it is constant
+    assert len(params_pgt['rho']) == 1
+    ang_ax.axhline(y=params_pgt['rho'][0], color='b', linestyle='--', label='PGT Rho')
+    ang_ax.plot(step_em, params_em['rho'], '-b', label='EM Rho', marker='o', markersize=5)
+    plt.title("Comparison of PGT and EM Derived FEE Angular Parameters")
+    # Make a horizontal line for w pgt since it is constant
+    w_fig = plt.figure()
+    w_ax = w_fig.gca()
+    assert len(params_pgt['w']) == 1
+    w_ax.axhline(y=params_pgt['w'][0], color='g', linestyle='--', label='PGT w')
+    w_ax.plot(step_em, params_em['w'], '-g', label='EM w', marker='o', markersize=5)
+    plt.title("Comparison of PGT and EM Derived FEE Width Parameter")
+    # Change size of figure
+    ang_fig.set_size_inches(8, 6)
+    w_fig.set_size_inches(8, 6)
+
 
 def plot_Forces_and_Depth(fpath, use_atan=False, remove_gravity=False, save_fig=False, fig_dir='C:/Users/RDCERWJW/Documents/REO/ISTVS2023Paper'):
     data = np.load(fpath, allow_pickle=True)
