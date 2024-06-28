@@ -319,12 +319,19 @@ def extract_FEE_params(data, s_q, use_atan, vel_scaling, window_len, override_sq
             params[key] = np.array([params[key]], dtype=np.float32)
     return params
 
-def plot_FEE_vs_measured(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
+def load_log_data(fpath):
+    data = np.load(fpath, allow_pickle=True)
+    return data
+
+def plot_FEE_vs_measured_log(fpath, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
     # old_pos is a flag to use the old position data format:
     #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
     # instead of the new format:
     #     position: [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
-    data = np.load(fpath, allow_pickle=True)
+    data = load_log_data(fpath)
+    plot_FEE_vs_measured(data, use_atan=use_atan, remove_gravity=remove_gravity, vel_scaling=vel_scaling, dphi=dphi, dc=dc, dgamma=dgamma, ddelta=ddelta, dc_a=dc_a, dd=dd, dalpha=dalpha, drho=drho, dw=dw, dQ=dQ, s_q=s_q, dbeta=dbeta, c1=c1, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+
+def plot_FEE_vs_measured(data, use_atan=False, remove_gravity=False, vel_scaling=True, dphi=0.0, dc=0.0, dgamma=0.0, ddelta=0.0, dc_a=0.0, dd=0.0, dalpha=0.0, drho=0.0, dw=0.0, dQ=0.0, s_q=0.5, dbeta=0.0, c1=10, window_len = 1, override_sq=False, old_pos=False):
     params = extract_FEE_params(data, s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
     window_len = max(window_len, 1)
 

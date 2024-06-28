@@ -1,5 +1,6 @@
 import gym
 import gym_simple_blade
+from gym_simple_blade.envs.simple_blade_env import get_chassis_transform, get_blade_transform
 import matplotlib.pyplot as plt
 import keyboard
 import numpy as np
@@ -21,11 +22,26 @@ xp = cp
 
 
 if __name__== "__main__":
+    # Configure the Recording. Either 'record', 'plot', or 'playback'
+    RECORD_MODE = 'playback'
+    DIR_NAME = 'data_mapping/debug0'
+    TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
+    if RECORD_MODE in ['plot', 'playback']:
+        timestr = ''
+        trial_num = 0
+        # Load the data
+        filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
+        full_filename = filename + '_' + str(trial_num) + '.npz'
+        data = np.load(full_filename, allow_pickle=True)
+    # Configure the seeds
+    rnd_seed = 123
+    em_seed = rnd_seed
+    env_seed = rnd_seed
     # Configure Elevation Mapping
     RUN_EM = True
-    em_seed = 123
-    env_seed = em_seed
-    if RUN_EM:
+    assert not (RECORD_MODE == 'playback' and RUN_EM == False), "Cannot playback without running Elevation Mapping"
+    
+    if RUN_EM and RECORD_MODE != 'plot':
         # Get the directory of the script
         # Which should be located at: ws_dir/test_mapping.py
         script_dir = os.path.dirname(os.path.realpath(__file__))
@@ -42,6 +58,7 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
+        em_min_translation = 0.1
         # Sigma_b_r_MB = xp.eye(3,3)*0.1
         # Sigma_Theta_MB = xp.eye(3,3)*0.1
         Sigma_b_r_MB = xp.zeros((3,3))
@@ -61,189 +78,206 @@ if __name__== "__main__":
     ##############
 
     # Configure the Simulation
-    env = gym.make('simple-blade-v0')
-    # mode = 'human_matplotlib'
-    mode = 'human_vortex'
-    # mode = None
-    plt.ioff()
-    # env.render(mode)
-    DIR_NAME = 'data_mapping/debug0'
-    TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
-    no_timestamp = True
-    randomize_hm = False
-    randomize_slope = False
-    slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
-    # slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
-    insert_obstacle = None
-    obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
-    em_min_translation = 0.1
-    randomize_z_start = False
-    plot_hm = False
-    blade_x = None
-    blade_vx = 0.0
-    soil_type = 'Loam'
-    init_rel_density = 50.0
-    particle_config = 'Enable'
-    FEE_compatible = True
-    num_trials = 1
-    H = 600
-    # A single trial is composed of multiple episodes that get recorded seprately
-    episodes_per_trial = 1
-    if not os.path.exists(DIR_NAME):
-        os.makedirs(DIR_NAME)
-    
-    # Perform multiple trials
-    for i in range (num_trials):
-        # plt.ion()
-        if no_timestamp:
-            timestr = ''
-        else:
-            timestr = time.strftime("%Y-%m-%d--%H%M.%S")
-        filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
-        options = dict(
-            randomize_hm=randomize_hm,
-            randomize_slope=randomize_slope,
-            slope_range=slope_range,
-            insert_obstacle=insert_obstacle, 
-            obstacle_position=obstacle_position,  
-            blade_x=blade_x, 
-            blade_vx=blade_vx,
-            randomize_z_start=randomize_z_start, 
-            plot_hm=plot_hm,
-            soil_type=soil_type,
-            init_rel_density=init_rel_density,
-            particle_config=particle_config,
-            FEE_compatible=FEE_compatible)
-        obs = env.reset(seed=env_seed, options=options)
-        env.render(mode)
-
-        # Setup Recording variables
-        a_last = env.start_cmd # Initialize with random command
-        a_last[1] = a_last[1] + obs['position'][1] #Turn relative z command into absolute
-        a_full = env.get_full_action(a_last)
+    if RECORD_MODE == 'record':
+        env = gym.make('simple-blade-v0')
+        # mode = 'human_matplotlib'
+        mode = 'human_vortex'
+        # mode = None
+        plt.ioff()
+        # env.render(mode)
+        no_timestamp = True
+        randomize_hm = False
+        randomize_slope = False
+        slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+        # slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
+        insert_obstacle = None
+        obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
+        randomize_z_start = False
+        plot_hm = False
+        blade_x = None
+        blade_vx = 0.0
+        soil_type = 'Loam'
+        init_rel_density = 50.0
+        particle_config = 'Enable'
+        FEE_compatible = True
+        num_trials = 1
+        H = 600
+        # A single trial is composed of multiple episodes that get recorded seprately
+        episodes_per_trial = 1
         N = H * episodes_per_trial
-        recording_pos = np.zeros((N,)+obs['position'].shape, dtype=np.float32)
-        recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
-        recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
-        recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
-        recording_FEE_force = np.zeros((N,)+obs['FEEForce'].shape, dtype=np.float32)
-        # recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
-        recording_lidar_f = np.zeros((N,)+obs['lidar_front'].shape, dtype=np.float32)
-        recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
-        recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
-        recording_FEE_em_params = {}
+        if not os.path.exists(DIR_NAME):
+            os.makedirs(DIR_NAME)
+    elif RECORD_MODE == 'playback':
+        # Only playing back 1 trial at a time
+        num_trials = 1  
+    
 
-        if RUN_EM:
-            # Configure the sensor transforms
-            T_BF = env.soil_metadata['T_chassis_to_flidar']
-            C_BF = T_BF[0:3,0:3]
-            B_r_BF = T_BF[0:3,3]
-            elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
-            T_BR = env.soil_metadata['T_chassis_to_rlidar']
-            C_BR = T_BR[0:3,0:3]
-            B_r_BR = T_BR[0:3,3]
-            elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
-            T_MG0 = None
-            var_h = 0.05 # Should come from uncertainty in the blade position in the z direction
+    if RECORD_MODE in ['record', 'playback']:
+        # Perform multiple trials
+        for i in range (num_trials):
+            # plt.ion()
+            if RECORD_MODE == 'record':
+                if no_timestamp:
+                    timestr = ''
+                else:
+                    timestr = time.strftime("%Y-%m-%d--%H%M.%S")
+                filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
+                options = dict(
+                    randomize_hm=randomize_hm,
+                    randomize_slope=randomize_slope,
+                    slope_range=slope_range,
+                    insert_obstacle=insert_obstacle, 
+                    obstacle_position=obstacle_position,  
+                    blade_x=blade_x, 
+                    blade_vx=blade_vx,
+                    randomize_z_start=randomize_z_start, 
+                    plot_hm=plot_hm,
+                    soil_type=soil_type,
+                    init_rel_density=init_rel_density,
+                    particle_config=particle_config,
+                    FEE_compatible=FEE_compatible)
+                obs = env.reset(seed=env_seed, options=options)
+                env.render(mode)
+                # Setup Recording variables
+                a_last = env.start_cmd # Initialize with random command
+                a_last[1] = a_last[1] + obs['position'][1] #Turn relative z command into absolute
+                a_full = env.get_full_action(a_last)
+                recording_pos = np.zeros((N,)+obs['position'].shape, dtype=np.float32)
+                recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
+                recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
+                recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
+                recording_FEE_force = np.zeros((N,)+obs['FEEForce'].shape, dtype=np.float32)
+                # recording_depth = np.zeros((N,)+obs['depthImage'].shape, dtype=np.float32)
+                recording_lidar_f = np.zeros((N,)+obs['lidar_front'].shape, dtype=np.float32)
+                recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
+                recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
+                soil_metadata = env.soil_metadata
+            elif RECORD_MODE == 'playback':
+                N = data['position'].shape[0]
+                soil_metadata = data['metadata'][()]
 
-        # Start the trial
-        print("Starting Trial {}".format(i))
-        time.sleep(1)
-        start = time.time()
-        # step_start = start
-        for s in range(N):
-            # start = time.time()
-            recording_pos[s]  = obs['position']
-            recording_vel[s] = obs['velocity']
-            recording_force[s] = obs['cuttingForce']
-            # recording_depth[s] = obs['depthImage']
-            recording_surcharge[s] = obs['surchargeForce']
-            recording_FEE_force[s] = obs['FEEForce']
-            recording_lidar_f[s] = obs['lidar_front']
-            recording_lidar_r[s] = obs['lidar_rear']
-            
             if RUN_EM:
-                # Extract the transformation matrix from the environment
-                T_MB = env.get_chassis_transform(obs['position'])
-                C_MB = T_MB[0:3,0:3]
-                b_r_MB = T_MB[0:3,3]
-                # Test transfomrs
-                # make homogenous coordinates for lidar obs
-                # lidar_front_hm = np.concatenate((obs['lidar_front'], np.ones((obs['lidar_front'].shape[0],1))), axis=1)
-                # lidar_rear_hm = np.concatenate((obs['lidar_rear'], np.ones((obs['lidar_rear'].shape[0],1))), axis=1)
-                # # Transform the lidar points to the map frame
-                # lidar_front_map = np.dot(T_MB@T_BF, lidar_front_hm.T).T
-                # lidar_rear_map = np.dot(T_MB@T_BR, lidar_rear_hm.T).T
-                elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
-                elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
-                T_MG1 = env.get_blade_transform(obs['position'])
-                if T_MG0 is None:
-                    # Initialize the blade transform
-                    T_MG0 = T_MG1.copy()
-                elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
-                    FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
-                    # For debugging purposes
-                    if FEE_em_params is not None:
-                        if recording_FEE_em_params == {}:
-                            recording_FEE_em_params = FEE_em_params
-                            recording_FEE_em_params['step'] = s
-                        else:
-                            for key in FEE_em_params.keys():
-                                recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], FEE_em_params[key]))
-                            recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s))
-                    # Update the blade transform
-                    T_MG0 = T_MG1.copy()
+                # Initialize the EM metadata recording
+                recording_FEE_em_params = {}
+                # Configure the sensor transforms
+                T_BF = soil_metadata['T_chassis_to_flidar']
+                C_BF = T_BF[0:3,0:3]
+                B_r_BF = T_BF[0:3,3]
+                elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
+                T_BR = soil_metadata['T_chassis_to_rlidar']
+                C_BR = T_BR[0:3,0:3]
+                B_r_BR = T_BR[0:3,3]
+                elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
+                T_MG0 = None
+                var_h = 0.05 # Should come from uncertainty in the blade position in the z direction
+                T_BG0 = soil_metadata['T_chassis_to_blade']
+                blade_z_offset = soil_metadata['blade_z_offset']
 
-            a = env.get_keyboard_action(a_last)
-            # a = env.action_space.sample() # override with random action
-            # a = [1.5,0.05] # override with constant vel
-            a_full = env.get_full_action(a)
-            # Debugging the swept volume
-            # WARNING: a_full[1] is not accurate and set to a large value to indicate that
-            # a_full = np.array([1.0,100,0.5])
-            # if s >100:
-            #     a_full = np.array([1.0,100,-0.1])
-            recording_action[s]  = a_full
-            # Note: it is important to use a copy here otherwise we end up shifting the control
-            # signal by 1 timestep backward essentially adding a delay in the system
-            a_last = a.copy()
-            #start = time.time()
-            obs, reward, done, info = env.step(a_full[[0,2]])
-            env.render(mode)
-            # end = time.time()
-            # print ("Freq for step: {}".format(1/(end-start)))
-            # if s % 5 == 0:
-            #     env.render(mode)
-            #     metadata = env.soil_metadata
-            #     phi = metadata['soil_internal_friction_angle']
-            #     c = metadata['soil_cohesion']
-            #     gamma = metadata['soil_moist_unit_weight']
-            #     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
-            #     c_a = metadata['soil_tool_adhesion']
-            #     alpha = 0.0
-            #     rho = (90-metadata['blade_angle_deg'])*math.pi/180
-            #     w = metadata['tool_width']
-            #     soil_surface_height = metadata['cut_depth_offset']
-            #     d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
-            #     env.set_overlay_text('Cut Depth: {}'.format(d))
+            # Start the trial
+            print("Starting Trial {}".format(i))
+            if RECORD_MODE == 'record':
+                time.sleep(1)
+            start = time.time()
+            # step_start = start
+            for s in range(N):
+                # start = time.time()
+                if RECORD_MODE == 'record':
+                    recording_pos[s]  = obs['position']
+                    recording_vel[s] = obs['velocity']
+                    recording_force[s] = obs['cuttingForce']
+                    # recording_depth[s] = obs['depthImage']
+                    recording_surcharge[s] = obs['surchargeForce']
+                    recording_FEE_force[s] = obs['FEEForce']
+                    recording_lidar_f[s] = obs['lidar_front']
+                    recording_lidar_r[s] = obs['lidar_rear']
+                elif RECORD_MODE == 'playback':
+                    obs = {'position': data['position'][s], 'velocity': data['velocity'][s], 'cuttingForce': data['cuttingForce'][s],
+                    'surchargeForce': data['surchargeForce'][s], 'FEEForce': data['FEEForce'][s], 'lidar_front': data['lidar_front'][s],
+                    'lidar_rear': data['lidar_rear'][s]}
+                
+                if RUN_EM:
+                    # Extract the transformation matrix from the environment
+                    T_MB = get_chassis_transform(obs['position'])
+                    C_MB = T_MB[0:3,0:3]
+                    b_r_MB = T_MB[0:3,3]
+                    # Test transfomrs
+                    # make homogenous coordinates for lidar obs
+                    # lidar_front_hm = np.concatenate((obs['lidar_front'], np.ones((obs['lidar_front'].shape[0],1))), axis=1)
+                    # lidar_rear_hm = np.concatenate((obs['lidar_rear'], np.ones((obs['lidar_rear'].shape[0],1))), axis=1)
+                    # # Transform the lidar points to the map frame
+                    # lidar_front_map = np.dot(T_MB@T_BF, lidar_front_hm.T).T
+                    # lidar_rear_map = np.dot(T_MB@T_BR, lidar_rear_hm.T).T
+                    elevation.input_pointcloud('lidar_front', obs['lidar_front'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+                    elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+                    T_MG1 = get_blade_transform(obs['position'],T_BG0, blade_z_offset)
+                    if T_MG0 is None:
+                        # Initialize the blade transform
+                        T_MG0 = T_MG1.copy()
+                    elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                        FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
+                        # For debugging purposes
+                        if FEE_em_params is not None:
+                            if recording_FEE_em_params == {}:
+                                recording_FEE_em_params = FEE_em_params
+                                recording_FEE_em_params['step'] = s
+                            else:
+                                for key in FEE_em_params.keys():
+                                    recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], FEE_em_params[key]))
+                                recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s))
+                        # Update the blade transform
+                        T_MG0 = T_MG1.copy()
+                if RECORD_MODE == 'record':
+                    a = env.get_keyboard_action(a_last)
+                    # a = env.action_space.sample() # override with random action
+                    # a = [1.5,0.05] # override with constant vel
+                    a_full = env.get_full_action(a)
+                    # Debugging the swept volume
+                    # WARNING: a_full[1] is not accurate and set to a large value to indicate that
+                    # a_full = np.array([1.0,100,0.5])
+                    # if s >100:
+                    #     a_full = np.array([1.0,100,-0.1])
+                    recording_action[s]  = a_full
+                    # Note: it is important to use a copy here otherwise we end up shifting the control
+                    # signal by 1 timestep backward essentially adding a delay in the system
+                    a_last = a.copy()
+                    #start = time.time()
+                    obs, reward, done, info = env.step(a_full[[0,2]])
+                    env.render(mode)
+                    # end = time.time()
+                    # print ("Freq for step: {}".format(1/(end-start)))
+                    # if s % 5 == 0:
+                    #     env.render(mode)
+                    #     metadata = env.soil_metadata
+                    #     phi = metadata['soil_internal_friction_angle']
+                    #     c = metadata['soil_cohesion']
+                    #     gamma = metadata['soil_moist_unit_weight']
+                    #     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
+                    #     c_a = metadata['soil_tool_adhesion']
+                    #     alpha = 0.0
+                    #     rho = (90-metadata['blade_angle_deg'])*math.pi/180
+                    #     w = metadata['tool_width']
+                    #     soil_surface_height = metadata['cut_depth_offset']
+                    #     d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
+                    #     env.set_overlay_text('Cut Depth: {}'.format(d))
 
-            # step_end = time.time()
-            # print ("Freq for step: {}".format(1/(step_end-step_start)))
-            # step_start = step_end
+                # step_end = time.time()
+                # print ("Freq for step: {}".format(1/(step_end-step_start)))
+                # step_start = step_end
 
         end = time.time()
         print ("Freq for trial: {}".format(N/(end-start)))
-        # Break trial into episodes and save them separately
-        for i in range(episodes_per_trial):
-            full_filename = filename + '_' + str(i) + '.npz'
-            steps = np.arange(i*H,(i+1)*H)
-            np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
-                                               surchargeForce=recording_surcharge[steps], FEEForce=recording_FEE_force[steps], #depth=recording_depth[steps],
-                                               lidar_front=recording_lidar_f[steps], lidar_rear=recording_lidar_r[steps],
-                                               action=recording_action[steps], em_metadata=recording_FEE_em_params, metadata=env.soil_metadata)
-            # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
-        # plt.ioff()
-        env.render(mode)
+        if RECORD_MODE == 'record':
+            # Break trial into episodes and save them separately
+            for i in range(episodes_per_trial):
+                full_filename = filename + '_' + str(i) + '.npz'
+                steps = np.arange(i*H,(i+1)*H)
+                np.savez_compressed(full_filename, position=recording_pos[steps], velocity=recording_vel[steps], cuttingForce=recording_force[steps],
+                                                surchargeForce=recording_surcharge[steps], FEEForce=recording_FEE_force[steps], #depth=recording_depth[steps],
+                                                lidar_front=recording_lidar_f[steps], lidar_rear=recording_lidar_r[steps],
+                                                action=recording_action[steps], em_metadata=recording_FEE_em_params, metadata=env.soil_metadata)
+                # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
+            # plt.ioff()
+            env.render(mode)
 
         # Elevation Mapping Plot
         if RUN_EM:
@@ -272,18 +306,25 @@ if __name__== "__main__":
             # map_data[0:2,0:10] = -0.1
             # plt.imshow(map_data)
             # plt.show()
-
-        # Plotting
-        FEE.plot_FEE_vs_measured(full_filename)
-        data = np.load(full_filename, allow_pickle=True)
-
-        FEE.plot_forces(data)
-        FEE.plot_positions(data)
-        FEE.plot_velocities(data)
-        # FEE.plot_depth(data)
-        plt.show()
-
-        # env.hm_slope
-        # (obs['surchargeForce'] - FEE_em_params['Q'])/obs['surchargeForce']*100
+    
+    if RECORD_MODE == 'record':
         env.close()
-        # Be nice to yourself. You are doing a good job. :)
+        # Load the log that we just recorded
+        data = FEE.load_log_data(full_filename)
+        em_metadata = data['em_metadata']
+    elif RECORD_MODE == 'playback':
+        # Override the data with the FEE params from EM 
+        em_metadata = recording_FEE_em_params
+    elif RECORD_MODE == 'plot':
+        em_metadata = data['em_metadata']
+    # Plotting
+    FEE.plot_FEE_vs_measured(data)
+    FEE.plot_forces(data)
+    FEE.plot_positions(data)
+    FEE.plot_velocities(data)
+    # FEE.plot_depth(data)
+    plt.show()
+
+    # env.hm_slope
+    # (obs['surchargeForce'] - FEE_em_params['Q'])/obs['surchargeForce']*100
+    # Be nice to yourself. You are doing a good job. :)
