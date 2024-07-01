@@ -281,8 +281,15 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         if data['position'].shape[1] == 3 and not old_pos:
             warnings.warn("Old position data format detected but not specified. Set old_pos=True")
             old_pos = True
-        alpha = 0.0
-        rho = (90-metadata['blade_angle_deg'])*math.pi/180
+        if 'soil_surface_inclination_angle' in metadata:
+            alpha = metadata['soil_surface_inclination_angle']
+        else:
+            alpha = 0.0
+        if 'projected_blade_angle_to_horizontal' in metadata:
+            rho_prime = metadata['projected_blade_angle_to_horizontal']
+        else:
+            rho_prime = (90-metadata['blade_angle_deg'])*math.pi/180
+        rho = alpha + rho_prime
         w = metadata['tool_width']
         Q = data['surchargeForce'][:,0]
         soil_surface_height = metadata['cut_depth_offset']
@@ -290,7 +297,8 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         if old_pos:
             d_prime = -(data['position'][:,2] - soil_surface_height)
         else:
-            d_prime = -(data['position'][:,1] - soil_surface_height)
+            soil_height = np.tan(alpha)*(data['position'][:,0]+metadata['blade_x_offset']) + metadata['soil_slope_z_offset']
+            d_prime = soil_height -(data['position'][:,1] - soil_surface_height)
         d = d_prime * math.sin(rho)/math.sin(rho-alpha)
         N = data['position'].shape[0]
         step = range(N)

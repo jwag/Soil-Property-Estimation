@@ -23,12 +23,26 @@ xp = cp
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
-    RECORD_MODE = 'plot'
+    RECORD_MODE = 'record'
     DIR_NAME = 'data_mapping/EM_FEE_comparison'
     # TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0'
-    TRIAL_NAME = 'SlopedXY_Loam_50rd_run_0'
+    # TRIAL_NAME = 'SlopedXY_Loam_50rd_run_0'
+    # TRIAL_NAME = 'SlopedXY_Clay_50rd_run_0'
+    # TRIAL_NAME = 'SlopedXY_RandomHM_Clay_50rd_run_0'
+    # TRIAL_NAME = 'SlopedXY_RandomHM_Clay_50rd_run_1'
+    # Seeds all 123 if not specified
+    # TRIAL_NAME = 'SlopedX_Clay_50rd_run_0'
     TRIAL_NAME = 'SlopedXY_Clay_50rd_run_0'
+    TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_124'
+    TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_125' # changed minz limit temporarily
+    TRIAL_NAME = 'SlopedXY_Gravel_60rd_run_0_seed_126'
+    TRIAL_NAME = 'SlopedXY_RndTerr_Gravel_60rd_run_0_seed_127'
+    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_70rd_run_0_seed_128' # backwards issues with incorrect normals from env
+    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_80rd_run_0_seed_130'
+    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_40rd_run_0_seed_130' # changed minz to -.6 again
+    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_10_Loam_40rd_run_0_seed_130'
+    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130'
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -37,7 +51,7 @@ if __name__== "__main__":
         full_filename = filename + '_' + str(trial_num) + '.npz'
         data = np.load(full_filename, allow_pickle=True)
     # Configure the seeds
-    rnd_seed = 123
+    rnd_seed = 130
     em_seed = rnd_seed
     env_seed = rnd_seed
     # Configure Elevation Mapping
@@ -89,7 +103,7 @@ if __name__== "__main__":
         plt.ioff()
         # env.render(mode)
         no_timestamp = True
-        randomize_hm = False
+        randomize_hm = True
         randomize_slope = True
         # slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
         slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
@@ -99,8 +113,8 @@ if __name__== "__main__":
         plot_hm = False
         blade_x = None
         blade_vx = 0.0
-        soil_type = 'Clay'
-        init_rel_density = 50.0
+        soil_type = 'Loam'
+        init_rel_density = 70.0
         particle_config = 'Enable'
         FEE_compatible = True
         num_trials = 1
