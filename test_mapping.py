@@ -23,7 +23,7 @@ xp = cp
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
-    RECORD_MODE = 'record'
+    RECORD_MODE = 'playback'
     DIR_NAME = 'data_mapping/EM_FEE_comparison'
     # TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0'
@@ -33,16 +33,26 @@ if __name__== "__main__":
     # TRIAL_NAME = 'SlopedXY_RandomHM_Clay_50rd_run_1'
     # Seeds all 123 if not specified
     # TRIAL_NAME = 'SlopedX_Clay_50rd_run_0'
-    TRIAL_NAME = 'SlopedXY_Clay_50rd_run_0'
-    TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_124'
-    TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_125' # changed minz limit temporarily
-    TRIAL_NAME = 'SlopedXY_Gravel_60rd_run_0_seed_126'
-    TRIAL_NAME = 'SlopedXY_RndTerr_Gravel_60rd_run_0_seed_127'
-    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_70rd_run_0_seed_128' # backwards issues with incorrect normals from env
-    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_80rd_run_0_seed_130'
-    TRIAL_NAME = 'SlopedXY_RndTerr_Loam_40rd_run_0_seed_130' # changed minz to -.6 again
-    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_10_Loam_40rd_run_0_seed_130'
-    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130'
+    # TRIAL_NAME = 'SlopedXY_Clay_50rd_run_0'
+    # TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_124'
+    # TRIAL_NAME = 'SlopedXY_Sand_10rd_run_0_seed_125' # changed minz limit temporarily
+    # TRIAL_NAME = 'SlopedXY_Gravel_60rd_run_0_seed_126'
+    # TRIAL_NAME = 'SlopedXY_RndTerr_Gravel_60rd_run_0_seed_127'
+    # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_70rd_run_0_seed_128' # backwards issues with incorrect normals from env
+    # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_80rd_run_0_seed_130'
+    # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_40rd_run_0_seed_130' # changed minz to -.6 again
+    # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_10_Loam_40rd_run_0_seed_130'
+    # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130' # revealed error in angle calcs due to wrong blade plane origin
+    ########################################
+    # TRIAL_NAME = 'Flat_Loam_50rd_run_0_seed_123'
+    # TRIAL_NAME = 'Flat_Clay_10rd_run_0_seed_123' 
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_123' # angles are less good than when flat (1.4 deg error ish)
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_122' # 1.7 deg error on angles
+    # TRIAL_NAME = 'Yaw-20_Loam_50rd_run_0_seed_122' # Also has roll issue
+    # TRIAL_NAME = 'Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122' # Approximately fixed roll issue
+    # TRIAL_NAME = 'SlopedXY-Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122'
+    # TRIAL_NAME = 'Roll-30-Yaw-5.7_Loam_50rd_run_0_seed_122' # shows some issues with depth calc (due to poor averaging)
+    TRIAL_NAME = 'Flat_Yaw-30-Roll-5.7_Loam_50rd_run_0_seed_122' # testing out move_dir
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -51,7 +61,7 @@ if __name__== "__main__":
         full_filename = filename + '_' + str(trial_num) + '.npz'
         data = np.load(full_filename, allow_pickle=True)
     # Configure the seeds
-    rnd_seed = 130
+    rnd_seed = 122
     em_seed = rnd_seed
     env_seed = rnd_seed
     # Configure Elevation Mapping
@@ -75,7 +85,7 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
-        em_min_translation = 0.05
+        em_min_translation = 0.2
         # Sigma_b_r_MB = xp.eye(3,3)*0.1
         # Sigma_Theta_MB = xp.eye(3,3)*0.1
         Sigma_b_r_MB = xp.zeros((3,3))
@@ -103,8 +113,8 @@ if __name__== "__main__":
         plt.ioff()
         # env.render(mode)
         no_timestamp = True
-        randomize_hm = True
-        randomize_slope = True
+        randomize_hm = False
+        randomize_slope = False
         # slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
         slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
         insert_obstacle = None
@@ -114,7 +124,7 @@ if __name__== "__main__":
         blade_x = None
         blade_vx = 0.0
         soil_type = 'Loam'
-        init_rel_density = 70.0
+        init_rel_density = 50.0
         particle_config = 'Enable'
         FEE_compatible = True
         num_trials = 1

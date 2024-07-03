@@ -542,6 +542,7 @@ def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scal
     assert len(params_pgt['rho']) == 1
     ang_ax.axhline(y=params_pgt['rho'][0], color='b', linestyle='--', label='PGT Rho')
     ang_ax.plot(step_em, params_em['rho'], '-b', label='EM Rho', marker='o', markersize=5)
+    ang_ax.legend()
     plt.title("Comparison of PGT and EM Derived FEE Angular Parameters")
     # Make a horizontal line for w pgt since it is constant
     w_fig = plt.figure()
@@ -549,6 +550,8 @@ def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scal
     assert len(params_pgt['w']) == 1
     w_ax.axhline(y=params_pgt['w'][0], color='g', linestyle='--', label='PGT w')
     w_ax.plot(step_em, params_em['w'], '-g', label='EM w', marker='o', markersize=5)
+    w_ax.legend()
+    w_ax.set_ylim(-.1, params_pgt['w'][0]*1.1)
     plt.title("Comparison of PGT and EM Derived FEE Width Parameter")
     # Change size of figure
     ang_fig.set_size_inches(8, 6)
