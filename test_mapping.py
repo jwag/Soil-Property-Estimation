@@ -7,6 +7,7 @@ import numpy as np
 import math
 import os
 import time
+import warnings
 import FEE
 
 from elevation_mapping_cupy.parameter import Parameter
@@ -19,6 +20,37 @@ xp = cp
 # Not sure if I need the below lines
 # pool = cp.cuda.MemoryPool(cp.cuda.malloc_managed)
 # cp.cuda.set_allocator(pool.malloc)
+
+alpha_ = None
+rho_ = None
+depth_x_offset_ = None
+depth_z_offset_ = None
+d_prime_offset_ = None
+def set_blade_depth_calc_params(alpha, rho, depth_x_offset, depth_z_offset, d_prime_offset):
+    # Set the global variables for the blade depth calculation
+    global alpha_, rho_, depth_x_offset_, depth_z_offset_, d_prime_offset_
+    alpha_ = alpha
+    rho_ = rho
+    depth_x_offset_ = depth_x_offset
+    depth_z_offset_ = depth_z_offset
+    d_prime_offset_ = d_prime_offset
+
+def project_blade_depth(pos_x, pos_z, em_FEE_max_projection_dist):
+    # Obtain the blade depth wrt horizontal, d_prime, (for control purposes), and d,  using the last known surface fit parameters
+    # TODO: modify this to handle varying blade angle (need to rework math as it assumes fixed rho)
+    global alpha_, rho_, depth_x_offset_, depth_z_offset_, d_prime_offset_
+    if alpha_ is None or rho_ is None or depth_x_offset_ is None or depth_z_offset_ is None or d_prime_offset_ is None:
+        # warnings.warn("Blade depth parameters not set. Please call set_blade_depth_calc_params() before calling get_blade_depth()")
+        return None, None
+    else:
+        dist = math.sqrt((pos_x - depth_x_offset_)**2 + (pos_z - (depth_z_offset_ + d_prime_offset_))**2)
+        if dist > em_FEE_max_projection_dist:
+            # If the distance is too far, don't project the depth
+            return None, None
+    # Return d_prime given the assumed surface and current position
+    d_prime = np.tan(alpha_) * (pos_x - depth_x_offset_) + (d_prime_offset_ + depth_z_offset_ - pos_z)
+    d = d_prime * math.sin(rho_)/math.sin(rho_-alpha_)
+    return d_prime, d
 
 
 if __name__== "__main__":
@@ -47,12 +79,17 @@ if __name__== "__main__":
     # TRIAL_NAME = 'Flat_Loam_50rd_run_0_seed_123'
     # TRIAL_NAME = 'Flat_Clay_10rd_run_0_seed_123' 
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_123' # angles are less good than when flat (1.4 deg error ish)
-    # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_122' # 1.7 deg error on angles
+    TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_122' # 1.7 deg error on angles
     # TRIAL_NAME = 'Yaw-20_Loam_50rd_run_0_seed_122' # Also has roll issue
     # TRIAL_NAME = 'Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122' # Approximately fixed roll issue
     # TRIAL_NAME = 'SlopedXY-Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122'
     # TRIAL_NAME = 'Roll-30-Yaw-5.7_Loam_50rd_run_0_seed_122' # shows some issues with depth calc (due to poor averaging)
-    TRIAL_NAME = 'Flat_Yaw-30-Roll-5.7_Loam_50rd_run_0_seed_122' # testing out move_dir
+    # TRIAL_NAME = 'Flat_Yaw-30-Roll-5.7_Loam_50rd_run_0_seed_122' # testing out move_dir
+    ########Added d_prime calculation########
+    # TRIAL_NAME = 'test_d_prime_calc'
+    # TRIAL_NAME = 'Flat_Loam_50rd_run_1_seed_122' # testing out w calc
+    # TRIAL_NAME = 'Flat_Loam_50rd_run_3_seed_122' # test swell
+    # TRIAL_NAME = 'Flat_Loam_50rd_run_4_seed_122' # test swell with NO particle merge
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -85,7 +122,11 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
-        em_min_translation = 0.2
+        em_FEE_max_projection_dist = 0.5 # Maximum distance to extrapolate FEE params generation from last valid em data
+        em_min_translation = param.resolution # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
+        if em_min_translation < param.resolution * np.sqrt(2.0) :
+            warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
+            # em_min_translation = param.resolution
         # Sigma_b_r_MB = xp.eye(3,3)*0.1
         # Sigma_Theta_MB = xp.eye(3,3)*0.1
         Sigma_b_r_MB = xp.zeros((3,3))
@@ -206,6 +247,9 @@ if __name__== "__main__":
                 time.sleep(1)
             start = time.time()
             # step_start = start
+            s0 = 0
+            d_prime = None
+            d = None
             for s in range(N):
                 # start = time.time()
                 if RECORD_MODE == 'record':
@@ -241,18 +285,66 @@ if __name__== "__main__":
                         # Initialize the blade transform
                         T_MG0 = T_MG1.copy()
                     elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                        if s > 428:
+                            debug=1
                         FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
-                        # For debugging purposes
+                        # s_avg = s0
+                        # x_avg = T_MG0[0,3]
+                        # z_avg = T_MG0[2,3]
+                        s_avg = round((s- s0)/2.0 + s0 + 0.001) # Round up to the nearest integer with the 0.001 as a hack to avoid rounding down at .5
+                        # s to use for setting the fee step. We want it to be the avg for when the em returns valid params,
+                        # otherwise we use the current step as we are using interpolation
+                        s_record = s_avg 
+                        x_avg = (T_MG1[0,3] - T_MG0[0,3])/2.0 + T_MG0[0,3]
+                        z_avg = (T_MG1[2,3] - T_MG0[2,3])/2.0 + T_MG0[2,3]
+                        # Use current position to project the blade depth
+                        d_prime, d = project_blade_depth(T_MG1[0,3], T_MG1[2,3], em_FEE_max_projection_dist)
+                        # d_prime, d = project_blade_depth(x_avg, z_avg, em_FEE_max_projection_dist)
+                        # TODO: Set up max travel dist for using old surface to get depth of cut and alpha etc.
+                        if FEE_em_params is None:
+                            if not (recording_FEE_em_params == {} or d_prime is None):
+                                # FEE_em_params =  {"alpha": np.array(0.0), "rho": np.array(80*np.pi/180), "d": np.array(0.0), "w":np.array(3.164), "Q": np.array(0.0), "d_prime": np.array(0.0)}
+                                FEE_em_params = {}
+                                for key in recording_FEE_em_params.keys():
+                                    if key == 'step':
+                                        continue
+                                    FEE_em_params[key] = recording_FEE_em_params[key][-1:]
+                                # Set the step to the current step as we are extrapolating the FEE params from the current xy pos
+                                s_record = s
+                                # Override depth of cut with calculated values from last known surface
+                                FEE_em_params['d_prime'] = np.array([d_prime])
+                                FEE_em_params['d'] = np.array([d])
+                        else:
+                            # Update the blade depth calculation parameters
+                            # TODO: Make this work with the blade angle and with the current translational direction of the vehicle not just assumed to be in the x direction
+                            set_blade_depth_calc_params(FEE_em_params['alpha'], FEE_em_params['rho'], x_avg, z_avg, FEE_em_params['d_prime'])
                         if FEE_em_params is not None:
                             if recording_FEE_em_params == {}:
-                                recording_FEE_em_params = FEE_em_params
-                                recording_FEE_em_params['step'] = s
+                                for key in FEE_em_params:
+                                    recording_FEE_em_params[key] = FEE_em_params[key][None]
+                                recording_FEE_em_params['step'] = np.array([s_record])
                             else:
                                 for key in FEE_em_params.keys():
                                     recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], FEE_em_params[key]))
-                                recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s))
+                                recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s_record))
+    
                         # Update the blade transform
                         T_MG0 = T_MG1.copy()
+                        s0 = s
+                        # i0 = recording_FEE_em_params['step'].shape[0]
+                    if recording_FEE_em_params != {} and recording_FEE_em_params['step'].shape != recording_FEE_em_params['d'].shape:
+                        debug=1
+                    # check to see if the recording_FEE_em_params['step'] is unique
+                    if recording_FEE_em_params != {} and len(np.unique(recording_FEE_em_params['step'])) != recording_FEE_em_params['step'].shape[0]:
+                        debug=1
+                    # elif d_prime is not None:
+                    #     for key in recording_FEE_em_params.keys():
+                    #             recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], recording_FEE_em_params[key][-1]))
+                    #     # Override step and depth of cut    
+                    #     recording_FEE_em_params['step'][-1] = s
+                    #     recording_FEE_em_params['d_prime'][-1] = d_prime
+                    #     recording_FEE_em_params['d'][-1] = d
+
                 if RECORD_MODE == 'record':
                     a = env.get_keyboard_action(a_last)
                     # a = env.action_space.sample() # override with random action
@@ -272,20 +364,21 @@ if __name__== "__main__":
                     env.render(mode)
                     # end = time.time()
                     # print ("Freq for step: {}".format(1/(end-start)))
-                    # if s % 5 == 0:
-                    #     env.render(mode)
-                    #     metadata = env.soil_metadata
-                    #     phi = metadata['soil_internal_friction_angle']
-                    #     c = metadata['soil_cohesion']
-                    #     gamma = metadata['soil_moist_unit_weight']
-                    #     delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
-                    #     c_a = metadata['soil_tool_adhesion']
-                    #     alpha = 0.0
-                    #     rho = (90-metadata['blade_angle_deg'])*math.pi/180
-                    #     w = metadata['tool_width']
-                    #     soil_surface_height = metadata['cut_depth_offset']
-                    #     d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
-                    #     env.set_overlay_text('Cut Depth: {}'.format(d))
+                    if s % 5 == 0:
+                        # env.render(mode)
+                        # metadata = env.soil_metadata
+                        # phi = metadata['soil_internal_friction_angle']
+                        # c = metadata['soil_cohesion']
+                        # gamma = metadata['soil_moist_unit_weight']
+                        # delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
+                        # c_a = metadata['soil_tool_adhesion']
+                        # alpha = 0.0
+                        # rho = (90-metadata['blade_angle_deg'])*math.pi/180
+                        # w = metadata['tool_width']
+                        # soil_surface_height = metadata['cut_depth_offset']
+                        # d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
+                        # Only minimal movement. Update depth of cut
+                        env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
 
                 # step_end = time.time()
                 # print ("Freq for step: {}".format(1/(step_end-step_start)))
