@@ -204,6 +204,7 @@ if __name__== "__main__":
                 B_r_BR = T_BR[0:3,3]
                 elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
                 T_MG0 = None
+                M_r_MG = None
                 var_h = 0.05 # Should come from uncertainty in the blade position in the z direction
                 T_BG0 = soil_metadata['T_chassis_to_blade']
                 blade_z_offset = soil_metadata['blade_z_offset']
@@ -251,9 +252,14 @@ if __name__== "__main__":
                     if T_MG0 is None:
                         # Initialize the blade transform
                         T_MG0 = T_MG1.copy()
-                    elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                        M_r_MG = T_MG1[0:3,3:].T
+                    else:
+                        # Record the blade position for the FEE interpolation
+                        M_r_MG = np.vstack((M_r_MG, T_MG1[0:3,3:].T))
+                    # Check if we need to update the EM
+                    if np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
                         n_steps = s - s0 + 1
-                        FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, n_steps, var_h, roll=0.0)
+                        FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
                         if FEE_em_params is not None:
                             debug =1
                             # Don't record 'T_OD' as it is not used in the FEE calculations
@@ -283,6 +289,7 @@ if __name__== "__main__":
                                     recording_FEE_em_params[key] = np.hstack((rec_param, val))
                         # Update the blade transform
                         T_MG0 = T_MG1.copy()
+                        M_r_MG = M_r_MG[-1:]
                         s0 = s
 
                 if RECORD_MODE == 'record':
@@ -383,8 +390,8 @@ if __name__== "__main__":
     # FEE.plot_FEE_vs_measured(data)
     # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
     # FEE.plot_forces(data)
-    # FEE.plot_positions(data)
-    # FEE.plot_velocities(data)
+    FEE.plot_positions(data)
+    FEE.plot_velocities(data)
     # FEE.plot_depth(data)
     plt.show()
 
