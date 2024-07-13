@@ -21,38 +21,6 @@ xp = cp
 # pool = cp.cuda.MemoryPool(cp.cuda.malloc_managed)
 # cp.cuda.set_allocator(pool.malloc)
 
-alpha_ = None
-rho_ = None
-depth_x_offset_ = None
-depth_z_offset_ = None
-d_prime_offset_ = None
-def set_blade_depth_calc_params(alpha, rho, depth_x_offset, depth_z_offset, d_prime_offset):
-    # Set the global variables for the blade depth calculation
-    global alpha_, rho_, depth_x_offset_, depth_z_offset_, d_prime_offset_
-    alpha_ = alpha
-    rho_ = rho
-    depth_x_offset_ = depth_x_offset
-    depth_z_offset_ = depth_z_offset
-    d_prime_offset_ = d_prime_offset
-
-def project_blade_depth(pos_x, pos_z, em_FEE_max_projection_dist):
-    # Obtain the blade depth wrt horizontal, d_prime, (for control purposes), and d,  using the last known surface fit parameters
-    # TODO: modify this to handle varying blade angle (need to rework math as it assumes fixed rho)
-    global alpha_, rho_, depth_x_offset_, depth_z_offset_, d_prime_offset_
-    if alpha_ is None or rho_ is None or depth_x_offset_ is None or depth_z_offset_ is None or d_prime_offset_ is None:
-        # warnings.warn("Blade depth parameters not set. Please call set_blade_depth_calc_params() before calling get_blade_depth()")
-        return None, None
-    else:
-        dist = math.sqrt((pos_x - depth_x_offset_)**2 + (pos_z - (depth_z_offset_ + d_prime_offset_))**2)
-        if dist > em_FEE_max_projection_dist:
-            # If the distance is too far, don't project the depth
-            return None, None
-    # Return d_prime given the assumed surface and current position
-    d_prime = np.tan(alpha_) * (pos_x - depth_x_offset_) + (d_prime_offset_ + depth_z_offset_ - pos_z)
-    d = d_prime * math.sin(rho_)/math.sin(rho_-alpha_)
-    return d_prime, d
-
-
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
     RECORD_MODE = 'playback'
@@ -122,8 +90,7 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "parameters.yaml"))
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
-        em_FEE_max_projection_dist = 0.5 # Maximum distance to extrapolate FEE params generation from last valid em data
-        em_min_translation = param.resolution # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
+        em_min_translation = param.resolution*1.5 # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
         if em_min_translation < param.resolution * np.sqrt(2.0) :
             warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
             # em_min_translation = param.resolution
@@ -285,65 +252,38 @@ if __name__== "__main__":
                         # Initialize the blade transform
                         T_MG0 = T_MG1.copy()
                     elif np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
-                        if s > 428:
-                            debug=1
-                        FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, var_h, roll=0.0)
-                        # s_avg = s0
-                        # x_avg = T_MG0[0,3]
-                        # z_avg = T_MG0[2,3]
-                        s_avg = round((s- s0)/2.0 + s0 + 0.001) # Round up to the nearest integer with the 0.001 as a hack to avoid rounding down at .5
-                        # s to use for setting the fee step. We want it to be the avg for when the em returns valid params,
-                        # otherwise we use the current step as we are using interpolation
-                        s_record = s_avg 
-                        x_avg = (T_MG1[0,3] - T_MG0[0,3])/2.0 + T_MG0[0,3]
-                        z_avg = (T_MG1[2,3] - T_MG0[2,3])/2.0 + T_MG0[2,3]
-                        # Use current position to project the blade depth
-                        d_prime, d = project_blade_depth(T_MG1[0,3], T_MG1[2,3], em_FEE_max_projection_dist)
-                        # d_prime, d = project_blade_depth(x_avg, z_avg, em_FEE_max_projection_dist)
-                        # TODO: Set up max travel dist for using old surface to get depth of cut and alpha etc.
-                        if FEE_em_params is None:
-                            if not (recording_FEE_em_params == {} or d_prime is None):
-                                # FEE_em_params =  {"alpha": np.array(0.0), "rho": np.array(80*np.pi/180), "d": np.array(0.0), "w":np.array(3.164), "Q": np.array(0.0), "d_prime": np.array(0.0)}
-                                FEE_em_params = {}
-                                for key in recording_FEE_em_params.keys():
-                                    if key == 'step':
-                                        continue
-                                    FEE_em_params[key] = recording_FEE_em_params[key][-1:]
-                                # Set the step to the current step as we are extrapolating the FEE params from the current xy pos
-                                s_record = s
-                                # Override depth of cut with calculated values from last known surface
-                                FEE_em_params['d_prime'] = np.array([d_prime])
-                                FEE_em_params['d'] = np.array([d])
-                        else:
-                            # Update the blade depth calculation parameters
-                            # TODO: Make this work with the blade angle and with the current translational direction of the vehicle not just assumed to be in the x direction
-                            set_blade_depth_calc_params(FEE_em_params['alpha'], FEE_em_params['rho'], x_avg, z_avg, FEE_em_params['d_prime'])
+                        n_steps = s - s0 + 1
+                        FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, n_steps, var_h, roll=0.0)
                         if FEE_em_params is not None:
+                            debug =1
+                            # Don't record 'T_OD' as it is not used in the FEE calculations
+                            FEE_em_params.pop('T_OD', None)
+                            steps = np.arange(s0, s+1)
                             if recording_FEE_em_params == {}:
-                                for key in FEE_em_params:
-                                    recording_FEE_em_params[key] = FEE_em_params[key][None]
-                                recording_FEE_em_params['step'] = np.array([s_record])
+                                for key, val in FEE_em_params.items():
+                                    if key == 'd_step':
+                                        key = 'step'
+                                        val += s0
+                                    recording_FEE_em_params[key] = val
                             else:
-                                for key in FEE_em_params.keys():
-                                    recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], FEE_em_params[key]))
-                                recording_FEE_em_params['step'] = np.hstack((recording_FEE_em_params['step'], s_record))
-    
+                                # If the last step is the same as the current step then will replace the last value
+                                step_start = FEE_em_params['d_step'][0] + s0
+                                replace_step = False
+                                if recording_FEE_em_params['step'][-1] == step_start:
+                                    replace_step = True
+                                for key, val in FEE_em_params.items():
+                                    if key == 'd_step':
+                                        key = 'step'
+                                        val += s0
+                                    if replace_step:
+                                        # Remove the last value prior to replacing it
+                                        rec_param = recording_FEE_em_params[key][:-1]
+                                    else:
+                                        rec_param = recording_FEE_em_params[key]
+                                    recording_FEE_em_params[key] = np.hstack((rec_param, val))
                         # Update the blade transform
                         T_MG0 = T_MG1.copy()
                         s0 = s
-                        # i0 = recording_FEE_em_params['step'].shape[0]
-                    if recording_FEE_em_params != {} and recording_FEE_em_params['step'].shape != recording_FEE_em_params['d'].shape:
-                        debug=1
-                    # check to see if the recording_FEE_em_params['step'] is unique
-                    if recording_FEE_em_params != {} and len(np.unique(recording_FEE_em_params['step'])) != recording_FEE_em_params['step'].shape[0]:
-                        debug=1
-                    # elif d_prime is not None:
-                    #     for key in recording_FEE_em_params.keys():
-                    #             recording_FEE_em_params[key] = np.hstack((recording_FEE_em_params[key], recording_FEE_em_params[key][-1]))
-                    #     # Override step and depth of cut    
-                    #     recording_FEE_em_params['step'][-1] = s
-                    #     recording_FEE_em_params['d_prime'][-1] = d_prime
-                    #     recording_FEE_em_params['d'][-1] = d
 
                 if RECORD_MODE == 'record':
                     a = env.get_keyboard_action(a_last)
