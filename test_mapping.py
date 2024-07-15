@@ -42,12 +42,12 @@ if __name__== "__main__":
     # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_80rd_run_0_seed_130'
     # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_40rd_run_0_seed_130' # changed minz to -.6 again
     # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_10_Loam_40rd_run_0_seed_130'
-    # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130' # revealed error in angle calcs due to wrong blade plane origin
+    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130' # revealed error in angle calcs due to wrong blade plane origin
     ########################################
     # TRIAL_NAME = 'Flat_Loam_50rd_run_0_seed_123'
     # TRIAL_NAME = 'Flat_Clay_10rd_run_0_seed_123' 
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_123' # angles are less good than when flat (1.4 deg error ish)
-    TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_122' # 1.7 deg error on angles
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0_seed_122' # 1.7 deg error on angles   s
     # TRIAL_NAME = 'Yaw-20_Loam_50rd_run_0_seed_122' # Also has roll issue
     # TRIAL_NAME = 'Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122' # Approximately fixed roll issue
     # TRIAL_NAME = 'SlopedXY-Yaw-20_Roll-3.6_Loam_50rd_run_0_seed_122'
@@ -348,7 +348,7 @@ if __name__== "__main__":
 
         # Elevation Mapping Plot
         if RUN_EM:
-            coloration_modes = ["elevation", "variance", "elevation_loose"]
+            coloration_modes = ["elevation", "std_dev", "elevation_loose"]
             nrows = ncols = elevation.cell_n - 2
             # Get coordinates of the map
             center = np.zeros((3,1), dtype=np.float32)
@@ -362,7 +362,14 @@ if __name__== "__main__":
                     layer = z
                 else:
                     layer = np.zeros((nrows, ncols), dtype=np.float32)
-                    elevation.get_map_with_name_ref(coloration_mode, layer)
+                    if coloration_mode == "std_dev":
+                        layer_name = "variance"
+                    else:
+                        layer_name = coloration_mode
+                    elevation.get_map_with_name_ref(layer_name, layer)
+                    if coloration_mode == "std_dev":
+                        layer = np.sqrt(layer)
+
 
                 bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
                 # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
