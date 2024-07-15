@@ -347,12 +347,14 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
     em_params = []
     variable_params = []
     for param_name in all_param_names:
-        if params[param_name].shape[0] == 0:
-            break
+        if params[param_name].shape[0] == 1:
+            continue
         elif params[param_name].shape[0] == N:
             variable_params.append(param_name)
         elif params[param_name].shape[0] == len(step):
             em_params.append(param_name)
+        else:
+            raise ValueError("Parameter {} has an invalid shape".format(param_name))
     return params, all_param_names, variable_params, em_params, step
 
 def load_log_data(fpath):
