@@ -23,7 +23,7 @@ xp = cp
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
-    RECORD_MODE = 'playback'
+    RECORD_MODE = 'record'
     DIR_NAME = 'data_mapping/EM_FEE_comparison'
     # TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0'
@@ -42,7 +42,7 @@ if __name__== "__main__":
     # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_80rd_run_0_seed_130'
     # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_40rd_run_0_seed_130' # changed minz to -.6 again
     # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_10_Loam_40rd_run_0_seed_130'
-    TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130' # revealed error in angle calcs due to wrong blade plane origin
+    # TRIAL_NAME = 'SlopedXY_RndTerr_yaw_40_Loam_70rd_run_0_seed_130' # revealed error in angle calcs due to wrong blade plane origin
     ########################################
     # TRIAL_NAME = 'Flat_Loam_50rd_run_0_seed_123'
     # TRIAL_NAME = 'Flat_Clay_10rd_run_0_seed_123' 
@@ -58,6 +58,47 @@ if __name__== "__main__":
     # TRIAL_NAME = 'Flat_Loam_50rd_run_1_seed_122' # testing out w calc
     # TRIAL_NAME = 'Flat_Loam_50rd_run_3_seed_122' # test swell
     # TRIAL_NAME = 'Flat_Loam_50rd_run_4_seed_122' # test swell with NO particle merge
+    # TRIAL_NAME = 'SlopedXY_RndTerr_Loam_50rd_run_0_seed_145'
+    # TRIAL_NAME = 'Flat_RndTerr_Loam_50rd_run_0_seed_145'
+    # TRIAL_NAME = 'Flat_Loam_50rd_run_0_seed_145' # testing negative swept volume and fee param selection by velocity
+    TRIAL_NAME = 'Flat_Loam_50rd_run_1_seed_145' # testing negative swept volume and fee param selection by velocity
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch-10_seed_145' # pitched backwards
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch-10_seed_145_run1' # pitched backwards moving backwards
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch10_seed_145_run3' # pitched forwards. moving forwards comparing to last run
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch10_seed_145_run4' # pitched forwards. moving backwards at small cut
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch00_seed_145_run5' # pitched 0. moving backwards at small cut no pitch
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch-5_seed_145_run6' # pitched -5. moving backwards at small
+    ######################################
+    # Final tests before recording new dataset
+    # FEE calcs on flat surface with different blade angles moving forward and backward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_forward' # blade pitched +10 deg (standard) moving forward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward' # blade pitched +10 deg (standard) moving backward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward_slower' # blade pitched +10 deg (standard) moving backward slower
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_forward' # blade pitched -10 deg moving forward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_backward' # blade pitched -10 deg moving backward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_forward' # blade pitched 0 deg moving forward
+    # TRIAL_NAME = BAD actually -10'Flat_Loam_50rd_pitch_0_forward_slower' # blade pitched 0 deg moving forward slower
+    # TRIAL_NAME = BAD actually -10 'Flat_Loam_50rd_pitch_0_backward_slow' # blade pitched 0 deg moving backward slowly
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_backward' # blade pitched 0 deg moving backward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_20_forward' # blade pitched 20 deg moving forward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_20_backward' # blade pitched 20 deg moving backward
+    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-20_backward' # blade pitched -20 deg moving backward
+    # testing out w calc and rho
+    TRIAL_NAME = 'Flat_Loam_50rd_yaw-20' # blade yawed -20 deg moving forward with pitch of default 10 deg
+    TRIAL_NAME = 'Flat_Loam_50rd_yaw-30' # blade yawed -30 deg moving forward with pitch of 10
+    # TEsting out sloped terrain for alpha and rho and forces
+    TRIAL_NAME = 'SlopedX_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
+    TRIAL_NAME = 'SlopedY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x barely)
+    # TRIAL_NAME = Shold be slope x not y'SlopedY_Loam_50rd_seed_147' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
+    TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
+    TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up_bigger' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
+    # Rolled and randomized terrain
+    TRIAL_NAME = 'SlopedY_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward rolled terrain
+    TRIAL_NAME = 'SlopedxY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward rolled pitched terrain (actuall seed 145)
+    TRIAL_NAME = 'Flat_Rndterr_Loam_50rd_seed_147' # blade pitched +10 deg (standard) moving forward rolled pitched terrain
+    TRIAL_NAME = 'Flat_Rndterr_Loam_50rd_seed_148' # blade pitched +10 deg (standard) moving forward rolled pitched terrain
+    # Flat with intermitent forward and backward motion
+    TRIAL_NAME = 'Flat_Loam_50rd_forward_backward' # blade pitched +10 deg (standard) moving forward and backward
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -66,12 +107,14 @@ if __name__== "__main__":
         full_filename = filename + '_' + str(trial_num) + '.npz'
         data = np.load(full_filename, allow_pickle=True)
     # Configure the seeds
-    rnd_seed = 122
+    rnd_seed = 148
     em_seed = rnd_seed
     env_seed = rnd_seed
     # Configure Elevation Mapping
     RUN_EM = True
     assert not (RECORD_MODE == 'playback' and RUN_EM == False), "Cannot playback without running Elevation Mapping"
+    # Parameter for filtering velocity for controller and plotting FEE
+    vel_filter_window = 5
     
     if RUN_EM and RECORD_MODE != 'plot':
         # Get the directory of the script
@@ -91,6 +134,7 @@ if __name__== "__main__":
         param.load_from_yaml(os.path.join(vortex_simple_blade_dir, "sensor_parameters.yaml"))
         param.update()
         em_min_translation = param.resolution*1.5 # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
+        # em_min_translation = .5
         if em_min_translation < param.resolution * np.sqrt(2.0) :
             warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
             # em_min_translation = param.resolution
@@ -106,6 +150,7 @@ if __name__== "__main__":
             map_z_init = 0.0
             init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
             elevation.initialize_map(init_points, method="linear")
+            # elevation.elevation_map[0,:,:] += xp.random.rand(elevation.cell_n, elevation.cell_n)*0.1
             # elevation.elevation_map[0,:,0:5] = 0.3
         channels = ["x", "y", "z"] + param.additional_layers
         print(channels)
@@ -124,6 +169,8 @@ if __name__== "__main__":
         randomize_hm = False
         randomize_slope = False
         # slope_range = {'low': [-0.25, 0], 'high':[0.25, 0]}
+        # slope_range = {'low': [0.1, 0], 'high':[0.25, 0]}
+        # slope_range = {'low': [0.0, -0.2], 'high':[0.0, 0.2]}
         slope_range = {'low': [-0.25, -0.25], 'high':[0.25, 0.25]}
         insert_obstacle = None
         obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
@@ -216,8 +263,7 @@ if __name__== "__main__":
             start = time.time()
             # step_start = start
             s0 = 0
-            d_prime = None
-            d = None
+            vx0 = None
             for s in range(N):
                 # start = time.time()
                 if RECORD_MODE == 'record':
@@ -229,11 +275,17 @@ if __name__== "__main__":
                     recording_FEE_force[s] = obs['FEEForce']
                     recording_lidar_f[s] = obs['lidar_front']
                     recording_lidar_r[s] = obs['lidar_rear']
+                    vel_hist = recording_vel[max(0,s-vel_filter_window+1):s+1]
                 elif RECORD_MODE == 'playback':
                     obs = {'position': data['position'][s], 'velocity': data['velocity'][s], 'cuttingForce': data['cuttingForce'][s],
                     'surchargeForce': data['surchargeForce'][s], 'FEEForce': data['FEEForce'][s], 'lidar_front': data['lidar_front'][s],
                     'lidar_rear': data['lidar_rear'][s]}
+                    vel_hist = data['velocity'][max(0,s-vel_filter_window+1):s+1]
                 
+                if vx0 is None:
+                    vx0 = np.mean(vel_hist[:,0])
+                
+                vx = np.mean(vel_hist[:,0])
                 if RUN_EM:
                     # Extract the transformation matrix from the environment
                     T_MB = get_chassis_transform(obs['position'])
@@ -256,12 +308,13 @@ if __name__== "__main__":
                     else:
                         # Record the blade position for the FEE interpolation
                         M_r_MG = np.vstack((M_r_MG, T_MG1[0:3,3:].T))
-                    # Check if we need to update the EM
-                    if np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation:
+                    # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
+                    if np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or np.sign(vx) != np.sign(vx0):
                         n_steps = s - s0 + 1
                         FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
                         if FEE_em_params is not None:
-                            debug =1
+                            if np.any(np.sign(FEE_em_params['t_dir'][:,0]) != np.sign(vx0)):
+                                debug = 0
                             # Don't record 'T_OD' as it is not used in the FEE calculations
                             FEE_em_params.pop('T_OD', None)
                             steps = np.arange(s0, s+1)
@@ -270,7 +323,10 @@ if __name__== "__main__":
                                     if key == 'd_step':
                                         key = 'step'
                                         val += s0
-                                    recording_FEE_em_params[key] = val
+                                    if len(val.shape) == 1:
+                                        recording_FEE_em_params[key] = val[:, None]
+                                    else:
+                                        recording_FEE_em_params[key] = val
                             else:
                                 # If the last step is the same as the current step then will replace the last value
                                 step_start = FEE_em_params['d_step'][0] + s0
@@ -286,12 +342,20 @@ if __name__== "__main__":
                                         rec_param = recording_FEE_em_params[key][:-1]
                                     else:
                                         rec_param = recording_FEE_em_params[key]
-                                    recording_FEE_em_params[key] = np.hstack((rec_param, val))
+                                    if len(val.shape) == 1:
+                                        val = val[:, None]
+                                    recording_FEE_em_params[key] = np.vstack((rec_param, val))
                         # Update the blade transform
                         T_MG0 = T_MG1.copy()
                         M_r_MG = M_r_MG[-1:]
                         s0 = s
+                        vx0 = vx
 
+                # TODO: Move into record after debugging
+                
+                vy = 0.0
+                vel_xy = np.array([vx, vy])
+                d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], vel_xy)
                 if RECORD_MODE == 'record':
                     a = env.get_keyboard_action(a_last)
                     # a = env.action_space.sample() # override with random action
@@ -347,7 +411,8 @@ if __name__== "__main__":
             env.render(mode)
 
         # Elevation Mapping Plot
-        if RUN_EM:
+        NO_EM_PLOT = True
+        if RUN_EM and not NO_EM_PLOT:
             coloration_modes = ["elevation", "std_dev", "elevation_loose"]
             nrows = ncols = elevation.cell_n - 2
             # Get coordinates of the map
@@ -393,14 +458,15 @@ if __name__== "__main__":
         em_metadata = data['em_metadata'][()]
     
     # Plotting
-    FEE.plot_FEE_param_comparison(data, em_metadata)
+    FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window) # vel_scaling=True, override_sq=True, s_q=0.5)
     # FEE.plot_FEE_vs_measured(data)
     # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
     # FEE.plot_forces(data)
     FEE.plot_positions(data)
-    FEE.plot_velocities(data)
+    # FEE.plot_velocities(data)
     # FEE.plot_depth(data)
     plt.show()
+    debug = 1
 
     # env.hm_slope
     # (obs['surchargeForce'] - FEE_em_params['Q'])/obs['surchargeForce']*100

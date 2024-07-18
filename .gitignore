@@ -3,5 +3,6 @@ depth_tests/
 test_file_py.png
 vortex_logs/
 data/
+data_mapping/
 *.pyc
 *lightning_logs*/

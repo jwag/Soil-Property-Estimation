@@ -12,7 +12,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, Fx_dir = 1.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
 
     # ## Parameters
     # # Soil properties
@@ -39,6 +39,10 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     angsumClipBounds = [(0.0+angsum_buffer_deg)*math.pi/180, (180- angsum_buffer_deg)*math.pi/180]
+
+    if Fx_dir < 0:
+        # Flip the direction of the velocity along the x axis since we are cutting in the negative x direction
+        vx = -vx
 
     def clip_angsum(angsum_no_limits):
         if clip_angsum:
@@ -163,12 +167,14 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
     # Scale delta and c with velocity
     ib = np.array([-math.cos(rho-alpha), math.sin(rho-alpha)])
     v = np.array([vx,vz])
+    if v.shape == (2,1):
+        v = v[:,0]
     vbw = v.dot(ib)
     scale = math.tanh(-c1*vbw)
     delta = scale*delta
     c_a = scale*c_a
     
-    if d <= 0: # If we're not cutting, the model is invalid. Return 0
+    if d <= 0: # or abs(vx) < 0.1: # If we're not cutting, the model is invalid. Return 0
         F = 0
     elif min_force:
         if minimizer=='fast':
@@ -177,8 +183,15 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
         elif minimizer=='accurate':
             minimizer_kwargs = {"method": "BFGS"}
             mybounds = MyBounds(delta, rho, phi)
-            res = basinhopping(N_gamma_fn, 0.35, minimizer_kwargs=minimizer_kwargs, niter=50, T=0.1, stepsize=0.1, accept_test=mybounds, callback=debug)
+            beta_init = np.pi/4 - 0.5*phi
+            res = basinhopping(N_gamma_fn, beta_init, minimizer_kwargs=minimizer_kwargs, niter=50, T=0.1, stepsize=0.1, accept_test=mybounds, callback=debug)
             beta = res.x[0]
+        elif minimizer== 'beta_from_phi':
+            # Compute beta from phi with some assumptions about the other soil properties
+            # see: https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+            beta = np.pi/4 - 0.5*phi
+        if print_ang_sum:
+            print("beta = " + str(beta*180/math.pi))
 
         F = FEE_fn(beta, print_ang_sum=print_ang_sum)
     elif beta is not None:
@@ -191,11 +204,15 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
     Fx = math.cos(math.pi/2-rho-delta+alpha)*F
     Fz = math.sin(math.pi/2-rho-delta+alpha)*F
 
+    # Flip the direction of the force if we are cutting in the negative x direction
+    if Fx_dir < 0:
+        Fx = -Fx
+
     return F, beta, Fx, Fz
 
 # Hack to get kwargs to work with FEE() without breaking other things
-def FEE_kwargs(phi=None, c=None, gamma=None, delta=None, c_a=None, d=None, alpha=None, rho=None, w=None, Q=None, s_q=0.5, vx=2.0, vz=0.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
-    return FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=s_q, vx=vx, vz=vz, c1=c1, beta=beta, min_force=min_force, minimizer=minimizer, print_ang_sum=print_ang_sum, print_components=print_components, clip_angsum=clip_angsum)
+def FEE_kwargs(phi=None, c=None, gamma=None, delta=None, c_a=None, d=None, alpha=None, rho=None, w=None, Q=None, s_q=0.5, vx=2.0, vz=0.0, Fx_dir = 1.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
+    return FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=s_q, vx=vx, vz=vz, Fx_dir = Fx_dir, c1=c1, beta=beta, min_force=min_force, minimizer=minimizer, print_ang_sum=print_ang_sum, print_components=print_components, clip_angsum=clip_angsum)
 
 def plot_FEE_F_v_beta_for_phi(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.1, d=0.4, alpha=0.0, rho=1.3, w=3.164, Q=10.0):
     c_a = c * c_a_mult
@@ -264,6 +281,19 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             s_q = metadata['surcharge_contribution_factor']
         else:
             warnings.warn("s_q not found in metadata, using override value {}".format(s_q))
+
+    vel = data['velocity']
+    # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
+    # This may cause issues because the blade is not terribly stiffly connected to the chassis
+    # TODO: clean this up to get rid of loop perhaps
+    
+    vx = np.zeros((N))
+    vz = np.zeros((N))
+    for i in range(N):
+        b = max(0, i-window_len+1)
+        e = i+1 # end is inclusive
+        vx[i] = np.mean(vel[b:e,0])
+        vz[i] = np.mean(vel[b:e,2])
     
     if use_EM:
         # em_metadata = data['em_metadata'][()]
@@ -273,6 +303,11 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         w = em_metadata['w']
         Q = em_metadata['Q']
         step = em_metadata['step']
+        # Support having forces in the reverse direction (-x)
+        F_xdir = em_metadata['t_dir'][:,0]
+        assert np.all(em_metadata['t_dir'][:,1] == 0), "This code does not support FEE forces in the y direction yet"
+        if np.any(F_xdir < 0):
+            debug = 1
     else:
         # old_pos is a flag to use the old position data format:
         #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
@@ -285,10 +320,18 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             alpha = metadata['soil_surface_inclination_angle']
         else:
             alpha = 0.0
+
         if 'projected_blade_angle_to_horizontal' in metadata:
             rho_prime = metadata['projected_blade_angle_to_horizontal']
         else:
             rho_prime = (90-metadata['blade_angle_deg'])*math.pi/180
+        
+        # Assume forces are in the direction of x velocity
+        F_xdir = np.sign(vx)*1.0
+        # Correct rho_prime for moving in the opposite direction
+        rho_prime = np.repeat(rho_prime, N)
+        rho_prime[F_xdir == -1.0] = np.pi - rho_prime[F_xdir == -1.0]
+
         rho = alpha + rho_prime
         w = metadata['tool_width']
         Q = data['surchargeForce'][:,0]
@@ -299,27 +342,13 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         else:
             soil_height = np.tan(alpha)*(data['position'][:,0]+metadata['blade_x_offset']) + metadata['soil_slope_z_offset']
             d_prime = soil_height -(data['position'][:,1] - soil_surface_height)
-        d = d_prime * math.sin(rho)/math.sin(rho-alpha)
+        d = d_prime * np.sin(rho)/np.sin(rho-alpha)
         N = data['position'].shape[0]
         step = range(N)
     
-    
-    vel = data['velocity']
-    # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
-    # This may cause issues because the blade is not terribly stiffly connected to the chassis
-    # TODO: clean this up to get rid of loop perhaps
-    
-    vx = np.zeros((N))
-    vz = np.zeros((N))
-    if vel_scaling:
-        for i in range(N):
-            b = max(0, i-window_len+1)
-            e = i+1 # end is inclusive
-            vx[i] = np.mean(vel[b:e,0])
-            vz[i] = np.mean(vel[b:e,2])
-    else:
-        vx = 2.0
-        vz = 0.0
+    if not vel_scaling:
+        vx = vx*0.0 + 2.0
+        vz = vz*0.0
 
     # Return as a dictionary
     params =  {
@@ -335,14 +364,15 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         's_q': s_q,
         'd': d,
         'vx': vx,
-        'vz': vz
+        'vz': vz,
+        'Fx_dir': F_xdir
     }
     # Make sure they are all numpy arrays with a shape of at least 1
     for key in params:
         if not isinstance(params[key], np.ndarray):
             params[key] = np.array([params[key]], dtype=np.float32)
     
-    all_param_names = ["phi", "c", "gamma", "delta", "c_a", "alpha", "rho", "w", "Q", "s_q", "d", "vx", "vz"]
+    all_param_names = ["phi", "c", "gamma", "delta", "c_a", "alpha", "rho", "w", "Q", "s_q", "d", "vx", "vz", "Fx_dir"]
     # Determine which parameters are changing
     em_params = []
     variable_params = []
@@ -363,20 +393,20 @@ def load_log_data(fpath):
 
 def compute_FEE_forces(params, step, all_param_names, variable_params, em_params, c1, dbeta=0.0):
     # Set args for FEE to determine beta for the run
-    test_args = {}
-    for param in all_param_names:
-        test_args[param] = params[param][0]
-    # Override args 
-    test_args['d'] = 0.1 # Not used in computing beta.
-    test_args['Q'] = 0.0
-    # Note that with velocity scaling, beta will not be optimal for the entire run.
-    test_args['vx'] = 2.0
-    test_args['vz'] = 0.0
-    # TODO: Clean this up so we can just get beta from a funciton call
-    _, beta, _, _ = FEE_kwargs(**test_args, c1=c1, min_force=True, minimizer='accurate',)
-    # beta = 23.0 * math.pi/180
-    beta += dbeta
-    print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
+    # test_args = {}
+    # for param in all_param_names:
+    #     test_args[param] = params[param][0]
+    # # Override args 
+    # test_args['d'] = 0.1 # Not used in computing beta.
+    # test_args['Q'] = 0.0
+    # # Note that with velocity scaling, beta will not be optimal for the entire run.
+    # test_args['vx'] = 2.0 # * test_args['Fx_dir']
+    # test_args['vz'] = 0.0
+    # # TODO: Clean this up so we can just get beta from a funciton call
+    # _, beta_, _, _ = FEE_kwargs(**test_args, c1=c1, min_force=True, minimizer='accurate',)
+    # # beta = 23.0 * math.pi/180
+    # beta += dbeta
+    # print("beta + dbeta = {}".format((beta + dbeta)*180/math.pi))
 
     N_FEE = len(step)
     F_FEE = np.zeros((N_FEE,2))
@@ -392,7 +422,7 @@ def compute_FEE_forces(params, step, all_param_names, variable_params, em_params
                 params_s[param] = params[param]
 
         if params_s['d'] > 0:
-            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, beta=beta, min_force=False, print_ang_sum=False, print_components=False)
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, min_force=True, print_ang_sum=False, print_components=False, minimizer='fast')
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
@@ -540,9 +570,7 @@ def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scal
     assert len(params_pgt['alpha']) == 1
     ang_ax.axhline(y=params_pgt['alpha'][0], color='r', linestyle='--', label='PGT Alpha')
     ang_ax.plot(step_em, params_em['alpha'], '-r', label='EM Alpha', marker='o', markersize=5)
-    # Make a horizontal line for rho pgt since it is constant
-    assert len(params_pgt['rho']) == 1
-    ang_ax.axhline(y=params_pgt['rho'][0], color='b', linestyle='--', label='PGT Rho')
+    ang_ax.plot(step_pgt, params_pgt['rho'], '--b', label='PGT Rho')
     ang_ax.plot(step_em, params_em['rho'], '-b', label='EM Rho', marker='o', markersize=5)
     ang_ax.legend()
     plt.title("Comparison of PGT and EM Derived FEE Angular Parameters")
@@ -558,6 +586,17 @@ def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scal
     # Change size of figure
     ang_fig.set_size_inches(8, 6)
     w_fig.set_size_inches(8, 6)
+
+    # Create plot for FEE velocity
+    vel_fig = plt.figure()
+    vel_ax = vel_fig.gca()
+    vel_ax.plot(step_pgt, params_em['vx'], '-r', label='Filtered vx', marker='o', markersize=5)
+    vel_ax.plot(step_em, params_em['Fx_dir'], '-b', label='F_xdir', marker='o', markersize=5)
+    vel_ax.legend()
+    plt.title("Filtered Velocity")
+    # Change size of figure
+    vel_fig.set_size_inches(8, 6)
+    
 
 
 def plot_Forces_and_Depth(fpath, use_atan=False, remove_gravity=False, save_fig=False, fig_dir='C:/Users/RDCERWJW/Documents/REO/ISTVS2023Paper'):
