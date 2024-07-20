@@ -23,7 +23,7 @@ xp = cp
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'plot', or 'playback'
-    RECORD_MODE = 'record'
+    RECORD_MODE = 'playback'
     DIR_NAME = 'data_mapping/EM_FEE_comparison'
     # TRIAL_NAME = 'debug_clay_newFEE_rd90_real_lidar'
     # TRIAL_NAME = 'SlopedX_Loam_50rd_run_0'
@@ -72,33 +72,39 @@ if __name__== "__main__":
     # Final tests before recording new dataset
     # FEE calcs on flat surface with different blade angles moving forward and backward
     TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_forward' # blade pitched +10 deg (standard) moving forward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward' # blade pitched +10 deg (standard) moving backward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward_slower' # blade pitched +10 deg (standard) moving backward slower
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_forward' # blade pitched -10 deg moving forward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_backward' # blade pitched -10 deg moving backward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_forward' # blade pitched 0 deg moving forward
-    # TRIAL_NAME = BAD actually -10'Flat_Loam_50rd_pitch_0_forward_slower' # blade pitched 0 deg moving forward slower
-    # TRIAL_NAME = BAD actually -10 'Flat_Loam_50rd_pitch_0_backward_slow' # blade pitched 0 deg moving backward slowly
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_backward' # blade pitched 0 deg moving backward
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward' # blade pitched +10 deg (standard) moving backward
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_10_backward_slower' # blade pitched +10 deg (standard) moving backward slower
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_forward' # blade pitched -10 deg moving forward
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_-10_backward' # blade pitched -10 deg moving backward
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_forward' # blade pitched 0 deg moving forward
+    # # TRIAL_NAME = BAD actually -10'Flat_Loam_50rd_pitch_0_forward_slower' # blade pitched 0 deg moving forward slower
+    # # TRIAL_NAME = BAD actually -10 'Flat_Loam_50rd_pitch_0_backward_slow' # blade pitched 0 deg moving backward slowly
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_0_backward' # blade pitched 0 deg moving backward
     TRIAL_NAME = 'Flat_Loam_50rd_pitch_20_forward' # blade pitched 20 deg moving forward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_20_backward' # blade pitched 20 deg moving backward
-    TRIAL_NAME = 'Flat_Loam_50rd_pitch_-20_backward' # blade pitched -20 deg moving backward
-    # testing out w calc and rho
-    TRIAL_NAME = 'Flat_Loam_50rd_yaw-20' # blade yawed -20 deg moving forward with pitch of default 10 deg
-    TRIAL_NAME = 'Flat_Loam_50rd_yaw-30' # blade yawed -30 deg moving forward with pitch of 10
-    # TEsting out sloped terrain for alpha and rho and forces
-    TRIAL_NAME = 'SlopedX_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
-    TRIAL_NAME = 'SlopedY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x barely)
-    # TRIAL_NAME = Shold be slope x not y'SlopedY_Loam_50rd_seed_147' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
-    TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
-    TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up_bigger' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
-    # Rolled and randomized terrain
-    TRIAL_NAME = 'SlopedY_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward rolled terrain
-    TRIAL_NAME = 'SlopedxY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward rolled pitched terrain (actuall seed 145)
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_20_backward' # blade pitched 20 deg moving backward
+    # TRIAL_NAME = 'Flat_Loam_50rd_pitch_-20_backward' # blade pitched -20 deg moving backward
+    # # testing out w calc and rho
+    # TRIAL_NAME = 'Flat_Loam_50rd_yaw-20' # blade yawed -20 deg moving forward with pitch of default 10 deg
+    # TRIAL_NAME = 'Flat_Loam_50rd_yaw-30' # blade yawed -30 deg moving forward with pitch of 10
+    # # TEsting out sloped terrain for alpha and rho and forces
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
+    # TRIAL_NAME = 'SlopedY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x barely)
+    # # TRIAL_NAME = Shold be slope x not y'SlopedY_Loam_50rd_seed_147' # blade pitched +10 deg (standard) moving forward (terrain sloping down along x)
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
+    # TRIAL_NAME = 'SlopedX_Loam_50rd_slope_up_bigger' # blade pitched +10 deg (standard) moving forward (terrain sloping up along x)
+    # # Rolled and randomized terrain
+    # TRIAL_NAME = 'SlopedY_Loam_50rd_seed_145' # blade pitched +10 deg (standard) moving forward rolled terrain
+    # TRIAL_NAME = 'SlopedxY_Loam_50rd_seed_146' # blade pitched +10 deg (standard) moving forward rolled pitched terrain (actuall seed 145)
     TRIAL_NAME = 'Flat_Rndterr_Loam_50rd_seed_147' # blade pitched +10 deg (standard) moving forward rolled pitched terrain
-    TRIAL_NAME = 'Flat_Rndterr_Loam_50rd_seed_148' # blade pitched +10 deg (standard) moving forward rolled pitched terrain
-    # Flat with intermitent forward and backward motion
-    TRIAL_NAME = 'Flat_Loam_50rd_forward_backward' # blade pitched +10 deg (standard) moving forward and backward
+    # TRIAL_NAME = 'Flat_Rndterr_Loam_50rd_seed_148' # blade pitched +10 deg (standard) moving forward rolled pitched terrain
+    # # Flat with intermitent forward and backward motion
+    # # TRIAL_NAME = 'Flat_Loam_50rd_forward_backward' # blade pitched +10 deg (standard) moving forward and backward
+    ########
+    # TRIAL_NAME = 'debug_depth_calc'
+    # TRIAL_NAME = 'debug_depth_calc2'
+    TRIAL_NAME = 'debug_stalled_blade'
+    TRIAL_NAME = 'debug_stalled_blade2'
+    TRIAL_NAME = 'debug_stalled_blade3'
     if RECORD_MODE in ['plot', 'playback']:
         timestr = ''
         trial_num = 0
@@ -350,13 +356,18 @@ if __name__== "__main__":
                         M_r_MG = M_r_MG[-1:]
                         s0 = s
                         vx0 = vx
-
-                # TODO: Move into record after debugging
                 
-                vy = 0.0
-                vel_xy = np.array([vx, vy])
-                d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], vel_xy)
                 if RECORD_MODE == 'record':
+                    if RUN_EM:
+                        vy = 0.0
+                        vel_xy = np.array([vx, vy])
+                        d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], vel_xy)
+                        if s % 5 == 0:
+                            env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
+                    # else:
+                    #     # Could make this the set point so that the controller isn't doing anyting
+                    #     d = 0.0
+                    #     d_prime = 0.0
                     a = env.get_keyboard_action(a_last)
                     # a = env.action_space.sample() # override with random action
                     # a = [1.5,0.05] # override with constant vel
@@ -375,21 +386,6 @@ if __name__== "__main__":
                     env.render(mode)
                     # end = time.time()
                     # print ("Freq for step: {}".format(1/(end-start)))
-                    if s % 5 == 0:
-                        # env.render(mode)
-                        # metadata = env.soil_metadata
-                        # phi = metadata['soil_internal_friction_angle']
-                        # c = metadata['soil_cohesion']
-                        # gamma = metadata['soil_moist_unit_weight']
-                        # delta = metadata['soil_tool_friction_angle'] # TODO: Fix typo in metadata
-                        # c_a = metadata['soil_tool_adhesion']
-                        # alpha = 0.0
-                        # rho = (90-metadata['blade_angle_deg'])*math.pi/180
-                        # w = metadata['tool_width']
-                        # soil_surface_height = metadata['cut_depth_offset']
-                        # d = -(obs['position'][3] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha) # TODO: Fix the index here
-                        # Only minimal movement. Update depth of cut
-                        env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
 
                 # step_end = time.time()
                 # print ("Freq for step: {}".format(1/(step_end-step_start)))

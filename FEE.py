@@ -344,7 +344,7 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             d_prime = soil_height -(data['position'][:,1] - soil_surface_height)
         d = d_prime * np.sin(rho)/np.sin(rho-alpha)
         N = data['position'].shape[0]
-        step = range(N)
+        step = np.arange(N)
     
     if not vel_scaling:
         vx = vx*0.0 + 2.0
@@ -520,9 +520,13 @@ def plot_FEE_vs_measured(data, use_EM=False, em_metadata=None, use_atan=False, r
 
 def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scaling=True, window_len = 1, s_q=0.5, override_sq=False, old_pos=False):
     # Make multiple plots to help compare FEE params from EM vs vortex pseudo-ground truth (PGT)
+    # c_mult = 3.0
+    # mu = 0.75
+    # enable_a = 1.0
     params_pgt, all_param_names, variable_params_pgt, em_params_pgt, step_pgt = extract_FEE_params(data, use_EM=False, em_metadata=None, s_q=s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
     F_FEE_pgt, F_mag_FEE_pgt = compute_FEE_forces(params_pgt, step_pgt, all_param_names, variable_params_pgt, em_params_pgt, c1)
     params_em, all_param_names, variable_params_em, em_params_em, step_em = extract_FEE_params(data, use_EM=True, em_metadata=em_metadata, s_q=s_q, use_atan=use_atan, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq, old_pos=old_pos)
+    # params_em['c'] = params_em['c']*c_mult
     F_FEE_em, F_mag_FEE_em = compute_FEE_forces(params_em, step_em, all_param_names, variable_params_em, em_params_em, c1)
 
     # Start with forces comparison (and depth and surcharge)
@@ -541,9 +545,28 @@ def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scal
         f_ax.plot(simFEE[:,0],'.r', label='Vortex FEE X Force')
         # f_ax.plot(simFEE[:,1],'.c', label='Vortex FEE Y Force')
         f_ax.plot(simFEE[:,2],'.b', label='Vortex FEE Z Force')
-    
+
     f_ax.plot(step_pgt, F_FEE_pgt[:,0],'--r', label='PGT FEE X Force')
+    # g = 9.81
+    # m_q = (params_pgt['Q'] / g)
+    # dt = (step_pgt[1:] - step_pgt[:-1])*(1/60.0)
+    # a = (params_pgt['vx'][1:] - params_pgt['vx'][:-1])/dt
+    # a = np.concatenate(([0.0],a))
+    # a = np.clip(a, -0.25, 0.25)
+    # a = a*enable_a
+    # F_acell_q_comp_pgt = F_FEE_pgt[:,0] +  m_q * (g * mu + a) 
+    # f_ax.plot(step_pgt, F_acell_q_comp_pgt,'--k', label='PGT FEE +friction X Force')
     f_ax.plot(step_em, F_FEE_em[:,0],'--r', label='EM FEE X Force', marker='o', markersize=5)
+    # g = 9.81
+    # m_q = (params_em['Q'][:] / g)
+    # dt = (step_em[1:] - step_em[:-1])*(1/60.0)
+    # vx = params_em['vx'][step_em][:]
+    # a = (vx[1:] - vx[:-1])/dt
+    # a = np.concatenate(([[0.0]],a))
+    # a = np.clip(a, -0.25, 0.25)
+    # a = a*enable_a
+    # F_acell_q_comp_em = F_FEE_em[:,0] +  (m_q * (g * mu + a))[:,0]
+    # f_ax.plot(step_em, F_acell_q_comp_em,'--k', label='EM FEE +friction X Force', marker='o', markersize=5)
     # f_ax.plot(F_react[:],'-g', label='Linear Reaction Force')
     f_ax.plot(step_pgt, F_FEE_pgt[:,1],'--b', label='PGT FEE Z Force')
     f_ax.plot(step_em, F_FEE_em[:,1],'--b', label='EM FEE Z Force', marker='o', markersize=5)
