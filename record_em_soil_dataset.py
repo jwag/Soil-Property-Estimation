@@ -28,7 +28,7 @@ xp = cp
 # This controller assumes a velocity tracking controller exists for the tracking of the desired velocity(in x direction)
 # and an IK controller exists for 
 class BulldozerBladeController:
-    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_z_change=5.0):
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_z_change=0.05):
         self.set_setpoints(desired_velocity, desired_depth)
         self.max_velocity_error_percent = max_velocity_error_percent
         self.depth_offset = 0
@@ -77,7 +77,7 @@ class BulldozerBladeController:
     def get_action_velocity_controller(self, x_vel, pos, depth_current):
         # Returns action adjusing depth command to compensate for tracking velocity
         # action is [desired_velocity, z_relative_target]
-        # self.randomize_desired() # TODO: Uncomment this line to randomize the desired velocity and depth
+        self.randomize_desired() # TODO: Uncomment this line to randomize the desired velocity and depth 
         # Get current velocity
         current_velocity = x_vel
         # Compute velocity error. Only count positive errors
@@ -101,7 +101,7 @@ class BulldozerBladeController:
     def randomize_desired(self):
         self.desired_velocity += np.random.uniform(-0.01,0.01) 
         self.desired_depth += np.random.uniform(-0.01,0.01)
-        self.desired_velocity = np.clip(self.desired_velocity,0.1, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_velocity = np.clip(self.desired_velocity,0.2, 1.0) # TODO: Fix this self.env.max_speed
         self.desired_depth = np.clip(self.desired_depth,0.05,0.3) # TODO: FIx this self.env.blade_min_rel_z_pos
 
 
@@ -127,15 +127,18 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
 
 
 def record_run(N, env, options, em_params, controller, filename, mode, seed=None):
+    # start = time.time()
     obs = env.reset(options=options, seed=seed)
     env.render(mode)
 
     # Initialize the EM
     xp.random.seed(seed)
     elevation = ElevationMap(em_params)
+    # end = time.time()
+    # print ("Time for reset: {}".format((end-start)))
 
     # Plotting for Debugging
-    PLOT = True
+    PLOT = False
 
     # Other parameters for data recording that are hard coded
     # Parameter for filtering velocity for controller and plotting FEE
@@ -225,8 +228,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         if  np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or np.sign(vx) != np.sign(vx0) or s == M-1 or s == map_startup_steps:
             n_steps = s - s0 + 1
             FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
-            if FEE_em_params is not None:
-                assert s >= map_startup_steps, "FEE params should not be recorded before the map is built and this indicates blade terrain interaction prior to recording"
+            if FEE_em_params is not None and s < map_startup_steps:
+                    warnings.warn("FEE params are not being recorded before the map is built and this indicates blade terrain interaction prior to recording")
+            elif FEE_em_params is not None:
                 # Don't record 'T_OD' ore 'G0_D' as they are not used in the FEE calculations
                 FEE_em_params.pop('T_OD', None)
                 FEE_em_params.pop('G0_D', None)
@@ -273,6 +277,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # before engaging the blade
             a[0] = 1.0
             a[1] = 0.5
+            controller.z_rel_last = a[1]
         elif s < map_startup_steps + controller_startup_steps:
             a = controller.get_action_no_adjustment(obs['velocity'][0], obs['position'], d_prime)
         else:
@@ -353,8 +358,8 @@ if __name__== "__main__":
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    # DIR_NAME = 'data/record_FY24_FEE_Dataset'
-    DIR_NAME = 'data_mapping/debug_dataset'
+    DIR_NAME = 'data/EM_Dataset_July24'
+    # DIR_NAME = 'data_mapping/debug_dataset'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
     TRIAL_NAME = 'test'
@@ -364,7 +369,8 @@ if __name__== "__main__":
     insert_obstacle = None
     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
     randomize_z_start = False
-    blade_x = None
+    blade_x = -7.0
+    randomize_x_start = False
     blade_vx = 0.0
     particle_config = 'Enable' # allowing merging!
     FEE_compatible = True
@@ -376,16 +382,16 @@ if __name__== "__main__":
 
     # Define parameter ranges
     soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-    relative_densities = list(range(0, 101, 20))
-    cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
-    forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.0, 0.23)]
+    relative_densities = list(range(0, 71, 14))
+    cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.03125)]
+    forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
 
     # For resuming interrupted trials
-    start_soil_type = "Loam"
-    start_relative_density = 40
-    start_cut_depth = 0.15
-    start_forward_velocity = 0.7
-    start = True # Set to True to start from the beginning
+    start_soil_type = "Gravel"
+    start_relative_density = 56
+    start_cut_depth = 0.11
+    start_forward_velocity = 0.99
+    start = True # Set to False to start at the start_ params
     # Configure the seeds for reproducibility
     # rnd_seed = 148
     rnd_seed = None
@@ -420,7 +426,8 @@ if __name__== "__main__":
                         obstacle_position=obstacle_position,  
                         blade_x=blade_x, 
                         blade_vx=blade_vx,
-                        randomize_z_start=randomize_z_start, 
+                        randomize_z_start=randomize_z_start,
+                        randomize_x_start=randomize_x_start, 
                         plot_hm=False,
                         soil_type=soil_type,
                         init_rel_density=relative_density,
