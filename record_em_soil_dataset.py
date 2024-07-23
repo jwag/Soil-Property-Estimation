@@ -126,7 +126,7 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
     return param
 
 
-def record_run(N, env, options, em_params, controller, filename, mode, seed=None):
+def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False):
     # start = time.time()
     obs = env.reset(options=options, seed=seed)
     env.render(mode)
@@ -136,9 +136,6 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
     elevation = ElevationMap(em_params)
     # end = time.time()
     # print ("Time for reset: {}".format((end-start)))
-
-    # Plotting for Debugging
-    PLOT = False
 
     # Other parameters for data recording that are hard coded
     # Parameter for filtering velocity for controller and plotting FEE
@@ -354,15 +351,17 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 if __name__== "__main__":
     # Setup The Environment
     env = gym.make('simple-blade-v0')
+    # Plotting for Debugging
+    PLOT = False
     mode = None
     # mode = 'human_vortex'
     plt.ioff()
     # env.render(mode)
-    DIR_NAME = 'data/EM_Dataset_July24'
+    DIR_NAME = 'data_mapping/EM_Dataset_July24'
     # DIR_NAME = 'data_mapping/debug_dataset'
     if not os.path.exists(DIR_NAME):
         os.makedirs(DIR_NAME)
-    TRIAL_NAME = 'test'
+    TRIAL_NAME = 'EM_FEEv1'
     randomize_hm = True
     randomize_slope = True
     slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
@@ -396,6 +395,8 @@ if __name__== "__main__":
     # rnd_seed = 148
     rnd_seed = None
 
+    i = 0
+    I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
     # Loop through all parameter combinations
     for soil_type in soil_types:
         for relative_density in relative_densities:
@@ -417,6 +418,7 @@ if __name__== "__main__":
                     print("----------------------------------")
                     print("Starting Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
                     print("Filename: {}".format(filename))
+                    print("Trial {}/{} = {:.2f}%".format(i+1, I, i+1/I*100))
                     print("----------------------------------")
                     options = dict(
                         randomize_hm=randomize_hm,
@@ -435,7 +437,9 @@ if __name__== "__main__":
                         FEE_compatible=FEE_compatible)
                     target_commands = np.array([forward_velocity, cut_depth])
                     # TODO: Remove mode and put into options
-                    record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed)
+                    record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT)
+                    # Print percentage completion and number of trials
+                    i += 1
                     debug = 0
 
         # Be nice to yourself. You are doing a good job. :)
