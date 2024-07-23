@@ -1,0 +1,434 @@
+import gym
+import gym_simple_blade
+from gym_simple_blade.envs.simple_blade_env import get_chassis_transform, get_blade_transform
+import matplotlib.pyplot as plt
+import keyboard
+import numpy as np
+import math
+import os
+import time
+import warnings
+
+from elevation_mapping_cupy.parameter import Parameter
+from elevation_mapping_cupy.elevation_mapping import ElevationMap
+
+# For Plotting
+from elevation_mapping_cupy.plot_utils import bar_elev_map_plot
+import FEE
+
+import cupy as cp
+xp = cp
+
+# File is combination of record_soil_dataset.py and test_mapping.py
+# Record soil dataset using the simple-blade-v0 environment, a simple gain scheduled
+# depth of cut/forward velocity controller, and elevation mapping for extraction of FEE
+# Geometric properties. The dataset is saved in a folder with compressed numpy files.
+
+# Forward velocity and depth controller for bulldozer blade
+# This controller assumes a velocity tracking controller exists for the tracking of the desired velocity(in x direction)
+# and an IK controller exists for 
+class BulldozerBladeController:
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_z_change=5.0):
+        self.set_setpoints(desired_velocity, desired_depth)
+        self.max_velocity_error_percent = max_velocity_error_percent
+        self.depth_offset = 0
+        self.vel_gain = 0.02
+        self.max_depth_above_surface = 0.1
+        self.max_z_change = max_z_change
+        self.z_rel_last = None
+    
+    def set_setpoints(self, desired_velocity, desired_depth):
+        self.desired_velocity = desired_velocity
+        self.desired_depth = desired_depth
+    
+    def get_relative_z(self, depth_command, depth_current, pos):
+        # Compute the target relative blade height (bottom of blade wrt chassis position)
+        # pos is the format of get_obs()['position'] : blade x position, blade z position (bottom of blade), chassis x position, chassis z position
+        # in z required to reach the desired depth.
+        # If the current depth of cut is not provided, we assume it is the same as the depth command
+        # i.e. maintain the current height for now
+        
+        # Make scalar if array with 1 element is passed in
+        if type(depth_current) == np.ndarray and depth_current.shape == (1,):
+            depth_current = depth_current[0]
+        
+        # If current depth is None then we don't have a good depth estimate
+        # In that case we want to maintain the current height above the ground.
+        # Assuming gravity keeps us from reaching the desired depth we assume a small tracking error.
+        if depth_current == None:
+            depth_error = -0.05
+        else:
+            depth_error = depth_command - depth_current
+        # Assume that we have IK for the blade so all we need to do now is to adjust the target relative z position
+        # to account for the current depth of cut
+        z_rel_target = pos[1] - pos[3] - depth_error
+        # Limit the change in z_rel_target to max_z_change
+        if self.z_rel_last is not None:
+            z_rel_target = np.clip(z_rel_target, self.z_rel_last - self.max_z_change, self.z_rel_last + self.max_z_change)
+        return z_rel_target
+    
+    def get_action_no_adjustment(self, x_vel, pos, depth_current):
+        # Returns action without adjusing depth command to compensate for tracking velocity
+        # action is [desired_velocity, z_relative_target]
+        z_rel = self.get_relative_z(self.desired_depth, depth_current, pos)
+        self.z_rel_last = z_rel
+        return np.array([self.desired_velocity, z_rel], dtype=np.float32)
+    
+    def get_action_velocity_controller(self, x_vel, pos, depth_current):
+        # Returns action adjusing depth command to compensate for tracking velocity
+        # action is [desired_velocity, z_relative_target]
+        # self.randomize_desired() # TODO: Uncomment this line to randomize the desired velocity and depth
+        # Get current velocity
+        current_velocity = x_vel
+        # Compute velocity error. Only count positive errors
+        max_allowable_vel_error = self.desired_velocity * self.max_velocity_error_percent /100.0
+        # velocity_error = (self.desired_velocity - max_allowable_vel_error) - current_velocity
+        velocity_error = self.desired_velocity - current_velocity
+        gain = self.vel_gain / self.desired_velocity
+        doffset  = gain * ( velocity_error-max_allowable_vel_error )
+        # Update depth offset ensuring it is in [0, desired_depth + max_depth_above_surface]
+        self.depth_offset = max(min(self.depth_offset + doffset,
+                                    self.desired_depth + self.max_depth_above_surface), 0)
+        
+        # Obtain the modified depth command
+        depth_command = self.desired_depth - self.depth_offset
+        z_rel = self.get_relative_z(depth_command, depth_current, pos)
+        self.z_rel_last = z_rel
+
+        return np.array([self.desired_velocity, z_rel], dtype=np.float32)
+    
+    # Randomize desired velocity and depth using a random walk
+    def randomize_desired(self):
+        self.desired_velocity += np.random.uniform(-0.01,0.01) 
+        self.desired_depth += np.random.uniform(-0.01,0.01)
+        self.desired_velocity = np.clip(self.desired_velocity,0.1, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_depth = np.clip(self.desired_depth,0.05,0.3) # TODO: FIx this self.env.blade_min_rel_z_pos
+
+
+
+def get_em_params(em_config_name = 'vortex_simple_blade'):
+    # Get the directory of the script
+    # Which should be located at: ws_dir/test_mapping.py
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    config_dir = os.path.join(script_dir, 'elevation_mapping_cupy', 'elevation_mapping_cupy', 'config')
+    # Navigate down to the core config directory
+    # located here: ws_dir/elevation_mapping_cupy/elevation_mapping_cupy/config/core/plugin_config.yaml
+    core_dir = os.path.join(config_dir, 'core')
+    # Navigate down to the directory for the em_config_name platform
+    em_config_GET_dir = os.path.join(config_dir, 'setups', em_config_name)
+    param = Parameter(
+        use_chainer=False, weight_file=os.path.join(core_dir, "weights.dat"), plugin_config_file=os.path.join(em_config_GET_dir, "plugin_config.yaml"),
+    )
+    param.load_from_yaml(os.path.join(em_config_GET_dir, "parameters.yaml"))
+    param.load_from_yaml(os.path.join(em_config_GET_dir, "sensor_parameters.yaml"))
+    param.update()
+
+    return param
+
+
+def record_run(N, env, options, em_params, controller, filename, mode, seed=None):
+    obs = env.reset(options=options, seed=seed)
+    env.render(mode)
+
+    # Initialize the EM
+    xp.random.seed(seed)
+    elevation = ElevationMap(em_params)
+
+    # Plotting for Debugging
+    PLOT = True
+
+    # Other parameters for data recording that are hard coded
+    # Parameter for filtering velocity for controller and plotting FEE
+    vel_filter_window = 5
+    em_min_translation = em_params.resolution*1.5 # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
+    # em_min_translation = .5
+    if em_min_translation < em_params.resolution * np.sqrt(2.0) :
+        warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
+    map_startup_steps = 120 # Number of steps to take before engaging the blade
+    controller_startup_steps = 30 # Number of steps to take before engaging the velocity compenstation controller
+
+    # Assume perfect knowledge of the base position for LiDAR uncertainty prop calcs
+    Sigma_b_r_MB = xp.zeros((3,3))
+    Sigma_Theta_MB = xp.zeros((3,3))
+    point_cloud_channels = ["x", "y", "z"] + em_params.additional_layers
+
+    # Initialize the Recording Variables
+    a = env.start_cmd # Initialize with random command
+    # Turn relative z command (a) into absolute
+    a_full = env.get_full_action(a, input_action_type='relative')
+    recording_pos = np.zeros((N,)+obs['position'].shape, dtype=np.float32)
+    recording_vel = np.zeros((N,)+obs['velocity'].shape, dtype=np.float32)
+    recording_force = np.zeros((N,)+obs['cuttingForce'].shape, dtype=np.float32)
+    recording_surcharge = np.zeros((N,)+obs['surchargeForce'].shape, dtype=np.float32)
+    recording_FEE_force = np.zeros((N,)+obs['FEEForce'].shape, dtype=np.float32)
+    recording_lidar_f = np.zeros((N,)+obs['lidar_front'].shape, dtype=np.float32)
+    recording_lidar_r = np.zeros((N,)+obs['lidar_rear'].shape, dtype=np.float32)
+    recording_action = np.zeros((N,)+a_full.shape, dtype=np.float32)
+    soil_metadata = env.soil_metadata
+    vel_buffer = np.zeros((vel_filter_window,)+obs['velocity'].shape, dtype=np.float32)
+
+    # Initialize the EM metadata recording
+    recording_FEE_em_params = {}
+    # Configure the sensor transforms
+    T_BF = soil_metadata['T_chassis_to_flidar']
+    C_BF = T_BF[0:3,0:3]
+    B_r_BF = T_BF[0:3,3]
+    elevation.sensor_processors['lidar_front'].set_BS_transform(C_BF, B_r_BF)
+    T_BR = soil_metadata['T_chassis_to_rlidar']
+    C_BR = T_BR[0:3,0:3]
+    B_r_BR = T_BR[0:3,3]
+    elevation.sensor_processors['lidar_rear'].set_BS_transform(C_BR, B_r_BR)
+    T_MG0 = None
+    M_r_MG = None
+    var_h = 0.05 # Should come from uncertainty in the blade position in the z direction
+    T_BG0 = soil_metadata['T_chassis_to_blade']
+    blade_z_offset = soil_metadata['blade_z_offset']
+
+    # time.sleep(1)
+    s0 = 0
+    vx0 = obs['velocity'][0]
+    M = N+map_startup_steps
+    d_prime = None
+    for s in range(M):
+        # start = time.time()
+        if s >= map_startup_steps:
+            s_rec = s - map_startup_steps
+            recording_pos[s_rec]  = obs['position']
+            recording_vel[s_rec] = obs['velocity']
+            recording_force[s_rec] = obs['cuttingForce']
+            recording_surcharge[s_rec] = obs['surchargeForce']
+            recording_FEE_force[s_rec] = obs['FEEForce']
+            recording_lidar_f[s_rec] = obs['lidar_front']
+            recording_lidar_r[s_rec] = obs['lidar_rear']
+
+        vel_buffer[s % vel_filter_window] = obs['velocity']
+        vx = np.mean(vel_buffer[:np.min([s+1, vel_filter_window]), 0], axis=0)
+
+        # Extract the transformation matrix from the environment
+        T_MB = get_chassis_transform(obs['position'])
+        C_MB = T_MB[0:3,0:3]
+        b_r_MB = T_MB[0:3,3]
+        T_MG1 = get_blade_transform(obs['position'],T_BG0, blade_z_offset)
+        if T_MG0 is None:
+            # Initialize the blade transform
+            T_MG0 = T_MG1.copy()
+            M_r_MG = T_MG1[0:3,3:].T
+        else:
+            # Record the blade position for the FEE interpolation
+            M_r_MG = np.vstack((M_r_MG, T_MG1[0:3,3:].T))
+            
+        
+        # Input the pointclouds into the EM
+        elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
+        if  np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or np.sign(vx) != np.sign(vx0) or s == M-1 or s == map_startup_steps:
+            n_steps = s - s0 + 1
+            FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
+            if FEE_em_params is not None:
+                assert s >= map_startup_steps, "FEE params should not be recorded before the map is built and this indicates blade terrain interaction prior to recording"
+                # Don't record 'T_OD' ore 'G0_D' as they are not used in the FEE calculations
+                FEE_em_params.pop('T_OD', None)
+                FEE_em_params.pop('G0_D', None)
+                if recording_FEE_em_params == {}:
+                    for key, val in FEE_em_params.items():
+                        if key == 'd_step':
+                            key = 'step'
+                            val += s0_rec
+                        if len(val.shape) == 1:
+                            recording_FEE_em_params[key] = val[:, None]
+                        else:
+                            recording_FEE_em_params[key] = val
+                else:
+                    # If the last step is the same as the current step then will replace the last value
+                    step_start = FEE_em_params['d_step'][0] + s0_rec
+                    replace_step = False
+                    if recording_FEE_em_params['step'][-1] == step_start:
+                        replace_step = True
+                    for key, val in FEE_em_params.items():
+                        if key == 'd_step':
+                            key = 'step'
+                            val += s0_rec
+                        if replace_step:
+                            # Remove the last value prior to replacing it
+                            rec_param = recording_FEE_em_params[key][:-1]
+                        else:
+                            rec_param = recording_FEE_em_params[key]
+                        if len(val.shape) == 1:
+                            val = val[:, None]
+                        recording_FEE_em_params[key] = np.vstack((rec_param, val))
+            # Update the blade transform
+            T_MG0 = T_MG1.copy()
+            M_r_MG = M_r_MG[-1:]
+            s0 = s
+            if s >= map_startup_steps:
+                s0_rec = s_rec
+            vx0 = vx
+
+        dir_d = np.array([1.0, 0.0], dtype=np.float32) # Direction of travel we want FEE params for
+        d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], dir_d)
+        # print("d_prime: {}, d: {}".format(d_prime, d))
+        if s < map_startup_steps:
+            # Have blade maintain be raised up and vehicle move forward to build map of the terrain
+            # before engaging the blade
+            a[0] = 1.0
+            a[1] = 0.5
+        elif s < map_startup_steps + controller_startup_steps:
+            a = controller.get_action_no_adjustment(obs['velocity'][0], obs['position'], d_prime)
+        else:
+            a = controller.get_action_velocity_controller(obs['velocity'][0], obs['position'], d_prime)
+        
+        a_full = env.get_full_action(a, input_action_type='relative')
+        
+        # The action a_full is applied at timestep s based on the state (obs) at timestep s, and will therefore affect the observation at timestep s+1
+        if s >= map_startup_steps:
+            recording_action[s_rec]  = a_full
+        #start = time.time()
+        obs, reward, done, info = env.step(a_full[[0,2]])
+        if s % 5 == 0:
+            env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
+        # end = time.time()
+        # print ("Freq for step: {}".format(1/(end-start)))
+
+    full_filename = filename + '.npz'
+    np.savez_compressed(full_filename, position=recording_pos, velocity=recording_vel, cuttingForce=recording_force,
+                                        surchargeForce=recording_surcharge, FEEForce=recording_FEE_force,
+                                        lidar_front=recording_lidar_f, lidar_rear=recording_lidar_r,
+                                        action=recording_action, em_metadata=recording_FEE_em_params, metadata=env.soil_metadata)
+        # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
+    # plt.ioff()
+    env.render(mode)
+
+    # Plot For debugging
+    if PLOT:
+        coloration_modes = ["elevation", "std_dev", "elevation_loose"]
+        nrows = ncols = elevation.cell_n - 2
+        # Get coordinates of the map
+        center = np.zeros((3,1), dtype=np.float32)
+        elevation.get_position(center)
+        z = np.zeros((nrows, ncols), dtype=np.float32)
+        elevation.get_map_with_name_ref("elevation", z)
+        # if flat_a_priori:
+        #     z[z == map_z_init] = np.nan # Don't plot the initial map value
+        for coloration_mode in coloration_modes:
+            if coloration_mode == "elevation":
+                layer = z
+            else:
+                layer = np.zeros((nrows, ncols), dtype=np.float32)
+                if coloration_mode == "std_dev":
+                    layer_name = "variance"
+                else:
+                    layer_name = coloration_mode
+                elevation.get_map_with_name_ref(layer_name, layer)
+                if coloration_mode == "std_dev":
+                    layer = np.sqrt(layer)
+
+
+            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
+            # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
+            # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
+        # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
+        # map_data[0:10,0:2] = 0.1
+        # map_data[0:2,0:10] = -0.1
+        # plt.imshow(map_data)
+
+        # Load the log that we just recorded
+        data = FEE.load_log_data(full_filename)
+        em_metadata = data['em_metadata'][()]
+
+        # Plotting
+        FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window) # vel_scaling=True, override_sq=True, s_q=0.5)
+        # FEE.plot_FEE_vs_measured(data)
+        # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
+        # FEE.plot_forces(data)
+        FEE.plot_positions(data)
+        # FEE.plot_velocities(data)
+        # FEE.plot_depth(data)
+        plt.show()
+
+if __name__== "__main__":
+    # Setup The Environment
+    env = gym.make('simple-blade-v0')
+    mode = None
+    # mode = 'human_vortex'
+    plt.ioff()
+    # env.render(mode)
+    # DIR_NAME = 'data/record_FY24_FEE_Dataset'
+    DIR_NAME = 'data_mapping/debug_dataset'
+    if not os.path.exists(DIR_NAME):
+        os.makedirs(DIR_NAME)
+    TRIAL_NAME = 'test'
+    randomize_hm = True
+    randomize_slope = True
+    slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
+    insert_obstacle = None
+    obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
+    randomize_z_start = False
+    blade_x = None
+    blade_vx = 0.0
+    particle_config = 'Enable' # allowing merging!
+    FEE_compatible = True
+
+    # EM Parameters
+    em_params = get_em_params(em_config_name='vortex_simple_blade')
+
+    N = 60 * 5 # 5 seconds
+
+    # Define parameter ranges
+    soil_types = ["Sand", "Clay", "Loam", "Gravel"]
+    relative_densities = list(range(0, 101, 20))
+    cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
+    forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.0, 0.23)]
+
+    # For resuming interrupted trials
+    start_soil_type = "Loam"
+    start_relative_density = 40
+    start_cut_depth = 0.15
+    start_forward_velocity = 0.7
+    start = True # Set to True to start from the beginning
+    # Configure the seeds for reproducibility
+    # rnd_seed = 148
+    rnd_seed = None
+
+    # Loop through all parameter combinations
+    for soil_type in soil_types:
+        for relative_density in relative_densities:
+            for cut_depth in cut_depths:
+                for forward_velocity in forward_velocities:
+                    # For resuming interrupted trials
+                    if start == False and \
+                       soil_type == start_soil_type and \
+                       relative_density == start_relative_density and \
+                       cut_depth == start_cut_depth and \
+                       forward_velocity == start_forward_velocity:
+                        start = True
+                    elif start == False:
+                        continue
+                    # else: # start == True
+                    controller = BulldozerBladeController(forward_velocity, cut_depth)
+                    timestr = time.strftime("%Y-%m-%d--%H%M.%S")
+                    filename = DIR_NAME+"/"+TRIAL_NAME+"-"+timestr
+                    print("----------------------------------")
+                    print("Starting Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
+                    print("Filename: {}".format(filename))
+                    print("----------------------------------")
+                    options = dict(
+                        randomize_hm=randomize_hm,
+                        randomize_slope=randomize_slope,
+                        slope_range=slope_range,
+                        insert_obstacle=insert_obstacle, 
+                        obstacle_position=obstacle_position,  
+                        blade_x=blade_x, 
+                        blade_vx=blade_vx,
+                        randomize_z_start=randomize_z_start, 
+                        plot_hm=False,
+                        soil_type=soil_type,
+                        init_rel_density=relative_density,
+                        particle_config=particle_config,
+                        FEE_compatible=FEE_compatible)
+                    target_commands = np.array([forward_velocity, cut_depth])
+                    # TODO: Remove mode and put into options
+                    record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed)
+                    debug = 0
+
+        # Be nice to yourself. You are doing a good job. :)
