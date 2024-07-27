@@ -120,7 +120,7 @@ class BulldozerBladeController:
     # Randomize desired velocity and depth using a random walk
     def randomize_desired(self):
         self.desired_velocity += np.random.uniform(-0.01,0.01) 
-        self.desired_depth += np.random.uniform(-0.01,0.01)
+        self.desired_depth += np.random.uniform(-0.005,0.005)
         self.desired_velocity = np.clip(self.desired_velocity,0.2, 1.0) # TODO: Fix this self.env.max_speed
         self.desired_depth = np.clip(self.desired_depth,0.05,0.3) # TODO: FIx this self.env.blade_min_rel_z_pos
 
