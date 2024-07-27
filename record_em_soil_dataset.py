@@ -31,11 +31,16 @@ xp = cp
 # This controller assumes a velocity tracking controller exists for the tracking of the desired velocity(in x direction)
 # and an IK controller exists for 
 class BulldozerBladeController:
-    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 30.0, max_z_change=0.05):
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 20.0, max_z_change=0.02):
         self.set_setpoints(desired_velocity, desired_depth)
+        # These gains are tuned to produce a relatively smooth entrance into the soil
+        # and then a relatively smooth response to not meeting the desired velocity
+        # such that the depth of cut reches an equilibrium value with only small oscillations
         self.max_velocity_error_percent = max_velocity_error_percent
         self.depth_offset = 0
-        self.vel_gain = 0.02
+        self.vel_gain = 0.01
+        self.depth_Pgain = 3.0
+        self.depth_offset_leak_rate = 0.002
         self.max_depth_above_surface = 0.1
         self.max_z_change = max_z_change
         self.z_rel_last = None
@@ -44,7 +49,7 @@ class BulldozerBladeController:
         self.desired_velocity = desired_velocity
         self.desired_depth = desired_depth
     
-    def get_relative_z(self, depth_command, depth_current, pos):
+    def get_relative_z(self, depth_command, depth_current, pos, depth_Pgain=1.0):
         # Compute the target relative blade height (bottom of blade wrt chassis position)
         # pos is the format of get_obs()['position'] : blade x position, blade z position (bottom of blade), chassis x position, chassis z position
         # in z required to reach the desired depth.
@@ -62,9 +67,11 @@ class BulldozerBladeController:
             depth_error = -0.05
         else:
             depth_error = depth_command - depth_current
+
+        depth_closed_loop = depth_Pgain * depth_error
         # Assume that we have IK for the blade so all we need to do now is to adjust the target relative z position
         # to account for the current depth of cut
-        z_rel_target = pos[1] - pos[3] - depth_error
+        z_rel_target = pos[1] - pos[3] - depth_closed_loop
         # Limit the change in z_rel_target to max_z_change
         if self.z_rel_last is not None:
             z_rel_target = np.clip(z_rel_target, self.z_rel_last - self.max_z_change, self.z_rel_last + self.max_z_change)
@@ -77,25 +84,35 @@ class BulldozerBladeController:
         self.z_rel_last = z_rel
         return np.array([self.desired_velocity, z_rel], dtype=np.float32)
     
-    def get_action_velocity_controller(self, x_vel, pos, depth_current):
+    def get_action_velocity_controller(self, x_vel, pos, depth_current, randomize_command=True):
         # Returns action adjusing depth command to compensate for tracking velocity
         # action is [desired_velocity, z_relative_target]
-        self.randomize_desired() # TODO: Uncomment this line to randomize the desired velocity and depth 
+        if randomize_command:
+            self.randomize_desired() # TODO: Uncomment this line to randomize the desired velocity and depth 
         # Get current velocity
         current_velocity = x_vel
         # Compute velocity error. Only count positive errors
         max_allowable_vel_error = self.desired_velocity * self.max_velocity_error_percent /100.0
-        # velocity_error = (self.desired_velocity - max_allowable_vel_error) - current_velocity
         velocity_error = self.desired_velocity - current_velocity
-        gain = self.vel_gain / self.desired_velocity
-        doffset  = gain * ( velocity_error-max_allowable_vel_error )
-        # Update depth offset ensuring it is in [0, desired_depth + max_depth_above_surface]
-        self.depth_offset = max(min(self.depth_offset + doffset,
-                                    self.desired_depth + self.max_depth_above_surface), 0)
+        v_crossPgain = self.vel_gain / self.desired_velocity
+        # doffset  = v_crossPgain * ( velocity_error-max_allowable_vel_error )
+        # Only adjust depth if the velocity error is greather than the max allowable error
+        # or if we are moving faster than the desired velocity
+        if velocity_error > max_allowable_vel_error:
+            doffset  = v_crossPgain * velocity_error
+            # Only allow leak up to half of the change in depth offset to prevent stalling
+            leak = min(self.depth_offset_leak_rate, doffset/2.0)
+            doffset -= leak
+        else:
+            doffset = - self.depth_offset_leak_rate
+        # Update depth offset ensuring it is is non-negative
+        self.depth_offset = max(self.depth_offset + doffset, 0)
         
         # Obtain the modified depth command
         depth_command = self.desired_depth - self.depth_offset
-        z_rel = self.get_relative_z(depth_command, depth_current, pos)
+        # Limit depth command to be in [-self.max_depth_above_surface, desired_depth]
+        depth_command = np.clip(depth_command, -self.max_depth_above_surface, self.desired_depth)
+        z_rel = self.get_relative_z(depth_command, depth_current, pos, self.depth_Pgain)
         self.z_rel_last = z_rel
 
         return np.array([self.desired_velocity, z_rel], dtype=np.float32)
@@ -129,7 +146,7 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
     return param
 
 
-def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None):
+def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True):
     # start = time.time()
     if RECORD_MODE == 'record':
         obs = env.reset(options=options, seed=seed)
@@ -152,7 +169,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
     if em_min_translation < em_params.resolution * np.sqrt(2.0) :
         warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
     map_startup_steps = 120 # Number of steps to take before engaging the blade
-    controller_startup_steps = 30 # Number of steps to take before engaging the velocity compenstation controller
+    controller_startup_steps = 40 # Number of steps to take before engaging the velocity compenstation controller
 
     # Assume perfect knowledge of the base position for LiDAR uncertainty prop calcs
     Sigma_b_r_MB = xp.zeros((3,3))
@@ -212,6 +229,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         vx0 = obs['velocity'][0]
     elif RECORD_MODE in ['reprocess', 'playback_one']:
         vx0 = data['velocity'][0,0]
+    start = time.time()
     for s in range(M):
         if RECORD_MODE == 'record':
             recording_pos[s]  = obs['position']
@@ -304,7 +322,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             elif s < map_startup_steps + controller_startup_steps:
                 a = controller.get_action_no_adjustment(obs['velocity'][0], obs['position'], d_prime)
             else:
-                a = controller.get_action_velocity_controller(obs['velocity'][0], obs['position'], d_prime)
+                a = controller.get_action_velocity_controller(obs['velocity'][0], obs['position'], d_prime, randomize_command)
             
             a_full = env.get_full_action(a, input_action_type='relative')
             
@@ -314,6 +332,8 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             if s % 5 == 0:
                 env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
 
+    end = time.time()
+    print ("Average FPS: {}".format(M/(end-start)))
     if RECORD_MODE in ['record', 'reprocess']:
         if RECORD_MODE == 'record':
             full_filename = filename
@@ -322,14 +342,18 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # Remove the old file if it exists
             if os.path.exists(full_filename):
                 os.remove(full_filename)
-        np.savez_compressed(full_filename, position=recording_pos, velocity=recording_vel, cuttingForce=recording_force,
-                                            surchargeForce=recording_surcharge, FEEForce=recording_FEE_force,
-                                            lidar_front=recording_lidar_f, lidar_rear=recording_lidar_r,
-                                            action=recording_action, em_metadata=recording_FEE_em_params, metadata=soil_metadata)
+        if recording_FEE_em_params == {}:
+            warnings.warn("No FEE params were recorded. This is likely due to the soil being too hard or the blade not engaging the terrain.")
+            return
+        # elif recording_FEE_em_params['d_prime'].max() < min_cut_depth_to_record:
+        #     warnings.warn("The blade did not engage the terrain. The maximum depth recorded was {}".format(recording_FEE_em_params['d'].max()))
+        #     return
+        else:
+            np.savez_compressed(full_filename, position=recording_pos, velocity=recording_vel, cuttingForce=recording_force,
+                                                surchargeForce=recording_surcharge, FEEForce=recording_FEE_force,
+                                                lidar_front=recording_lidar_f, lidar_rear=recording_lidar_r,
+                                                action=recording_action, em_metadata=recording_FEE_em_params, metadata=soil_metadata)
         # Get metadata dict using strange indexing data['metadata'][()] where data is the structure loaded using np.load()
-    # plt.ioff()
-    if RECORD_MODE == 'record':
-        env.render(mode)
 
     # Plot For debugging
     if PLOT:
@@ -411,64 +435,62 @@ def parse_filename(filename):
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'reprocess', or 'playback_one'
-    RECORD_MODE = 'reprocess'
+    RECORD_MODE = 'record'
     PLOT = True # Plotting for Debugging
-    DIR_NAME = 'data_mapping/EM_Dataset_July26'
+    DIR_NAME = 'data_mapping/EM_Dataset_July27_testnewparticleconfig'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
     N = 60 * 5 # 5 seconds
 
     # Configure the seeds for reproducibility
-    # rnd_seed = 148
+    # rnd_seed = 1
     rnd_seed = None
 
     # For reprocessing
     file_start_number = 1
-    playback_one_filename = 'EM_FEEv1_soil-Sand_rd-0_depth-0.05_vel-0.3_2024-07-26--1834.15.npz'
-    if RECORD_MODE == 'reprocess' or RECORD_MODE == 'playback_one':
-        if RECORD_MODE == 'reprocess':
-            NEW_DIR_NAME = DIR_NAME+'_reprocessed'
-            if not os.path.exists(NEW_DIR_NAME):
-                os.makedirs(NEW_DIR_NAME)
-            else:
-                warnings.warn("Directory {} already exists. Files will be overwritten".format(NEW_DIR_NAME))
-            # Get all the files in the directory
-            files = os.listdir(DIR_NAME)
-            # Get the files in order
-            files.sort()
-            I = len(files)
-            i = file_start_number - 1
-            for filename in files[file_start_number-1:]:
-                soil_type, relative_density, cut_depth, forward_velocity = parse_filename(filename)
-                filename = DIR_NAME + '/' + filename
-                data = FEE.load_log_data(filename)
-                print("----------------------------------")
-                print("Reprocessing Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
-                print("Reprocessing: {}".format(filename))
-                print("Trial {}/{} = {:.2f}%".format(i+1, I, (i+1)/I*100))
-                # Parse string filename to replace DIR_NAME with NEW_DIR_NAME
-                # TODO: Resume work here once we have a file recorded
-                new_filename = filename.replace(DIR_NAME, NEW_DIR_NAME)
-                reprocess_run(em_params, filename, new_filename, seed=rnd_seed, PLOT=PLOT)
-                print("Reprocessed: {}".format(new_filename))
-                print("----------------------------------")
-                i += 1
-        elif RECORD_MODE == 'playback_one':
-            playback_one_filename = DIR_NAME + '/' + playback_one_filename
-            soil_type, relative_density, cut_depth, forward_velocity = parse_filename(playback_one_filename)
+    playback_one_filename = 'EM_FEEv1_soil-Gravel_rd-100_depth-0.14_vel-0.3_2024-07-27--1000.42.npz'
+    if RECORD_MODE == 'reprocess':
+        NEW_DIR_NAME = DIR_NAME+'_reprocessed'
+        if not os.path.exists(NEW_DIR_NAME):
+            os.makedirs(NEW_DIR_NAME)
+        else:
+            warnings.warn("Directory {} already exists. Files will be overwritten".format(NEW_DIR_NAME))
+        # Get all the files in the directory
+        files = os.listdir(DIR_NAME)
+        # Get the files in order
+        files.sort()
+        I = len(files)
+        i = file_start_number - 1
+        for filename in files[file_start_number-1:]:
+            soil_type, relative_density, cut_depth, forward_velocity = parse_filename(filename)
+            filename = DIR_NAME + '/' + filename
+            data = FEE.load_log_data(filename)
             print("----------------------------------")
-            print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
-            print("Playback: {}".format(playback_one_filename))
-            playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=PLOT)
-            print("Playbacked: {}".format(playback_one_filename))
+            print("Reprocessing Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
+            print("Reprocessing: {}".format(filename))
+            print("Trial {}/{} = {:.2f}%".format(i+1, I, (i+1)/I*100))
+            # Parse string filename to replace DIR_NAME with NEW_DIR_NAME
+            # TODO: Resume work here once we have a file recorded
+            new_filename = filename.replace(DIR_NAME, NEW_DIR_NAME)
+            reprocess_run(em_params, filename, new_filename, seed=rnd_seed, PLOT=PLOT)
+            print("Reprocessed: {}".format(new_filename))
             print("----------------------------------")
-        
+            i += 1
+    elif RECORD_MODE == 'playback_one':
+        playback_one_filename = DIR_NAME + '/' + playback_one_filename
+        soil_type, relative_density, cut_depth, forward_velocity = parse_filename(playback_one_filename)
+        print("----------------------------------")
+        print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
+        print("Playback: {}".format(playback_one_filename))
+        playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=PLOT)
+        print("Playbacked: {}".format(playback_one_filename))
+        print("----------------------------------")
     elif RECORD_MODE == 'record':
         # Setup The Environment
         env = gym.make('simple-blade-v0')
         mode = None
-        # mode = 'human_vortex'
+        mode = 'human_vortex'
         plt.ioff()
         # env.render(mode)
         # DIR_NAME = 'data_mapping/debug_dataset'
@@ -487,25 +509,27 @@ if __name__== "__main__":
         particle_config = 'Enable' # allowing merging!
         FEE_compatible = True
 
+        randomize_command = True # Set to false for debugging controller
+
         # Define parameter ranges
         soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-        relative_densities = list(range(0, 71, 14))
+        relative_densities = list(range(0, 101, 10))
         cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.03125)]
         forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
 
         # For resuming interrupted trials
-        start_soil_type = "Gravel"
-        start_relative_density = 56
-        start_cut_depth = 0.11
-        start_forward_velocity = 0.99
-        start = True # Set to False to start at the start_ params
+        start_soil_type = "Loam"
+        start_relative_density = 10
+        start_cut_depth = 0.3
+        start_forward_velocity = 0.76
+        start = False # Set to False to start at the start_ params
 
         i = 0
         I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
         # Loop through all parameter combinations
-        for soil_type in soil_types:
+        for cut_depth in cut_depths:
             for relative_density in relative_densities:
-                for cut_depth in cut_depths:
+                for soil_type in soil_types:
                     for forward_velocity in forward_velocities:
                         # For resuming interrupted trials
                         if start == False and \
@@ -515,6 +539,7 @@ if __name__== "__main__":
                         forward_velocity == start_forward_velocity:
                             start = True
                         elif start == False:
+                            i += 1
                             continue
                         # else: # start == True
                         controller = BulldozerBladeController(forward_velocity, cut_depth)
@@ -545,9 +570,12 @@ if __name__== "__main__":
                             FEE_compatible=FEE_compatible)
                         target_commands = np.array([forward_velocity, cut_depth])
                         # TODO: Remove mode and put into options
-                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT)
+                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command)
                         # Print percentage completion and number of trials
                         i += 1
                         debug = 0
 
+        env.close()
+
+    debug = 0
         # Be nice to yourself. You are doing a good job. :)
