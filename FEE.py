@@ -297,17 +297,52 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
     
     if use_EM:
         # em_metadata = data['em_metadata'][()]
-        d = em_metadata['d']
-        rho = em_metadata['rho']
-        alpha = em_metadata['alpha']
-        w = em_metadata['w']
-        Q = em_metadata['Q']
-        step = em_metadata['step']
-        # Support having forces in the reverse direction (-x)
-        F_xdir = em_metadata['t_dir'][:,0]
-        assert np.all(em_metadata['t_dir'][:,1] == 0), "This code does not support FEE forces in the y direction yet"
-        if np.any(F_xdir < 0):
-            debug = 1
+        for s, sweep in enumerate(em_metadata):
+            step_sweep = sweep['step']
+            n_steps = len(step_sweep)
+            d_sweep = sweep['d']
+            if d_sweep.shape == ():
+                d_sweep = np.repeat(d_sweep, n_steps)
+            rho_sweep = sweep['rho']
+            if rho_sweep.shape == ():
+                rho_sweep = np.repeat(rho_sweep, n_steps)
+            w_sweep = sweep['w']
+            if w_sweep.shape == ():
+                w_sweep = np.repeat(w_sweep, n_steps)
+            Q_sweep = sweep['Q']
+            if Q_sweep.shape == ():
+                Q_sweep = np.repeat(Q_sweep, n_steps)
+            alpha_sweep = sweep['alpha']
+            if alpha_sweep.shape == ():
+                alpha_sweep = np.repeat(alpha_sweep, n_steps)
+            w_sweep = sweep['w']
+            if w_sweep.shape == ():
+                w_sweep = np.repeat(w_sweep, n_steps)
+            Q_sweep = sweep['Q']
+            if Q_sweep.shape == ():
+                Q_sweep = np.repeat(Q_sweep, n_steps)
+            # Support having forces in the reverse direction (-x)
+            F_xdir_sweep = sweep['t_dir'][0]
+            if F_xdir_sweep.shape == ():
+                F_xdir_sweep = np.repeat(F_xdir_sweep, n_steps)
+            assert sweep['t_dir'][1] == 0, "This code does not support FEE forces in the y direction yet"
+            if s == 0:
+                d = d_sweep
+                rho = rho_sweep
+                alpha = alpha_sweep
+                w = w_sweep
+                Q = Q_sweep
+                step = step_sweep
+                F_xdir = F_xdir_sweep
+            else:
+                d = np.concatenate((d, d_sweep))
+                rho = np.concatenate((rho, rho_sweep))
+                alpha = np.concatenate((alpha, alpha_sweep))
+                w = np.concatenate((w, w_sweep))
+                Q = np.concatenate((Q, Q_sweep))
+                step = np.concatenate((step, step_sweep))
+                F_xdir = np.concatenate((F_xdir, F_xdir_sweep))
+
     else:
         # old_pos is a flag to use the old position data format:
         #     position: [blade x position, chassis z position, blade z position (bottom of blade)]

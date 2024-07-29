@@ -206,8 +206,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         vel_buffer = np.zeros((vel_filter_window,)+data['velocity'][0].shape, dtype=np.float32)
         # Don't pull out em_metadata as we are going to overrride it
 
-    # Initialize the EM metadata recording
-    recording_FEE_em_params = {}
+    # Initialize the EM metadata recording - This is an array of dictionaries
+    # with each dictionary containing the FEE parameters for a given sweep of the blade
+    recording_FEE_em_params = np.array([], dtype=object)
     # Configure the sensor transforms
     T_BF = soil_metadata['T_chassis_to_flidar']
     C_BF = T_BF[0:3,0:3]
@@ -276,33 +277,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
                 # Don't record 'T_OD' ore 'G0_D' as they are not used in the FEE calculations
                 FEE_em_params.pop('T_OD', None)
                 FEE_em_params.pop('G0_D', None)
-                if recording_FEE_em_params == {}:
-                    for key, val in FEE_em_params.items():
-                        if key == 'd_step':
-                            key = 'step'
-                            val += s0
-                        if len(val.shape) == 1:
-                            recording_FEE_em_params[key] = val[:, None]
-                        else:
-                            recording_FEE_em_params[key] = val
-                else:
-                    # If the last step is the same as the current step then will replace the last value
-                    step_start = FEE_em_params['d_step'][0] + s0
-                    replace_step = False
-                    if recording_FEE_em_params['step'][-1] == step_start:
-                        replace_step = True
-                    for key, val in FEE_em_params.items():
-                        if key == 'd_step':
-                            key = 'step'
-                            val += s0
-                        if replace_step:
-                            # Remove the last value prior to replacing it
-                            rec_param = recording_FEE_em_params[key][:-1]
-                        else:
-                            rec_param = recording_FEE_em_params[key]
-                        if len(val.shape) == 1:
-                            val = val[:, None]
-                        recording_FEE_em_params[key] = np.vstack((rec_param, val))
+                FEE_em_params['step'] = FEE_em_params['d_step'] + s0
+                FEE_em_params.pop('d_step', None)
+                recording_FEE_em_params = np.append(recording_FEE_em_params, FEE_em_params)
             # Update the blade transform
             T_MG0 = T_MG1.copy()
             M_r_MG = M_r_MG[-1:]
@@ -342,7 +319,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # Remove the old file if it exists
             if os.path.exists(full_filename):
                 os.remove(full_filename)
-        if recording_FEE_em_params == {}:
+        if recording_FEE_em_params.shape[0] == 0:
             warnings.warn("No FEE params were recorded. This is likely due to the soil being too hard or the blade not engaging the terrain.")
             return
         # elif recording_FEE_em_params['d_prime'].max() < min_cut_depth_to_record:
@@ -436,8 +413,8 @@ def parse_filename(filename):
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'reprocess', or 'playback_one'
     RECORD_MODE = 'record'
-    PLOT = True # Plotting for Debugging
-    DIR_NAME = 'data_mapping/EM_Dataset_July27_testnewparticleconfig'
+    PLOT = False # Plotting for Debugging
+    DIR_NAME = 'data_mapping/EM_Dataset_July27'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
@@ -490,7 +467,7 @@ if __name__== "__main__":
         # Setup The Environment
         env = gym.make('simple-blade-v0')
         mode = None
-        mode = 'human_vortex'
+        # mode = 'human_vortex'
         plt.ioff()
         # env.render(mode)
         # DIR_NAME = 'data_mapping/debug_dataset'
@@ -514,7 +491,7 @@ if __name__== "__main__":
         # Define parameter ranges
         soil_types = ["Sand", "Clay", "Loam", "Gravel"]
         relative_densities = list(range(0, 101, 10))
-        cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.03125)]
+        cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
         forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
 
         # For resuming interrupted trials
@@ -522,7 +499,7 @@ if __name__== "__main__":
         start_relative_density = 10
         start_cut_depth = 0.3
         start_forward_velocity = 0.76
-        start = False # Set to False to start at the start_ params
+        start = True # Set to False to start at the start_ params
 
         i = 0
         I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
