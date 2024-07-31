@@ -139,16 +139,17 @@ def unchunk_data(data):
 
   
     # These process fuctions are used to determine how to concatenate the data depending 
-    def process_input(inp, batch_idx):
-        # All the inputs are contiguous over samp_len (60) so we can just concatenate them
-        ret_inp = inp[batch_idx]
+    def process_input(inp, batch_idx, sample_len, start_ind=0):
+        # All the inputs are contiguous over sample_len (60) so we can just concatenate them
+        assert inp.shape[1] == sample_len, 'Input shape is not sample_len'
+        ret_inp = inp[batch_idx][start_ind:]
         samp_type = 'multi'
         return ret_inp, samp_type
     
-    def process_output(out, batch_idx):
-        # All the outputs are contiguous over pred_len (10) so we can just concatenate them
+    def process_output(out, batch_idx, pred_len, start_ind=0):
         if len(out.shape) >= 2: # This is a pred_len sequence
-            ret_out = out[batch_idx]
+            assert out.shape[1] == pred_len, 'Output shape is not pred_len'
+            ret_out = out[batch_idx][start_ind:]
             samp_type = 'multi'
         else:
             ret_out = torch.unsqueeze(out[batch_idx], dim=0)
@@ -157,13 +158,13 @@ def unchunk_data(data):
     
     # def process_output(out, batch_idx, pred_len=10):
     #     # All the outputs are contiguous over pred_len (10) so we can just concatenate them
-    #     if len(out.shape) == 2 and out.shape[1] != pred_len: # This is a multi dim single sample for the seq_len
+    #     if len(out.shape) == 2 and out.shape[1] != pred_len: # This is a multi dim single sample for the sample_len
     #         ret_out = torch.unsqueeze(out[batch_idx], dim=0)
     #         samp_type = 'single'
     #     elif len(out.shape) >= 2: # This is a pred_len sequence
     #         ret_out = out[batch_idx]
     #         samp_type = 'multi'
-    #     else: # single dim single sample for the seq_len
+    #     else: # single dim single sample for the sample_len
     #         ret_out = torch.unsqueeze(out[batch_idx], dim=0)
     #         samp_type = 'single'
     #     return ret_out, samp_type
@@ -171,29 +172,44 @@ def unchunk_data(data):
     # For cleaning up the logic below
     # Determines the type of sample and processes it accordingly
     # so that it can be concatenated into the new sequence
-    def process_input_metadata(in_meta, batch_idx, pred_len=10):
+    def process_input_metadata(in_meta, batch_idx, pred_len=10, start_ind=0):
         if hasattr(in_meta, 'shape'):
-            if len(in_meta.shape) == 2: # This is a pred_len sequence
-                ret_meta = in_meta[batch_idx]
-                samp_type = 'multi'
-            else: # This is a single sample for the seq_len
+            if len(in_meta.shape) == 2: 
+                if in_meta.shape[1] == pred_len: # This is a pred_len sequence
+                    ret_meta = in_meta[batch_idx][start_ind:]
+                    samp_type = 'multi'
+                else: # This is a single sample of size in_meta.shape[1] don't expand
+                    # WARNING: If the single_tensor is the same size as the pred_len, it will not be expanded unsqueezed and will be mislabelled as a multi
+                    # Could handle this by looking at whether or not this was one of the FEE metadata features to the model
+                    ret_meta = torch.unsqueeze(in_meta[batch_idx], dim=0)
+                    samp_type = 'single_tensor'
+            else: # This is a single sample for the sample_len
                 ret_meta = torch.unsqueeze(in_meta[batch_idx], dim=0)
-                ret_meta = ret_meta.expand(pred_len)
+                expand_len = pred_len - start_ind
+                ret_meta = ret_meta.expand(expand_len)
                 samp_type = 'single_expanded_to_multi'
-        else: # This is a single sample for the seq_len, but not a tensor
+        else: # This is a single sample for the sample_len, but not a tensor
             ret_meta = in_meta[batch_idx]
             samp_type = 'single_non_tensor'
         return ret_meta, samp_type
     
-    def process_output_metadata(out_meta, batch_idx, pred_len=10):
+    def process_output_metadata(out_meta, batch_idx, pred_len=10, start_ind=0):
         if hasattr(out_meta, 'shape'):
-            if len(out_meta.shape) == 2: # This is a pred_len sequence (likely from residual)
-                ret_meta = out_meta[batch_idx]
-                samp_type = 'multi'
-            else: # This is a single sample for the seq_len
+            if len(out_meta.shape) == 2:
+                if out_meta.shape[1] == pred_len: # This is a pred_len sequence (likely from residual)
+                    ret_meta = out_meta[batch_idx][start_ind:]
+                    samp_type = 'multi'
+                else: # This is a single sample of size out_meta.shape[1] don't expand
+                    raise Exception('Not expecting single tensor in output metadata.')
+                    # WARNING: If the single_tensor is the same size as the pred_len, it will not be expanded unsqueezed and will be mislabelled as a multi
+                    # Could handle this by looking at whether or not this was one of the FEE metadata features to the model
+                    ret_meta = torch.unsqueeze(out_meta[batch_idx],dim=0)
+                    samp_type = 'single_tensor'
+            else: # This is a single sample for the sample_len
                 ret_meta = torch.unsqueeze(out_meta[batch_idx],dim=0)
                 # expand the single sample to the length of the prediction sequence
-                ret_meta = ret_meta.expand(pred_len)
+                expand_len = pred_len - start_ind
+                ret_meta = ret_meta.expand(expand_len)
                 samp_type = 'single_expanded_to_multi'
         else:
             ret_meta = out_meta[batch_idx]
@@ -206,36 +222,26 @@ def unchunk_data(data):
     # TODO: This really needs cleaned up. The process functions should house some of this indexing logic
     #       instead of truncating it after expanding it.
     def add_sample(input, output, batch_idx):
-        seq_len = len(input[in_keys[0]][batch_idx]) # the length of data fed to the model
+        sample_len = len(input[in_keys[0]][batch_idx]) # the length of data fed to the model
         pred_len = len(output[out_keys[0]][batch_idx]) # Should be equal to pred_len
         valid_pred_len = input['metadata']['valid_pred_len'][batch_idx]
         inp_start_step = input['metadata']['start_step'][batch_idx]
-        end_step = inp_start_step + seq_len
+        end_step = inp_start_step + sample_len
         pred_start_step = end_step - valid_pred_len
         pred_start_append_ind = pred_len - valid_pred_len
         if input_new[-1] == {}: # This is the first sample in the sequence
             input_new[-1]['step'] = torch.arange(inp_start_step, end_step, dtype=torch.int32)
             output_new[-1]['pred_step'] = torch.arange(pred_start_step, end_step, dtype=torch.int32)
             for key in in_keys:
-                input_new[-1][key], _ = process_input(input[key], batch_idx)
+                input_new[-1][key], _ = process_input(input[key], batch_idx, sample_len, start_ind=0)
             for key in out_keys:
-                outp, _ = process_output(output[key], batch_idx)
-                output_new[-1][key] = outp[pred_start_append_ind:]
+                output_new[-1][key], _ = process_output(output[key], batch_idx, pred_len, pred_start_append_ind)
             input_new[-1]['metadata'] = {}
             for key in in_metadata_keys:
-                inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
-                if samp_type in ['multi', 'single_expanded_to_multi']:
-                    # metadata uses the pred_len not the seq_len
-                    input_new[-1]['metadata'][key] = inp[pred_start_append_ind:]
-                else:
-                    input_new[-1]['metadata'][key] = inp
+                input_new[-1]['metadata'][key], _ = process_input_metadata(input['metadata'][key], batch_idx, pred_len, start_ind=pred_start_append_ind)
             output_new[-1]['metadata'] = {}
             for key in out_metadata_keys:
-                outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
-                if samp_type in ['multi', 'single_expanded_to_multi']:    
-                    output_new[-1]['metadata'][key] = outp[pred_start_append_ind:]
-                else:
-                    output_new[-1]['metadata'][key] = outp
+                output_new[-1]['metadata'][key], _ = process_output_metadata(output['metadata'][key], batch_idx, pred_len, start_ind=pred_start_append_ind)
         else:
             last_step = input_new[-1]['step'][-1]
             inp_start_append_ind = torch.max(torch.tensor(0,dtype=torch.int32), (last_step + 1) - inp_start_step)
@@ -243,26 +249,26 @@ def unchunk_data(data):
             output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(pred_start_step, end_step, dtype=torch.int32)))
             for key in in_keys:
                 # All the inputs should be contiguous so we can just concatenate them
-                inp, samp_type = process_input(input[key], batch_idx)
+                inp, samp_type = process_input(input[key], batch_idx, sample_len, start_ind=inp_start_append_ind)
                 assert samp_type == 'multi', 'Input sample type is not multi. Only multi samples are supported currently'
-                input_new[-1][key] = torch.cat((input_new[-1][key], inp[inp_start_append_ind:]))
+                input_new[-1][key] = torch.cat((input_new[-1][key], inp))
             for key in out_keys:
                 # Output format is (batch, features)
-                outp, samp_type = process_output(output[key], batch_idx)
+                outp, samp_type = process_output(output[key], batch_idx, pred_len, start_ind=pred_start_append_ind)
                 assert samp_type == 'multi', 'Output sample type is not multi. Only multi samples are supported currently'
-                output_new[-1][key] = torch.cat((output_new[-1][key], outp[pred_start_append_ind:]))
+                output_new[-1][key] = torch.cat((output_new[-1][key], outp))
 
-            # Add a for loop through the metadata params identifying which is seq_len and which is pred_len adn then concatenating them appropriately
+            # Add a for loop through the metadata params identifying which is sample_len and which is pred_len adn then concatenating them appropriately
             for key in in_metadata_keys:
-                inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
-                if samp_type in ['multi', 'single_expanded_to_multi']:
-                    input_new[-1]['metadata'][key] = torch.cat((input_new[-1]['metadata'][key], inp[pred_start_append_ind:]))
-                else:
+                inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len, start_ind=pred_start_append_ind)
+                if samp_type in ['multi', 'single_expanded_to_multi', 'single_tensor']:
+                    input_new[-1]['metadata'][key] = torch.cat((input_new[-1]['metadata'][key], inp))
+                elif samp_type == 'single_non_tensor':
                     assert inp == input_new[-1]['metadata'][key], 'single_non_tensor input metadata value changed within sequence'
             for key in out_metadata_keys:
-                outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
-                if samp_type in ['multi', 'single_expanded_to_multi']:
-                    output_new[-1]['metadata'][key] = torch.cat((output_new[-1]['metadata'][key], outp[pred_start_append_ind:]))
+                outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len, start_ind=pred_start_append_ind)
+                if samp_type in ['multi', 'single_expanded_to_multi', 'single_tensor']:
+                    output_new[-1]['metadata'][key] = torch.cat((output_new[-1]['metadata'][key], outp))
                 else:
                     assert outp == output_new[-1]['metadata'][key], 'single_non_tensor output metadata value changed within sequence'
             
