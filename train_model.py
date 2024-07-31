@@ -18,7 +18,7 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logva
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata, TransformMetadataWithVariances, CorrectDataset
+                                        TransformMetadata, TransformMetadataWithVariances, CorrectDataset, RemoveEMMetadata
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 from FEE import FEE
@@ -772,7 +772,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                     self.hparams.get("data_dir",'./data/debug_dataset_loader'),
                                     test_fraction = self.hparams.get("test_fraction", 0.3),
                                     val_fraction_of_train = self.hparams.get("val_fraction_of_train", 0.1),
-                                    soil_type_test_holdout=hparams['soil_type_test_holdout'])
+                                    soil_type_test_holdout=hparams['soil_type_test_holdout'],
+                                    EM_data=hparams.get("EM_data", False))
         
         # Annoying long number of return args. IDK if this is the best way to make this clean
         transforms = self._build_transforms(train)
@@ -913,19 +914,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
             torch.cuda.manual_seed_all(seed)
     
     def _build_datasets(self, train, val, test, full_data, n_vis_seq):
-        train_data = DozerSoilDataset(train, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        train_data = DozerSoilDataset(train, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
         n_train_vis_seq = min(n_vis_seq, len(train))
         train_vis = train[self.rnd_vis_seq_gen.sample(range(len(train)), n_train_vis_seq)]
-        train_vis_data = DozerSoilDataset(train_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        val_data = DozerSoilDataset(val, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        train_vis_data = DozerSoilDataset(train_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        val_data = DozerSoilDataset(val, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
         n_val_vis_seq = min(n_vis_seq, len(test))
         test_vis = test[self.rnd_vis_seq_gen.sample(range(len(test)), n_val_vis_seq)]
-        test_vis_data = DozerSoilDataset(test_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        test_data = DozerSoilDataset(test, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        test_vis_data = DozerSoilDataset(test_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        test_data = DozerSoilDataset(test, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
         n_test_vis_seq = min(n_vis_seq, len(val))
         val_vis = val[self.rnd_vis_seq_gen.sample(range(len(val)), n_test_vis_seq)]
-        val_vis_data = DozerSoilDataset(val_vis, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
-        full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform)
+        val_vis_data = DozerSoilDataset(val_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data):
@@ -933,10 +934,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5))
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True))
+        removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
-        data_transform = transforms.Compose([corrDataset, MakePositionRelative()]) 
-        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], metadata_transform=metadata_transform, data_transform=data_transform)
+        posRel = MakePositionRelative(self.hparams.get("old_pos", True))
+        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel]) 
+        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=self.hparams.get("EM_data", False))
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
         std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
         # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
@@ -944,7 +947,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         ranges = FEERanges
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5))
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True))
             force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
@@ -956,7 +959,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
-        data_transform = transforms.Compose([corrDataset, MakePositionRelative(), normalize_transform])
+        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges
     
@@ -1123,41 +1126,71 @@ def logpath_helper(phys_inf, dataset_shorthand, version, checkpoint_type='last')
 
 
 def dataset_helper(dataset_shorthand):
+    # Helps to configure the dataset based on the shorthand
+    # data_dir is the directory where the dataset is stored
+    # correct_friction_angles is a boolean that determines if the friction angles should be corrected (with atan)
+    # remove_gravity is a boolean that determines if gravity should be removed from the z force data
+    # s_q_default is the default value for s_q if it is not in the metadata
+    # EM_data is a boolean that determines if the dataset is from the elevation mapping dataset
+    # old_pos is a boolean that determines if the dataset uses the old position format
     if dataset_shorthand == 'Vortex-default':
         data_dir = './data/record_dataset0'
         correct_friction_angles =  True
         remove_gravity =  True
         s_q_default = 0.5
+        EM_data = False
+        old_pos = True
     elif dataset_shorthand == 'Vortex-default-thin':
         data_dir = './data/record_dataset1-Vortex-default-thin-blade'
         correct_friction_angles =  False
         remove_gravity =  False
         s_q_default = 0.5
+        EM_data = False
+        old_pos = True
+    elif dataset_shorthand == 'Vortex-default-thin-debug':
+        data_dir = './data/record_dataset1-Vortex-default-thin-blade-debug'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = 0.5
+        EM_data = False
+        old_pos = True
     elif dataset_shorthand == 'Vortex-FEE':
         data_dir = './data/record_dataset2-FEE_compatible-Qfix'
         correct_friction_angles =  False
         remove_gravity =  False
         s_q_default = 1.0 # although it shuoldn't matter because Q is zero
+        EM_data = False
+        old_pos = True
     elif dataset_shorthand == 'FEE-FY24':
         data_dir = './data/record_FY24_FEE_Dataset'
         correct_friction_angles =  False
         remove_gravity =  False
         s_q_default = None # Should come from metadata
+        EM_data = False
+        old_pos = True
+    elif dataset_shorthand == 'Elevation-Mapping1':
+        data_dir = './data_mapping/EM_Dataset_July27'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = None
+        EM_data = True
+        old_pos = False
+    elif dataset_shorthand == 'Elevation-Mapping1_debug':
+        data_dir = './data_mapping/EM_Dataset_July27_debug'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = None
+        EM_data = True
+        old_pos = False
     else:
         raise ValueError('Invalid dataset shorthand')
-        data_dir = './data/record_' + dataset_shorthand
-        s_q_default = None # Should come from metadata
-        correct_friction_angles = False
-        remove_gravity = False
-    return data_dir, correct_friction_angles, remove_gravity, s_q_default
+    return data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Vortex-FEE'
-    # dataset_shorthand = 'Vortex-default'
-    # dataset_shorthand = 'Vortex-default-thin'
-    # dataset_shorthand = 'FEE-FY24'
-    data_dir, correct_friction_angles, remove_gravity, s_q_default = dataset_helper(dataset_shorthand)
+    dataset_shorthand = 'Elevation-Mapping1_debug'
+    # dataset_shorthand = 'Vortex-default-thin-debug'
+    data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
                     'fee_param_logvar_range_reg': 0.1,
@@ -1187,6 +1220,8 @@ if __name__ == '__main__':
         's_q_default': s_q_default,
         'vel_filter_window': 5,
         'remove_gravity': remove_gravity,
+        'EM_data': EM_data,
+        'old_pos': old_pos,
         'dataset_shorthand': dataset_shorthand,
         'test_fraction': 0.1,
         'val_fraction_of_train': 0.1,
@@ -1242,123 +1277,12 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v53 FEE - Running for 100 instead of 50.(not used for RD24)",
-                    "v7 FEE-FY24 - Running with same config as v56 of default-thin for RD24 plots.",
-                    "v52 FEE - Running with same config as v56 of default-thin for RD24 plots. (USED FOR RD24)",
-                    "v57 default-thin - trying with centering nll around FEE force. want to see if we can better incoroporate end2end force into the uncertainties. (USED FOR RD24)",
-                    "v56 default-thin - try with lowered d_res_mse_reg (not a big difference other than more valid seqs)", 
-                    "v55 default-thin - trying with changes to beta_res_mse_reg.,"
-                    "v51 FEE - (best force)re-enabling beta_res, but with beta_res_mse_reg=0.05, and beta_from_phi=True. hoping to compromise between 49 and 50 to get low force error and better param est across all params avoiding tradeoff between clay and other soils.",
-                    "v50 FEE - trying without beta_res, but with beta_from_phi",
-                    "v49 FEE - (best overall params) Testing on FEE dataset with beta from phi changes and increased d_res_mse weight.",
-                    "v54 default-thin - debugging with beta_from_phi enabled",
-                    "v47-53 default-thin - debugging changes to residual fee params now",
-                    "v46 default-thin - adding back in diff_d, still pgt beta from phi, upped diff_d_mse_reg to 0.2 from 0.05",
-                    "v45 default-thin - Think that bug in 43 uncovered that if diff_d is very small that when beta is provided from ground truth phi, the model ests. phi much better. Disabling diff_d for test. - helped a bit, but still same mag loss ish. much better phi est for sand and gravel though. should consider increasing diff_d_mse. better perf must be due to large nll loss forcing network out of local min.",
-                    "v44 default-thin - fixing bug in combining uncertainties that made last force unc use only pre-computed small fixed values",
-                    "v43 default-thin - testing with beta derived from pseudo-ground truth phi. Hoping to see phi be more corect if beta computed via pi/4-.5*phi",
-                    "v42 default-thin - testing with beta from phi but changed clipping to be larger range",
-                    "v41 default-thin - testing with beta from phi",
-                    "v6 FEE-FY24 - Trying now with NLL centered on combined force. null_scale=1",
-                    "v5 FEE-FY24 - Testing on FY24 dataset now. with NLL centered on FEE force and null_scale=1",
-                    "v48 FEE - Centering mean of nll loss on combined forc. running with null_scale=-1",
-                    "v47 fee - running again bc interrupted",
-                    "v46 FEE - Testing this config on FEE dataset to see how unc est works and make sure param est still works",
-                    "v40 default-thin - Pretty happy with v39. Now trying with FEE force centered NLL loss to see if we can accomodate the residual forces into the uncertainties without making the correlations worse.",
-                    "v39 default-thin - retraining without clipping logvars. Only clip at the end when we are trying to perform the correlation... individual parameter plots will not be clipped currently. Should be very similar to 32",
-                    "v38 default-thin - changed scaling back to uniform. changed clipping bounds to 1 std at max error though.",
-                    "v37 default-thin - changed logvar scaling again so that values correspond with 1 std at max error. removed clipping from null bc it should already be limited through inv norm of null_std"
-                    "v36 default-thin - Changed logvar scaling which will affect the null vector. Also trying out clipping of logvars to keep them from being too big or too small. Want to see the effect on the correlation.",
-                    "v35 default-thin - That didn't work so it is reverted. Running again still without diff_d. to establish a new baseline. - stopping early because equivalent to 32",
-                    "v34 default-thin - Testing out adding null unc into propogated unc to encourage system to move to area of parameter space that is more estimatable.",
-                    "v33 default-thin - try adding diff_d unc back in. to see if that has an effect, but removing it from null unc.-Not a big effect, but maybe made phi a bit worse, delta a bit better?",
-                    "v32 default-thin - removing beta and diff_d unc ests. to improve unc vs error correlation. leaving vz..- definitely better than 31 for phi and delta unc corr",
-                    "v31 default-thin - removing all of the unc est params for corresponding fee params that aren't being est. except for vz. Idea is that is a noisy signal that significantly affects the direction of the frictional forces. Maybe it can account for some of the phi noise without diluting the measurements",
-                    "v30 default-thin - moving back to combined force for nll mean (see notes in word doc). running with null_scale=1 and max std. Adding a bunch of params for unc est",
-                    "v29 default-thin - Using FEE force only in mae-nll to capture residual force uncer. Adding back in beta to see if it helps with decreasing delta unc or with phi a bit. setting null_scale to 2 (should probably change logvar ranges instead)",
-                    "v28 default-thin - Running to compare against run 27 same except change mean of mae-nll to use fee force only. Want to see how use of combined force vs fee force in nll loss affects parameters. ",
-                    "v27 default-thin - trying modification of mae-nll to use combined force again. hope is that this will result in uncertainties that correlate better with error.-- Pretty good phi correlation with null=1",
-                    "v26 default-thin - turing null weight to 0 (not disabling) and only estimating unc of params we want to track"
-                    "v25 default-thin - try again with new tensorboard session.",
-                    "v24 default-thin - only compute nullspace unc for estimated fee params with est uncertainties. also increase null_weight to 10 to better visualize separation in scatter plot",
-                    "v23 default-thin - increasing z nll weight from 0.5 to 1.0. hoep is that this will better accomodate large residual forces in z by increasing uncertainties appropriately.",
-                    "v22 default-thin - Adding in rho and alpha for unc. Trying to get other uncertaintites to behave better.",
-                    "v21 default-thin - testing on default now to see if inclusin of surchage makes it more estimable. - FIXED abs bug in null unc",
-                    "v0 default-old - mistake - testing on default now to see if inclusin of surchage makes it more estimable.",
-                    "v45 FEE - Estimating more terms in logvars (beta this time) with idea being that uncertainty in phi will be lower in cases where unc is really coming from the other params.",
-                    "v44 FEE - chagned null std mag to 1",
-                    "v43 FEE - debugging nullspace inflation of variances",
-                    "v20 default - adding delta unc est back in. Hope is that this reduces extraneous noise in phi and c unc est.",
-                    "v19 default - adding in diff_d unc estimation",
-                    "v18 default - testing on default now without delta and logvar reg losses",
-                    "v42 FEE - trying removing delta from unc est to force other params to absorb more of the uncertainty.",
-                    "v41 FEE - Also disabling logvar param range regularization.",
-                    "v40 FEE - Trying to improve unc est. sigma_fee_contributions. phi hitting min logvar",
-                    "v39 FEE - testing with fee dataset now. wanting to test out new uncertainty plotting but need to retrain because of sq",
-                    "v17 default - decreasing diff_d mse weight and increasing diff_d range back to what it was",
-                    "v16 default - increasing z component of mae loss to  get better tracking of z force",
-                    "v15 default - trying now on default with mae-nll"
-                    "v4 FY24-FEE - decreasing end2end loss weight to be what it was for mae loss",
-                   "v3 FY24-FEE - back to standard parms. changed to mae-nll loss to improve uncertainty est. compare to v1",
-                   "v2 FY24-FEE - adding Q. I haven't tried this before.",
-                   "v1 FY24-FEE - removing gamma. - Didn't actually improve phi est at all so we can put it back if we want.",
-                   "v0 FY24-FEE - first test with new fee dataset",
-                   "v15 - Changing ranges for rho (not clipping just scaling)",
-                   "v14 - Adding alpha",
-                   "v13 - Adding rho.",
-                   "v12 debugggin vel filtering and addition of s_q",
-                   "v11 default - adding reg limits on gamma",
-                   "v10 default - trying with gamma",
-                   "v38 fee - adding gamma",
-                   "v37 fee - trying on fee dataset now",
-                   "v9 default - decreasing diff_d range and increase diff_d mse weight",
-                   "v8 default - removing diff_d from unknown FEE params",
-                   "v7 default - increasing end2end loss weight to 0.1. Trying to get end2end to be much smaller",
-                   "v6 default - adding end2end.",
-                   "v5 default - changed some reg limits for delta and phi and c.",
-                   "V4 default - testing with current config tuned for fee dataset",
-                   "v36 FEE - adding back diff_d but no unc est",
-                   "v35 FEE - adding delta unc est back in.",
-                   "v34 FEE - adding back in beta, but disabling beta unc est. ",
-                   "v33 fee - removing delta from unc est.to try and get phi and c unc to be larger given delta is more easily estimable from the fx vs fz -could train for longer to see what happens",
-                   "v32 fEE - changed z  and xz weight for fee contrib",
-                   "v31 FEE - fixing beta and diff_d=0",
-                   "v30 FEE - Trying with everything est. again. adding back Sigma_F_fee_contrib reg",
-                   "v29 FEE - Trying with fixed beta, but including phi and c",
-                   "v28 fee - pulling delta",
-                   "v27 FEE - Testing with c and beta and phi  and delta again with beta_det fix",
-                   "v26 - testing with beta =.3",
-                   "v25 fEE - Trying with beta_det for force. Idea is beta should only change with dngamma...",
-                   "v24 fEE - It can est phi when that is all that is being est with a fixed beta, but does poorly for clay. Adding back in beta. "
-                   "v23 FEE - Trying with just phi to see if it is even possible to get correctly on its own",
-                   "v22 FEE - trying with even smaller beta .15",
-                   "v21 FEE - Trying without beta est. and setting val to .25. increasing z weight to .5.",
-                   "v20 FEE - asdsume delta is known and see if both c and phi can be estimated in that case that we are not caring as much about z force",
-                   "v19 FEE - Trying adding xz loss to nll and lowering z weight. forgot to add c back in",
-                   "v18 FEE - Trying adding xz loss to nll and lowering z weight",
-                   "v17 FEE - See what happens if we know c but not phi. Trying to see if this would allow better phi est.",
-                   "v16 FEE - Increasing the pred_len to see if this helps with param identification",
-                   "v15 FEE - Trying disabling diff_d est and adding d logvar est",
-                   "v14 FEE - Moving dN_gamma_beta_mae_reg back to 0.2.",
-                   "v13 FEE - Additionally making logvar reg weight much smaller.",
-                   "v12 FEE - Disabling contribution uncertainty regularization to try logvar range reg only.",
-                   "v11 FEE - Debugging adding logvar range regularization",
-                   "v10 FEE - Removing beta from uncertainty estimation",
-                   "v9 FEE - Debugging adding logvar regularization to the loss",
-                   "v8 FEE - Increasing dN_gamma_beta_mae_reg to 0.4. end plot still broken",
-                   "v7 FEE - Debugging changes to multi-step prediction",
-                   "v3 default - enabling en2end.",
-                   "v2 default - testing with different dataset and the losss changes",
-                   "v6 FEE - Testing with new plot scaling, changes to phi and c ranges",
-                   "v5 FEE - Changed loss limit on NLL to 10 down from 100.",
-                   "v4 FEE - Accounting for validaiton/invalidation better. added back in diff_d_mse. "
-                   "v3 FEE - New version. est diff_d unc, added grad clipping",
-                   "v2 FEE - Old version 92, no end2end with unc.",
-                   "v1 FEE - Old version 49 end2end, no uncertainty"]
+        'notes' : [ "v0 - Debugging Training with New Dataset"]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
-    task = ['eval']
+    task = ['train']
+
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 52; d_eval = 0.2
@@ -1377,7 +1301,7 @@ if __name__ == '__main__':
     run_param_unc = True
     run_param_avgs = True
     run_rollouts = True
-    data_dir_eval, _, _, _ = dataset_helper(dataset_shorthand_eval)
+    data_dir_eval, _, _, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
 

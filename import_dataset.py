@@ -18,7 +18,7 @@ metadata_FEE_param_names.sort() # Sort the list so that it is always in the same
 def get_metadata_FEE_param_names():
     return metadata_FEE_param_names.copy()
 
-def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay']):
+def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay'], remove_keys=['depth', 'lidar_rear', 'lidar_front'], EM_data=False):
     if type(soil_type_test_holdout) is not list:
         raise ValueError('soil_type_test_holdout must be a list')
     dataset = np.array([])
@@ -37,23 +37,28 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_f
             fpath = os.path.join(data_dir, x)
             data = np.load(fpath, allow_pickle=True)
             keys = list(data.keys())
-            # REMOVE DEPTH IMAGE FROM DATA for now to reduce memory issues
-            del keys[keys.index('depth')]
+            # Remove keys that are not needed for training
+            for key in remove_keys:
+                if key in keys:
+                    del keys[keys.index(key)]
             data_dict = {key: data[key] for key in keys}
+
+            if not EM_data:
+                # Throw out data where forward velocity is too low and relative density is too high
+                # TODO: Possibly remove this
+                if data['action'][1,0] < 0.3:
+                    continue
+            
             metadata = data_dict['metadata'][()]
-            # Throw out data where forward velocity is too low and relative density is too high
-            # TODO: Possibly remove this
-            if data['action'][1,0] < 0.3:
-                continue
-            # elif metadata['relative_density'] > 60 and metadata['soil_type'] in ['Gravel', 'Sand']: # Modify this to remove data
-            #     continue
-            # if np.any(data_dict['surchargeForce'] != 0):
-            #     raise ValueError('Surcharge force is not zero. This is not expected with particles disabled. Check data')
             # Add in original file name for tracking later on
             metadata['filename'] = x
             # Convert metadata entry to dictionary not object
             data_dict['metadata'] = metadata
-            # Hold out all gravel data for testing
+            if EM_data:
+                em_metadata = data_dict['em_metadata'][()]
+                data_dict['em_metadata'] = em_metadata
+            
+            # Hold out all some soil types for testing
             if metadata['soil_type'] in soil_type_test_holdout:
                 test_data = np.append(test_data, data_dict)
             else:
@@ -198,54 +203,66 @@ def unchunk_data(data):
     # For cleaning up the logic below
     # will insert a sample from input and output into the new sequence
     # Modifies input_new and output_new in place (OK because they are lists and not tensors and are therefore mutable)
+    # TODO: This really needs cleaned up. The process functions should house some of this indexing logic
+    #       instead of truncating it after expanding it.
     def add_sample(input, output, batch_idx):
         seq_len = len(input[in_keys[0]][batch_idx]) # the length of data fed to the model
         pred_len = len(output[out_keys[0]][batch_idx]) # Should be equal to pred_len
+        valid_pred_len = input['metadata']['valid_pred_len'][batch_idx]
+        inp_start_step = input['metadata']['start_step'][batch_idx]
+        end_step = inp_start_step + seq_len
+        pred_start_step = end_step - valid_pred_len
+        pred_start_append_ind = pred_len - valid_pred_len
         if input_new[-1] == {}: # This is the first sample in the sequence
-            input_new[-1]['step'] = torch.arange(seq_len, dtype=torch.float32)
-            output_new[-1]['pred_step'] = torch.arange(seq_len - pred_len, seq_len, dtype=torch.int32)
-            # output_new[-1]['est_step'] = torch.tensor([seq_len-1], dtype=torch.float32)
+            input_new[-1]['step'] = torch.arange(inp_start_step, end_step, dtype=torch.int32)
+            output_new[-1]['pred_step'] = torch.arange(pred_start_step, end_step, dtype=torch.int32)
             for key in in_keys:
                 input_new[-1][key], _ = process_input(input[key], batch_idx)
             for key in out_keys:
-                output_new[-1][key], _ = process_output(output[key], batch_idx)
+                outp, _ = process_output(output[key], batch_idx)
+                output_new[-1][key] = outp[pred_start_append_ind:]
             input_new[-1]['metadata'] = {}
             for key in in_metadata_keys:
-                input_new[-1]['metadata'][key], _ = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
+                inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
+                if samp_type in ['multi', 'single_expanded_to_multi']:
+                    # metadata uses the pred_len not the seq_len
+                    input_new[-1]['metadata'][key] = inp[pred_start_append_ind:]
+                else:
+                    input_new[-1]['metadata'][key] = inp
             output_new[-1]['metadata'] = {}
             for key in out_metadata_keys:
-                output_new[-1]['metadata'][key], _ = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
+                outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
+                if samp_type in ['multi', 'single_expanded_to_multi']:    
+                    output_new[-1]['metadata'][key] = outp[pred_start_append_ind:]
+                else:
+                    output_new[-1]['metadata'][key] = outp
         else:
+            last_step = input_new[-1]['step'][-1]
+            inp_start_append_ind = torch.max(torch.tensor(0,dtype=torch.int32), (last_step + 1) - inp_start_step)
+            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(last_step + 1, end_step, dtype=torch.int32)))
+            output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(pred_start_step, end_step, dtype=torch.int32)))
             for key in in_keys:
                 # All the inputs should be contiguous so we can just concatenate them
                 inp, samp_type = process_input(input[key], batch_idx)
                 assert samp_type == 'multi', 'Input sample type is not multi. Only multi samples are supported currently'
-                input_new[-1][key] = torch.cat((input_new[-1][key], inp))
+                input_new[-1][key] = torch.cat((input_new[-1][key], inp[inp_start_append_ind:]))
             for key in out_keys:
                 # Output format is (batch, features)
                 outp, samp_type = process_output(output[key], batch_idx)
                 assert samp_type == 'multi', 'Output sample type is not multi. Only multi samples are supported currently'
-                output_new[-1][key] = torch.cat((output_new[-1][key], outp))
-
-            last_step = output_new[-1]['pred_step'][-1]
-            first_step = last_step + 1
-            start_step =  first_step + seq_len - pred_len
-            end_step = first_step + seq_len
-            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(first_step, end_step, dtype=torch.int32)))
-            output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(start_step,end_step, dtype=torch.int32)))
-            # output_new[-1]['est_step'] = torch.cat((output_new[-1]['est_step'], torch.unsqueeze(output_new[-1]['est_step'][-1],dim=0)+seq_len))
+                output_new[-1][key] = torch.cat((output_new[-1][key], outp[pred_start_append_ind:]))
 
             # Add a for loop through the metadata params identifying which is seq_len and which is pred_len adn then concatenating them appropriately
             for key in in_metadata_keys:
                 inp, samp_type = process_input_metadata(input['metadata'][key], batch_idx, pred_len)
                 if samp_type in ['multi', 'single_expanded_to_multi']:
-                    input_new[-1]['metadata'][key] = torch.cat((input_new[-1]['metadata'][key], inp))
+                    input_new[-1]['metadata'][key] = torch.cat((input_new[-1]['metadata'][key], inp[pred_start_append_ind:]))
                 else:
                     assert inp == input_new[-1]['metadata'][key], 'single_non_tensor input metadata value changed within sequence'
             for key in out_metadata_keys:
                 outp, samp_type = process_output_metadata(output['metadata'][key], batch_idx, pred_len)
                 if samp_type in ['multi', 'single_expanded_to_multi']:
-                    output_new[-1]['metadata'][key] = torch.cat((output_new[-1]['metadata'][key], outp))
+                    output_new[-1]['metadata'][key] = torch.cat((output_new[-1]['metadata'][key], outp[pred_start_append_ind:]))
                 else:
                     assert outp == output_new[-1]['metadata'][key], 'single_non_tensor output metadata value changed within sequence'
             
@@ -267,7 +284,7 @@ def unchunk_data(data):
         if completion_percent >= print_update:
             print_update += 0.1
             print("Unchunked Batch: {}/{} = {}%".format(b, N_batch, completion_percent*100))
-        N = len(input['position'])
+        N = len(input['position']) # Number of samples in the batch
         for i in range(N): # loop through samples in batch
             # This is the next element in the sequence
             next_chunk = input['metadata']['chunk'][i]
@@ -697,7 +714,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEEClipBounds['delta'] = [0.0, 1.2] # delta should not be more than phi in general so shouldn't allow it to have higher limits
     FEEClipBounds['delta'] = [0.0, torch.pi/2]
     FEEClipBounds['c_a'] = [0.0, None]
-    alpha_deg_maxmin = 30
+    alpha_deg_maxmin = 30 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     FEEClipBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     rho_buffer_deg = 2
@@ -713,8 +730,8 @@ def build_FEELimits( metadata_FEE_param_names):
     # Beta should be somewhere in this range. Ideally this would be taken care of by another loss function, but this is a quick fix
     # FEEClipBounds['beta'] = [0.2, 0.5] #tweaking lower to encourage smaller values
     # FEEClipBounds['beta'] = [0.2, 0.6] 
-    # The .1 rad buffer is somewhat arbitrary, but shouldn't be 0 as this results in the nan values
-    beta_buffer = 0.1
+    # Bound beta to be near the derived value from phi
+    beta_buffer = 0.1 # TODO: Reiveiw this value
     FEEClipBounds['beta'] = [torch.pi/4 - 0.5*FEEClipBounds['phi'][1] + beta_buffer, torch.pi/4 - 0.5*FEEClipBounds['phi'][0] - beta_buffer]
     # Not clipping beta_res as it is added to beta in the network prior to clipping beta
     FEEClipBounds['beta_res'] = [None, None]
@@ -765,7 +782,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['gamma'] = [10e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, lower limit lowered because vortex uses even smaller values
     FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/
     FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
-    alpha_deg_maxmin = 10 # alpha is 0 for all of our tests, but normalizing to allow for 10 deg of variation
+    alpha_deg_maxmin = 10 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     # rho_buffer_deg = 2
@@ -776,7 +793,7 @@ def build_FEELimits( metadata_FEE_param_names):
     rho_deg_nominal = 80
     FEERanges['rho'] = [(rho_deg_nominal-rho_deg_maxmin)*torch.pi/180, (rho_deg_nominal+rho_deg_maxmin)*torch.pi/180]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
-    FEERanges['Q'] = [0.0, 10e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
+    FEERanges['Q'] = [0.0, 15e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     FEERanges['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
     FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
     # The 2 degree buffer is arbitrary
@@ -941,18 +958,24 @@ class TransformMetadata(object):
         Compute soil tool angle from blade angle
     """
 
-    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5):
+    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
 
+        # Set the dattype for all but the boolean flags to be a float32
+        self.dtype = np.float32
         # The length of time backwards from the end of the sample that will be included
         # in the metadata.
         self.pred_len = pred_len
         # The length of the moving average window used to filter the velocity
         self.vel_filter_window = vel_filter_window
         # The default value for the surcharge contribution factor
-        self.s_q_default = s_q_default
+        self.s_q_default = np.array(s_q_default, dtype=self.dtype)
+        # If the data is from the EM dataset then we need to handle the metadata differently
+        self.EM_data = EM_data
+        # If the data is from the old position dataset then we need to handle the metadata differently
+        self.old_pos = old_pos
 
     def assert_processed(self,metadata):
         key = 'metadata_processed'
@@ -969,57 +992,89 @@ class TransformMetadata(object):
 
         return metadata
 
-
     def transform_data(self, data):
         metadata = data['metadata']
+        if self.EM_data:
+            em_metadata = data['em_metadata']
         if self.correct_friction_angles:
             # Interpolation of the soil params from the soil tables int the vortex .vxr files should be done after atan
             # not before. This means that for larger angles the values will be incorrect because atan is only linear with a slope of 1
             # to a value of around .4. The values won't be too far off, but it is something to be aware of.
             warnings.warn("Applying atan() to correct phi and delta, but this will result in poor values for larger angles.")
-            metadata['soil_internal_friction_angle'] = math.atan(metadata['soil_internal_friction_angle']) 
-            metadata['soil_tool_friction_angle'] = math.atan(metadata['soil_tool_friction_angle'])
+            metadata['soil_internal_friction_angle'] = np.arctan(metadata['soil_internal_friction_angle'], dtype=self.dtype) 
+            metadata['soil_tool_friction_angle'] = np.arctan(metadata['soil_tool_friction_angle'], dtype=self.dtype)
         
         if 'surcharge_contribution_factor' not in metadata:
             metadata['surcharge_contribution_factor'] = self.s_q_default
 
         # A portion of these params from the metadata will be overwritten by the network estimates
-        metadata['phi'] = np.float32(metadata['soil_internal_friction_angle'])
-        metadata['c'] = np.float32(metadata['soil_cohesion'])
-        metadata['gamma'] = metadata['soil_moist_unit_weight']
-        metadata['delta'] = metadata['soil_tool_friction_angle']
-        metadata['c_a'] = metadata['soil_tool_adhesion']
-        # TODO: In future dataset with variable terrain height this will be dynamic
-        alpha = 0.0 # soil_surface_angle
-        metadata['alpha'] = alpha # soil_surface_angle 
-        # TODO: Also rho will be dynamic in future dataset with variable terrain height
-        rho = (90-metadata['blade_angle_deg'])*math.pi/180 # soil_tool_angle
+        metadata['phi'] = np.array(metadata['soil_internal_friction_angle'], dtype=self.dtype)
+        metadata['c'] = np.array(metadata['soil_cohesion'], dtype=self.dtype)
+        metadata['gamma'] = np.array(metadata['soil_moist_unit_weight'], dtype=self.dtype)
+        metadata['delta'] = np.array(metadata['soil_tool_friction_angle'], dtype=self.dtype)
+        metadata['c_a'] = np.array(metadata['soil_tool_adhesion'], dtype=self.dtype)
+        if self.EM_data:
+            # Assume data has already been appropriately chunked in DozerSoilDataset
+            # i.e. the last pred_len samples are the ones we want to use
+            alpha = np.array(em_metadata['alpha'], dtype=self.dtype)
+            rho = np.array(em_metadata['rho'], dtype=self.dtype)
+            w = np.array(em_metadata['w'], dtype=self.dtype)
+            Q = np.array(em_metadata['Q'], dtype=self.dtype)
+            d = np.array(em_metadata['d'], dtype=self.dtype)
+        else:
+            if 'alpha' in metadata:
+                alpha = np.array(metadata['alpha'], dtype=self.dtype)
+            else:
+                warnings.warn("Alpha not in metadata. Setting to 0.0")
+                alpha = np.array(0.0, dtype=self.dtype) # soil_surface_angle
+            rho = np.array((90-metadata['blade_angle_deg'])*np.pi/180,dtype=self.dtype) # soil_tool_angle
+            w = np.array(metadata['tool_width'], dtype=self.dtype)
+            Q = data['surchargeForce'][-self.pred_len:,0] #data['surchargeForce'][-1,0]
+            soil_surface_height = np.array(metadata['cut_depth_offset'], dtype=self.dtype)
+            if self.old_pos:
+                d_prime = -(data['position'][-self.pred_len:,2] - soil_surface_height)
+            else:
+                soil_height = np.tan(alpha)*(data['position'][-self.pred_len:,0]+metadata['blade_x_offset']) + metadata['soil_slope_z_offset']
+                d_prime = soil_height -(data['position'][-self.pred_len:,1] - soil_surface_height)
+            # TODO: Move all FEE calcs into single file that can be referenced across all places in the code
+            d = d_prime * np.sin(rho)/np.sin(rho-alpha)
+
+        
+        metadata['alpha'] = alpha
         metadata['rho'] = rho
-        metadata['w'] = metadata['tool_width']
+        metadata['w'] = w
+        metadata['Q'] = Q
+        metadata['d'] = d
+
         # Metadata params that are partially derived from the time series data
-        metadata['Q'] = data['surchargeForce'][-self.pred_len:,0] #data['surchargeForce'][-1,0]
-        metadata['s_q'] = metadata['surcharge_contribution_factor']
+        metadata['s_q'] = np.array(metadata['surcharge_contribution_factor'], dtype=self.dtype)
         soil_surface_height = metadata['cut_depth_offset']
-        # if metadata['starting_position'][:,2] != 0:
-        #     raise Exception('Blade Z position is relative! Needs to be absolute for computing cut depth')
-        # TODO: Consider using avg_window for d, Q, etc.
-        # TODO: In future dataset with variable terrain height this will need to be modified for
-        #       variable rho and alpha
-        metadata['d'] = -(data['position'][-self.pred_len:,2] - soil_surface_height) * math.sin(rho)/math.sin(rho-alpha)
-        metadata['beta'] = np.pi/4 - 0.5*metadata['phi'] #https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+        # TODO: Move all FEE calcs into single file that can be referenced across all places in the code
+        metadata['beta'] = (np.pi/4 - 0.5*metadata['phi']).astype(self.dtype)#https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1
         neg_start = min(neg_start, len(data['velocity']))
-        metadata['vx'] = np.convolve(data['velocity'][-(neg_start):,0], np.ones(self.vel_filter_window)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
-        metadata['vz'] = np.convolve(data['velocity'][-(neg_start):,2], np.ones(self.vel_filter_window)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
+        metadata['vx'] = np.convolve(data['velocity'][-(neg_start):,0], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
+        metadata['vz'] = np.convolve(data['velocity'][-(neg_start):,2], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
 
+
+        # Remove transforms
+        if 'T_chassis_to_flidar' in metadata:
+            del metadata['T_chassis_to_flidar']
+        if 'T_chassis_to_rlidar' in metadata:
+            del metadata['T_chassis_to_rlidar']
+        if 'T_chassis_to_blade' in metadata:
+            del metadata['T_chassis_to_blade']
+        # Could ensure all FEE params are self.dtype by this
+        # for key in self.metadata_FEE_param_names:
+        #     metadata[key] = np.array(metadata[key], dtype=self.dtype)
         return metadata
 
 class TransformMetadataWithVariances(TransformMetadata):
     """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
 
-    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5):
-        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default)
+    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True):
+        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos)
         self.metadata_std = metadata_std
         self.metadata_logvar = {}
         for key in metadata_std.keys():
@@ -1266,12 +1321,27 @@ class InverseNormalize(object):
         Vrange = v_range*scale
         inv_samp = ((samp +1)*(Vrange[1] - Vrange[0])/2) + Vrange[0]
         return inv_samp
+
+class RemoveEMMetadata(object):
+    """
+    Remove the EM metadata from the sample as it is merged with the metadata
+    in the TransformMetadata class
+    """
+    def __init__(self, EM_data=False):
+        self.EM_data = EM_data
+        return
+
+    def __call__(self, sample):
+        if self.EM_data:
+            del sample['em_metadata']
+        return sample
     
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position
     """
-    def __init__(self):
-        pass
+    def __init__(self, old_pos=True):
+        self.old_pos = old_pos
+        return
 
     def __call__(self, sample):
         # Store starting position in metadata
@@ -1279,7 +1349,11 @@ class MakePositionRelative(object):
             raise Exception('Starting position already in metadata. Cannot make position relative')
         
         start_pos = sample['position'][0,:]
-        start_pos[1:3] = 0.0 # only offset x position not z {x, z chassis, z blade}
+        if self.old_pos:
+            # only offset x position not z {x, z chassis, z blade}
+            start_pos[1:3] = 0.0
+        # else: # Offset all positions [blade x position, blade z position (bottom of blade), chassis x position, chassis z position]
+            
         sample['metadata']['starting_position'] = start_pos
         sample['position'] = sample['position'] - start_pos
         return sample
@@ -1300,9 +1374,13 @@ class MakePositionAbsolute(object):
             del sample['metadata']['starting_position']
         return sample
 class DozerSoilDataset(Dataset):
-    def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None):
+    def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None, pred_len=10, EM_data=False):
         # TODO: Consider moving dataset to tensor and put of GPU to speed up training
-        self.dataset = self.chunk_data(dataset, sample_len)
+        self.EM_data = EM_data
+        if self.EM_data:
+            self.dataset = self.chunk_em_data(dataset, sample_len, pred_len)
+        else:
+            self.dataset = self.chunk_data(dataset, sample_len, pred_len)
         self.metadata_transform = metadata_transform
         self.data_transform = data_transform
 
@@ -1352,7 +1430,7 @@ class DozerSoilDataset(Dataset):
     # containing scalar values that apply to the entire recording.
     # The output is a numpy array of dictionaries where each sample from the original dataset
     # is split into multiple samples of length sample_len. The metadata is copied to each sample.
-    def chunk_data(self, data, sample_len):
+    def chunk_data(self, data, sample_len, pred_len):
         keys = list(data[0].keys())
         keys.remove('metadata')
         data_new = np.array([])
@@ -1360,18 +1438,106 @@ class DozerSoilDataset(Dataset):
             key = 'position'
             N = ceildiv(len(data[i][key]),sample_len)
             if N != len(data[i][key])/sample_len:
+                # TODO: Handle this case by changing the start step and valid_pred_len
                 warnings.warn("Data length is not a multiple of sample length. Will need to use collate_fn in DataLoader")
             L = len(data_new)
             data_new = np.append(data_new, np.asarray([{} for _ in range(N)]))
             for key in keys:
                 arrs = np.array_split(data[i][key], N)
+                n_chunks = len(arrs)
                 for j, arr in enumerate(arrs):
                     ind = L+j
-                    data_new[ind][key] = arr
                     metadata = data[i]['metadata'].copy()
                     metadata['chunk'] = j
+                    if j == n_chunks-1 and len(arr) < sample_len:
+                        # If the last chunk is shorter than sample_len then mask the last pred_len samples
+                        # TODO: The below code has not been tested, but should work
+                        data_new[ind][key] = data[i][key][-sample_len:]
+                        start_step = len(data[i][key])-sample_len
+                        valid_pred_len = pred_len - (sample_len - len(arr))
+                    else:
+                        data_new[ind][key] = arr
+                        start_step = j*sample_len
+                        valid_pred_len = pred_len
+                    # Insert the start step of the chunk
+                    metadata['start_step'] = start_step
+                    # The valid_pred_len is equal to the pred_len unless the last chunk is shorter
+                    metadata['valid_pred_len'] = valid_pred_len
                     data_new[ind]['metadata'] = metadata
         return data_new
+    # This function will chunk data into samples of maximum length sample_len handling the fact that
+    # the FEE parameters are not the same length as the other data and are instead orgznized in terms of
+    # sweeps of the blade over a short distance/period of time. Sweeps are variable length and may be 
+    # shorter than the pred_len. They can be longer as well, but in that case some data in the sweep will
+    # be discarded. The start_step can be used to determine the extent of the sweep
+    def chunk_em_data(self, data, sample_len, pred_len):
+        em_keys = ['d', 'rho', 'alpha', 'w', 'Q'] # List of keys we want to process for the EM data
+        data_keys = list(data[0].keys())
+        data_keys.remove('metadata')
+        data_keys.remove('em_metadata')
+        data_new = np.array([])
+        # Loop through each recording
+        N = 0
+        for r, rec in enumerate(data):
+            n_sweeps = len(rec['em_metadata'])
+            data_new = np.append(data_new, np.asarray([{} for _ in range(n_sweeps)]))
+            for s, sweep in enumerate(rec['em_metadata']):
+                step_sweep = sweep['step']
+                n_steps = len(step_sweep)
+                # Make sure that the sweep starts far enough into the recording to have sample_len samples
+                if step_sweep[-1]+1 - sample_len < 0:
+                    # TODO: Could pad the sweep data with edge values, but for now just skip the sweep
+                    # This shouldn't occur given how data is recorded with the startup period
+                    warnings.warn("Not enough data prior to the sweep to feed the network. Skipping sweep.")
+                    continue
+                em_metadata = {}
+                for key in em_keys:
+                    em_metadata[key] = self.expand_em_metadata(sweep[key], pred_len, n_steps)
+                data_new[N]['em_metadata'] = em_metadata.copy()
+                # metadata = self.expand_metadata(rec['metadata'], pred_len, step_sweep[-1])
+                metadata = rec['metadata'].copy()
+                metadata['chunk'] = s # Set the chunk number to the sweep number
+                start_step = step_sweep[-1] - sample_len + 1 # start of the input observation data
+                end_step = step_sweep[-1] + 1
+                metadata['start_step'] = start_step
+                metadata['valid_pred_len'] = np.min([pred_len, n_steps])
+                data_new[N]['metadata'] = metadata
+                for key in data_keys:
+                    # TODO: Double check range here
+                    data_new[N][key] = rec[key][start_step:end_step]
+                N += 1
+        return data_new
+
+    # def expand_metadata(self, metadata, pred_len, end_step):
+    #     metadata_new = {}
+    #     # TODO: Handle non-numpy data-types
+    #     for key, val in metadata.items():
+    #         if val.shape == (): # If the value is a scalar
+    #             metadata_new[key] = val
+    #         else:
+    #             # truncate to pre_len
+    #             # TODO: Double check range here
+    #             start_step = end_step-pred_len
+    #             metadata_new[key] = val[start_step:end_step]
+    #     return metadata_new
+    
+    def expand_em_metadata(self, sweep_param, pred_len, n_steps):
+        if sweep_param.shape == ():
+            # Also use np.broadcast_to to save data
+            sweep_param = np.repeat(sweep_param, pred_len)
+            # sweep_param = np.broadcast_to(sweep_param, pred_len)
+        else:
+            n_sweep_param = sweep_param.shape[0]
+            assert n_steps == n_sweep_param, "Number of steps in sweep param does not match the number of steps in the sweep {} != {}".format(n_steps, n_sweep_param)
+            if n_sweep_param > pred_len:
+                sweep_param = sweep_param[-pred_len:]
+                warnings.warn("Sweep parameter longer than pred_len. {} > {} Truncating sweep data.".format(n_sweep_param, pred_len))
+            elif n_sweep_param < pred_len:
+                # TODO: Debug this and check datatypes too, could pad with edge values
+                # Make sure that this is padded from the left not the rigth
+                sweep_param = np.pad(sweep_param, (pred_len-n_sweep_param, 0), 'edge')
+            # else: # No change needed
+        return sweep_param
 
 if __name__ == '__main__':
     train, val, test = create_splits(data_dir='./data/debug_dataset_loader')

@@ -296,51 +296,40 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         vz[i] = np.mean(vel[b:e,2])
     
     if use_EM:
+        def expand_em_metadata(sweep_param, n_steps):
+            if sweep_param.shape == ():
+                # Also use np.broadcast_to to save data
+                # sweep_param = np.repeat(sweep_param, n_steps)
+                sweep_param = np.broadcast_to(sweep_param, n_steps)
+            return sweep_param
+
         # em_metadata = data['em_metadata'][()]
         for s, sweep in enumerate(em_metadata):
             step_sweep = sweep['step']
             n_steps = len(step_sweep)
-            d_sweep = sweep['d']
-            if d_sweep.shape == ():
-                d_sweep = np.repeat(d_sweep, n_steps)
-            rho_sweep = sweep['rho']
-            if rho_sweep.shape == ():
-                rho_sweep = np.repeat(rho_sweep, n_steps)
-            w_sweep = sweep['w']
-            if w_sweep.shape == ():
-                w_sweep = np.repeat(w_sweep, n_steps)
-            Q_sweep = sweep['Q']
-            if Q_sweep.shape == ():
-                Q_sweep = np.repeat(Q_sweep, n_steps)
-            alpha_sweep = sweep['alpha']
-            if alpha_sweep.shape == ():
-                alpha_sweep = np.repeat(alpha_sweep, n_steps)
-            w_sweep = sweep['w']
-            if w_sweep.shape == ():
-                w_sweep = np.repeat(w_sweep, n_steps)
-            Q_sweep = sweep['Q']
-            if Q_sweep.shape == ():
-                Q_sweep = np.repeat(Q_sweep, n_steps)
+            d_sweep = expand_em_metadata(sweep['d'], n_steps)
+            rho_sweep = expand_em_metadata(sweep['rho'], n_steps)
+            alpha_sweep = expand_em_metadata(sweep['alpha'], n_steps)
+            w_sweep = expand_em_metadata(sweep['w'], n_steps)
+            Q_sweep = expand_em_metadata(sweep['Q'], n_steps)
             # Support having forces in the reverse direction (-x)
-            F_xdir_sweep = sweep['t_dir'][0]
-            if F_xdir_sweep.shape == ():
-                F_xdir_sweep = np.repeat(F_xdir_sweep, n_steps)
+            F_xdir_sweep = expand_em_metadata(sweep['t_dir'][0], n_steps)
             assert sweep['t_dir'][1] == 0, "This code does not support FEE forces in the y direction yet"
             if s == 0:
+                step = step_sweep
                 d = d_sweep
                 rho = rho_sweep
                 alpha = alpha_sweep
                 w = w_sweep
                 Q = Q_sweep
-                step = step_sweep
                 F_xdir = F_xdir_sweep
             else:
+                step = np.concatenate((step, step_sweep))
                 d = np.concatenate((d, d_sweep))
                 rho = np.concatenate((rho, rho_sweep))
                 alpha = np.concatenate((alpha, alpha_sweep))
                 w = np.concatenate((w, w_sweep))
                 Q = np.concatenate((Q, Q_sweep))
-                step = np.concatenate((step, step_sweep))
                 F_xdir = np.concatenate((F_xdir, F_xdir_sweep))
 
     else:

@@ -756,7 +756,8 @@ class DozerSoilPropEstNet(nn.Module):
                 # The use of linalg.lstsq is supposedly more stable than the inverse method i.e. J_est.pinv(rcond=rcond)@J_est
                 # But it doesn't support use of rtol on GPU so we will use the inverse method for now
                 # FEE_params_std_null = (batch_eye - torch.linalg.lstsq(J_est, J_est, rcond=rcond).solution)@null_std_un
-                FEE_params_std_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un).squeeze()
+                # TODO: Resume Here and double check that it works with the normal dataset
+                FEE_params_std_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un).squeeze(dim=2)
                 # NOTE: this is still the std not the logvar. Keeping this way so we can add to the estimated std
                 FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, J_est_keys_unmod) # Double check this works....
                 # Now we need to convert the std back to logvars and then to normalized logvars

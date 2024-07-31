@@ -166,6 +166,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
     vel_filter_window = 5
     em_min_translation = em_params.resolution*1.5 # we can safely say that param.resolution is fine because our grid is oriented with the movement of the blade
     # em_min_translation = .5
+    em_max_GET_steps = 30 # Maximum number of steps to take before computing the GET sweep intersection (should align with pred_len in network)
     if em_min_translation < em_params.resolution * np.sqrt(2.0) :
         warnings.warn("Minimum translation distance is less sqrt(2) times than the resolution of the map. This could cause FEE width and surcharge calculation issues.")
     map_startup_steps = 120 # Number of steps to take before engaging the blade
@@ -266,7 +267,11 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
-        if  np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or np.sign(vx) != np.sign(vx0) or s == M-1 or s == map_startup_steps:
+        if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
+            np.sign(vx) != np.sign(vx0) or # Triggering a new sweep if the blade changes direction
+            s == M-1 or  # Ensuring the last sweep is recorded
+            s == map_startup_steps or  # Ensuring that the first sweep starts at map_startup_steps
+            s - s0 > em_max_GET_steps): # Ensuring that the the maximum length of a sweep is not exceeded
             n_steps = s - s0 + 1
             FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
             if FEE_em_params is not None and s < map_startup_steps:
@@ -412,7 +417,7 @@ def parse_filename(filename):
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'reprocess', or 'playback_one'
-    RECORD_MODE = 'record'
+    RECORD_MODE = 'playback_one'
     PLOT = False # Plotting for Debugging
     DIR_NAME = 'data_mapping/EM_Dataset_July27'
 
@@ -426,7 +431,7 @@ if __name__== "__main__":
 
     # For reprocessing
     file_start_number = 1
-    playback_one_filename = 'EM_FEEv1_soil-Gravel_rd-100_depth-0.14_vel-0.3_2024-07-27--1000.42.npz'
+    playback_one_filename = 'EM_FEEv1_soil-Clay_rd-10_depth-0.3_vel-0.99_2024-07-27--2332.14.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -460,8 +465,8 @@ if __name__== "__main__":
         print("----------------------------------")
         print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
         print("Playback: {}".format(playback_one_filename))
-        playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=PLOT)
-        print("Playbacked: {}".format(playback_one_filename))
+        playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=True)
+        print("Played Back: {}".format(playback_one_filename))
         print("----------------------------------")
     elif RECORD_MODE == 'record':
         # Setup The Environment
