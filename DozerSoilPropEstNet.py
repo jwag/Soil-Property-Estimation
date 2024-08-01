@@ -432,11 +432,29 @@ class FEE(nn.Module):
         beta = torch.pi/4 - 0.5*phi
         return beta
     
-def expand_and_flatten(Dict, pred_len, keys=None):
+def expand_and_flatten(Dict, pred_len, valid_pred_len=None, keys=None):
     # Expand the tensor to be pred_len long for each batch if it is 1D
+    # If valid_pred_len is not None, then expand the tensor to be valid_pred_len long for each batch
+    # and pull out the last valid_pred_len values for each batch for already pred_len long tensors
     # Then Flatten the tensor to be 1D
+
     if keys is None:
         keys = Dict.keys()
+    if type(keys) is not list:
+        keys = list(keys)
+    
+    batch_sz = Dict[keys[0]].shape[0]
+    device = Dict[keys[0]].device
+
+    if valid_pred_len is None:
+        valid_pred_bool_inds = torch.ones((batch_sz,pred_len), dtype=torch.bool, device=device)
+    else:
+        # Make sure that valid_pred_len is a long type tensor
+        valid_pred_len = valid_pred_len.to(torch.long)
+        # TODO: This indexing is a mess, but IDK how to do it better
+        valid_pred_bool_inds = torch.zeros((batch_sz,pred_len), dtype=torch.bool, device=device)
+        for i in range(batch_sz):
+            valid_pred_bool_inds[i,-valid_pred_len[i]:] = True
     
     for key in keys:
         if key not in Dict:
@@ -450,14 +468,16 @@ def expand_and_flatten(Dict, pred_len, keys=None):
         if len(shp) == 1:
             # Repeat the tensor to be pred_len long for each batch if it is 1D
             Dict[key] = Dict[key][:,None].expand(shp[0], pred_len) # TODO: This is a view style operation. Beware of modifying params after this operation
-            # Flatten the tensor to be 1D
-            Dict[key] = Dict[key].reshape(-1) # I think because of the reshape the above view doesn't matter as this copies the data
+            
+            # Flatten the tensor to be 1D extracting the last valid_pred_len values for each batch
+            Dict[key] = Dict[key][valid_pred_bool_inds]
         else:
-            # Assume this means that we just need to flatten the tensor
+            # Assume this means that we just need to flatten the tensor and pull out the last valid_pred_len values
             if shp[1] == pred_len:
-                Dict[key] = Dict[key].flatten(start_dim=0, end_dim=1) # Preserve the structure of the rest of the data
+                Dict[key] = Dict[key][valid_pred_bool_inds]
             elif len(shp) == 2: # otherwise lets keep all remaining dimensions, expanding the second dimension to pred_len, and then flattening that dimension
-                Dict[key] = Dict[key][:,None].expand(shp[0], pred_len, shp[1]).reshape(-1, shp[1])
+                Dict[key] = Dict[key][:,None].expand(shp[0], pred_len, shp[1]) #.reshape(-1, shp[1])
+                Dict[key] = Dict[key][valid_pred_bool_inds]
             else:
                 # Probably need to add support here for covariance matricies. e.g. for end2end uncertainty
                 raise ValueError('Cannot handle tensor of shape {}'.format(shp))
@@ -982,7 +1002,7 @@ class DozerSoilPropEstNet(nn.Module):
         keys = self.metadata_FEE_param_names.copy()
         if is_logvar:
             keys = [key + '_logvar' for key in keys]
-        params = expand_and_flatten(params, self.pred_len, keys)
+        params = expand_and_flatten(params, self.pred_len, keys=keys)
         return params
 
     def refactor_FEE_preds_to_pred_len(self, preds):
@@ -1427,8 +1447,9 @@ class CuttingForceLoss(nn.Module):
         # Perform the normalization/inverse normalization as needed
         out_n, out_un = get_norm_unnorm(out, self.normalize, self.inverse_normalize)
         # Expand and flatten the predictions and FEE params so we can compute the loss like the pred_len samples are combined into a large batch size
-        out_n = self.expand_and_flatten(out_n)
-        out_un = self.expand_and_flatten(out_un)
+        valid_pred_len = target['metadata']['valid_pred_len']
+        out_n = self.expand_and_flatten(out_n, valid_pred_len)
+        out_un = self.expand_and_flatten(out_un, valid_pred_len)
 
         # Use pred_len target measurements from the end of the sequence.
         target_force = target[loss_key][:,-self.pred_len:]
@@ -1444,8 +1465,8 @@ class CuttingForceLoss(nn.Module):
         #          however, the other parameters are still in the metadata. So if you need to access them you will need to add them 
         #          to the metadata_keys_to_expand
         mkeys = self.unknown_FEE_params.copy()
-        truth_n = self.expand_and_flatten(truth_n, metadata_keys_to_expand=mkeys)
-        truth_un = self.expand_and_flatten(truth_un, metadata_keys_to_expand=mkeys)
+        truth_n = self.expand_and_flatten(truth_n, valid_pred_len, metadata_keys_to_expand=mkeys)
+        truth_un = self.expand_and_flatten(truth_un, valid_pred_len, metadata_keys_to_expand=mkeys)
 
         valid = torch.ones(out_n[loss_key].shape[0], dtype=torch.bool, device=out_n[loss_key].device)
         reg_loss_sum = 0
@@ -1462,7 +1483,8 @@ class CuttingForceLoss(nn.Module):
                         continue
                 elif param not in self.unknown_FEE_params and '_res' not in param:
                     # Should just be normalization state
-                    warnings.warn('Skipping unknown param in loss: ' + param)
+                    if param != 'normalized':
+                        warnings.warn('Skipping unknown param in loss: ' + param)
                     continue
                 reg_loss_fn =  self.FEE_losses[param]
                 rl, v = reg_loss_fn.forward(out_n['metadata'][param])
@@ -1723,7 +1745,7 @@ class CuttingForceLoss(nn.Module):
         
         return metrics
     
-    def expand_and_flatten(self, Dict, metadata_keys_to_expand=None):
+    def expand_and_flatten(self, Dict, valid_pred_len, metadata_keys_to_expand=None):
         keys = list(Dict.keys())
         if 'metadata' in keys:
             del keys[keys.index('metadata')]
@@ -1731,8 +1753,8 @@ class CuttingForceLoss(nn.Module):
                 mkeys = Dict['metadata'].keys()
             else:
                 mkeys = metadata_keys_to_expand
-            Dict['metadata'].update(expand_and_flatten(Dict['metadata'], self.pred_len, mkeys))
-        Dict.update(expand_and_flatten(Dict, self.pred_len, keys))
+            Dict['metadata'].update(expand_and_flatten(Dict['metadata'], self.pred_len, valid_pred_len=valid_pred_len, keys=mkeys))
+        Dict.update(expand_and_flatten(Dict, self.pred_len, valid_pred_len=valid_pred_len, keys=keys))
         return Dict
 
 

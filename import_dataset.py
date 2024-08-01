@@ -244,8 +244,12 @@ def unchunk_data(data):
                 output_new[-1]['metadata'][key], _ = process_output_metadata(output['metadata'][key], batch_idx, pred_len, start_ind=pred_start_append_ind)
         else:
             last_step = input_new[-1]['step'][-1]
+            # These max functions are to handle the case where the sequence is not contiguous and there is a gap in the sequence
+            # Where inputs don't overlap at all. This may not be common with the depth of cut controller data, but is possible
+            # If we have a gap in the sequence, start from the start of the new sequence not the end of the last sequence
             inp_start_append_ind = torch.max(torch.tensor(0,dtype=torch.int32), (last_step + 1) - inp_start_step)
-            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(last_step + 1, end_step, dtype=torch.int32)))
+            inp_append_start_step = torch.max(last_step + 1, inp_start_step)
+            input_new[-1]['step'] = torch.cat((input_new[-1]['step'], torch.arange(inp_append_start_step, end_step, dtype=torch.int32)))
             output_new[-1]['pred_step'] = torch.cat((output_new[-1]['pred_step'], torch.arange(pred_start_step, end_step, dtype=torch.int32)))
             for key in in_keys:
                 # All the inputs should be contiguous so we can just concatenate them
@@ -480,11 +484,29 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_invalidation_params=['d'],
                 input['cuttingForce_FEE_beta_from_phi'][i,1] = vx_Fz
             # Extract forces that we want to organize by soil type and relative density
             forces_keys_vx = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
+            # the cuttingForce_FEE_beta_from_phi is not resampled because the input metadata has been aligned with the predictions
+            # Maybe should change this to make this clearer
+            resample_forces_keys_vx = ['cuttingForce']
             forces_keys_pred = ['cuttingForce', 'cuttingForce_FEE']
             Forces_vx = extract_Forces(input, forces_keys_vx)
-            # Pull out the only the forces that align with the predicted forces steps
-            Forces_vx['cuttingForce'] = Forces_vx['cuttingForce'][output['pred_step']]
             Forces_pred = extract_Forces(output, forces_keys_pred)
+            # Pull out the forces at the timesteps that align with the predicted forces steps
+            # find the indices of the input[step] array where output[pred_step] array matches
+            Forces_vx_resample = {}
+            for key in resample_forces_keys_vx:
+                Forces_vx_resample[key] = torch.zeros_like(Forces_pred[forces_keys_pred[0]])
+            ind_last = None
+
+            for i, so in enumerate(output['pred_step']):
+                ind = torch.where(input['step'] == so)[0][0]
+                if ind_last is not None:
+                    # 1 overlap step is allowed, but they should be in order
+                    assert ind >= ind_last, 'Indices are not in order'
+                for key in resample_forces_keys_vx:
+                    Forces_vx_resample[key][i] = Forces_vx[key][ind]
+                    #TODO: RESUME Here. Debug why input['cuttingForce'] is shorter than input['step']
+                ind_last = ind
+            Forces_vx.update(Forces_vx_resample)
             # Check if the parameters are within the bounds of the FEE model
             # If not, either clip them or don't include them in the charts
         combined_FEE_params = copy.deepcopy(FEE_params_vx)

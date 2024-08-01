@@ -233,7 +233,11 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
             stats_current[stat_name] = torch.cat((stats_current[stat_name], stats_to_add.unsqueeze(0)), dim=0)
         return stats_current
 
-    def compute_unc_stats(est_vals, vx_vals, est_std, param_stats, rd_str, plot_pts=True, ax=None, color=None):
+    def compute_unc_stats(est_vals, vx_vals, est_std, param_stats, rd, plot_pts=True, ax=None):
+        if rd == 'All':
+            rd_str = 'All'
+        else:
+            rd_str = '{:0.2f}'.format(rd)
         est_err = torch.abs(est_vals - vx_vals)
         est_err = est_err.unsqueeze(1)
         mean_error = torch.mean(est_err)
@@ -253,10 +257,12 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
             intercept = model.intercept_
             param_stats = concat_stats(param_stats, intercept, 'intercept')
             if ax is not None:
+                if rd == 'All':
+                    color = 'k'
+                else:
+                    color = plt.cm.gist_rainbow(rd/100.0)
                 if plot_pts:
-                    ax.plot(est_err, est_std, 'o', label='I_d='+rd_str)
-                    if color is None:
-                        color = ax.lines[-1].get_color()
+                    ax.plot(est_err, est_std, 'o', label='I_d='+rd_str, c=color)
                 # plot the line of best fit with the same color as the points
                 ax.plot(est_err, model.predict(est_err), c=color)
         return param_stats
@@ -291,9 +297,9 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
                 Est_Std = torch.cat((Est_Std, est_std), dim=0)
         else:
             est_std = None
-        param_stats = compute_unc_stats(est_vals, vx_vals, est_std, param_stats, rd_str='{:0.2f}'.format(rd.item()), plot_pts=True, ax=ax)
+        param_stats = compute_unc_stats(est_vals, vx_vals, est_std, param_stats, rd=rd.item(), plot_pts=True, ax=ax)
 
-    param_stats = compute_unc_stats(Est_Vals, Vx_Vals, Est_Std, param_stats, rd_str='All', plot_pts=False, ax=ax, color='k')
+    param_stats = compute_unc_stats(Est_Vals, Vx_Vals, Est_Std, param_stats, rd='All', plot_pts=False, ax=ax)
     rd = torch.tensor([-1.0])
     rd_stats = torch.cat((rd_stats, rd), dim=0)
     
@@ -581,13 +587,15 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=
 
     def compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, f_i, axs):
         F_mae = np.zeros((rds.shape[0],2))
-        for rd_i, rd in enumerate(rds):
+        sorted_indices = np.argsort(rds)  # Sort the indices based on rds
+        sorted_rds = rds[sorted_indices]  # Sort the rds array
+        for rd_i, rd in enumerate(sorted_rds):
             rd_key = 'relative_density_{:0.2f}'.format(rd.item())
             F_err = truth_force[rd_key] - comp_force[rd_key]
             F_mae[rd_i] = torch.mean(torch.abs(F_err), dim=0)
-        F_pl = axs[0].plot(rds, abs(F_mae[:,0])/f_x_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
+        F_pl = axs[0].plot(sorted_rds, abs(F_mae[:,0])/f_x_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
         # Plot z component of force
-        F_pl = axs[1].plot(rds, abs(F_mae)[:,1]/f_z_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
+        F_pl = axs[1].plot(sorted_rds, abs(F_mae)[:,1]/f_z_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
         return F_mae, F_pl
 
     for s, soil_key in enumerate(soil_keys):
@@ -1189,6 +1197,7 @@ def dataset_helper(dataset_shorthand):
 if __name__ == '__main__':
     # TODO: Load this from file
     dataset_shorthand = 'Elevation-Mapping1_debug'
+    dataset_shorthand = 'Elevation-Mapping1'
     # dataset_shorthand = 'Vortex-default-thin-debug'
     data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1235,7 +1244,7 @@ if __name__ == '__main__':
         "devices": 1,
         "lr": 1e-2,
         "limit_train_batches": None,
-        "max_epochs": 100,
+        "max_epochs": 10,
         "n_gpu": 1,
         "batch_size": 100,
         # allows us to "simulate" having larger batches 
@@ -1282,10 +1291,11 @@ if __name__ == '__main__':
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
     task = ['train']
+    task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Vortex-FEE'; version_eval = 52; d_eval = 0.2
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 0; d_eval = 0.2
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
