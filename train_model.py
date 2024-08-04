@@ -192,6 +192,7 @@ def plot_FEE_params(input, output, seq, unknown_FEE_params, unknown_FEE_params_l
 
 
 def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
+    # TODO: Combine this with compute_FEE_param_stats_unc and add flags for wheter or not to compute the line fit
     # est_vals = torch.tensor([])
     param_stats = {}
     rd_stats = torch.tensor([])
@@ -201,6 +202,12 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
     for rd in FEE_params_dict[soil_key]['relative_density']:
         rd_key = 'relative_density_{:0.2f}'.format(rd.item())
         param_vals = FEE_params_dict[soil_key][param_name][rd_key]
+        logvar_exists = param_name+'_logvar' in FEE_params_dict[soil_key].keys()
+        if logvar_exists:
+            # The mean of the estimated standard deviation
+            mean_est_std_vals = torch.mean(torch.sqrt(FEE_params_dict[soil_key][param_name+'_logvar'][rd_key].exp()))
+            # Make sure that mean_est_std_vals has a shape of 1
+            mean_est_std_vals = mean_est_std_vals.unsqueeze(0)
         rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
         rd = rd.repeat(param_vals.shape[0])
         est_vals_std, est_vals_mean = torch.std_mean(param_vals)
@@ -209,9 +216,13 @@ def compute_FEE_param_stats(FEE_params_dict, soil_key, param_name):
         if 'mean' not in param_stats:
             param_stats['mean'] = est_vals_mean
             param_stats['std'] = est_vals_std
+            if logvar_exists:
+                param_stats['mean_est_std'] = mean_est_std_vals
         else:
             param_stats['mean'] = torch.cat((param_stats['mean'], est_vals_mean), dim=0)
             param_stats['std'] = torch.cat((param_stats['std'], est_vals_std), dim=0)
+            if logvar_exists:
+                param_stats['mean_est_std'] = torch.cat((param_stats['mean_est_std'], mean_est_std_vals), dim=0)
         # est_vals = torch.cat((est_vals, est_val), dim=0)
     
     return param_stats, rd_stats
@@ -243,8 +254,8 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
         mean_error = torch.mean(est_err)
         param_stats = concat_stats(param_stats, mean_error, 'mean_error')
         if est_std is not None:
-            mean_std = torch.mean(est_std)
-            param_stats = concat_stats(param_stats, mean_std, 'mean_std')
+            mean_est_std = torch.mean(est_std)
+            param_stats = concat_stats(param_stats, mean_est_std, 'mean_est_std')
             # Fit a line to the data
             # Compute the mean, intercept, R^2 value, and mean prediction error
             model = LinearRegression()
@@ -339,7 +350,7 @@ def gen_FEE_param_accuracy_tables(est_FEE_params_dict, vx_FEE_params_dict, FEERa
             data = []
             for i, rd in enumerate(rd_stats):
                 if 'R2' in param_stats.keys():
-                    data.append({'Relative Density': rd.item(), 'Mean Error': param_stats['mean_error'][i].item(), 'Mean Std. Dev.': param_stats['mean_std'][i].item(), 'R2': param_stats['R2'][i].item(), 'Slope': param_stats['slope'][i].item(), 'Intercept': param_stats['intercept'][i].item()})
+                    data.append({'Relative Density': rd.item(), 'Mean Error': param_stats['mean_error'][i].item(), 'Mean Est. Std. Dev.': param_stats['mean_est_std'][i].item(), 'R2': param_stats['R2'][i].item(), 'Slope': param_stats['slope'][i].item(), 'Intercept': param_stats['intercept'][i].item()})
                 else:
                     data.append({'Relative Density': rd.item(), 'Mean Error': param_stats['mean_error'][i].item()})
             df = pd.concat([df, pd.DataFrame(data)])
@@ -371,17 +382,26 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
             if param_name == 'end2endx':
                 est_vals_stats['mean'] = est_vals_stats['mean']/ f_x_max * 100
                 est_vals_stats['std'] = est_vals_stats['std']/ f_x_max * 100
+                if 'mean_est_std' in est_vals_stats.keys():
+                    est_vals_stats['mean_est_std'] = est_vals_stats['mean_est_std']/ f_x_max * 100
                 ylabel += ' (%)'
             elif param_name == 'end2endz':
                 est_vals_stats['mean'] = est_vals_stats['mean']/ f_z_max * 100
                 est_vals_stats['std'] = est_vals_stats['std']/ f_z_max * 100
+                if 'mean_est_std' in est_vals_stats.keys():
+                    est_vals_stats['mean_est_std'] = est_vals_stats['mean_est_std']/ f_z_max * 100
                 ylabel += ' (%)'
             else:
                 vx_vals_stats, _ = compute_FEE_param_stats(vx_FEE_params_dict, soil_key, param_name)
             # est_pl = axs[i].scatter(rds, est_vals, c='b', label='Estimated')
-            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=est_vals_stats['std'], fmt='o', c='b', label='$\hat{\Theta}_u$')
+            if 'mean_est_std' in est_vals_stats.keys():
+                std_val = est_vals_stats['mean_est_std']
+                ylabel += ' $+\hat{\sigma}$'
+            else:
+                std_val = est_vals_stats['std']
+            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=std_val, fmt='o', c='b', label='$\hat{\Theta}_u$')
             # est_pl_handles.append(est_pl)
-            # We don't have an actual ground truth beta or end2end
+            # We don't have an actual ground truth beta for end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
                 axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$')
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
@@ -1314,11 +1334,11 @@ if __name__ == '__main__':
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
     task = ['train','eval']
-    # task = ['eval']
+    task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 12; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 17; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
