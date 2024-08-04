@@ -260,7 +260,7 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
                 if rd == 'All':
                     color = 'k'
                 else:
-                    color = plt.cm.gist_rainbow(rd/100.0)
+                    color = plt.cm.gist_earth(rd/100.0)
                 if plot_pts:
                     ax.plot(est_err, est_std, 'o', label='I_d='+rd_str, c=color)
                 # plot the line of best fit with the same color as the points
@@ -407,7 +407,7 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
     
     return figs
 
-def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0, no_end2end=True):
+def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
@@ -461,10 +461,16 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
             # Now set Q and d to the fixed values
             est_params['Q'] = Q
             est_params['d'] = d
+            est_params['w'] = w
+            est_params['alpha'] = alpha
+            est_params['rho'] = rho
             est_params['vx'] = vx
             est_params['vz'] = vz
             vx_params['Q'] = Q
             vx_params['d'] = d
+            vx_params['w'] = w
+            vx_params['alpha'] = alpha
+            vx_params['rho'] = rho
             vx_params['vx'] = vx
             vx_params['vz'] = vz
             # Remove params for end2end. TODO: possibly graph this with the forces as well?
@@ -525,7 +531,7 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
     axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
     axs[1].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
     axs[1].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
-    fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d)+'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
+    fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d) + ', ' + latex_FEE_params['alpha']+'={:0.1f}'.format(alpha*180/np.pi) + '$\degree$, ' +latex_FEE_params['rho']+'={:0.2f}'.format(rho*180/np.pi) + '$\degree$, ' +'w='+'{:0.2f}m'.format(w) + ', ' +'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
     # axs[2].tick_params(axis='both', which='major', labelsize=fontsize)
@@ -559,17 +565,17 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=
     # Averaging over forces not over parameters
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
-    markers = ['o', 's', '^', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
-    linestyles = ['-', '--', '-.']
+    markers = ['s', 'o', '^', 'v', '<', '>', 'D'] # Used for denoting method Force is derived from
+    linestyles = ['--', '-', '-.']
     # Warning: This order is hardcoded here
     supported_est_force_keys = ['cuttingForce_FEE', 'cuttingForce']
     supported_vx_force_keys = ['cuttingForce', 'cuttingForce_FEE_beta_from_phi']
     # [est_cuttingForce err, est cuttingForce_FEE err, vx cuttingForce_FEE_beta_from_phi err]
 
-    force_labels = ['$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$',
-                    '$\left|F - F^\mathrm{FEE}(\Theta)\\right|_\mathrm{avg}$']
+    force_labels = ['$\left|F - F^\mathrm{FEE}(\Theta)\\right|_\mathrm{avg}$',
+                    '$\left|F - F^\mathrm{FEE}(\hat{\Theta})\\right|_\mathrm{avg}$']
     if not no_end2end:
-        force_labels = force_labels.append('$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{r})\\right|_\mathrm{avg}$')
+        force_labels.append('$\left|F - (F^\mathrm{FEE}(\hat{\Theta})+F^\mathrm{r})\\right|_\mathrm{avg}$')
     
     soil_keys = list(est_Forces_dict.keys())
     est_force_keys = list(est_Forces_dict[soil_keys[0]].keys())
@@ -602,13 +608,13 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=
         rds = est_Forces_dict[soil_key]['relative_density']
         truth_force = vx_Forces_dict[soil_key]['cuttingForce']
         # WARNING: The order these loops run in is hardcoded above to ensure the labels are correct
-        for f_ie, force_key in enumerate(est_force_keys):
-            comp_force = est_Forces_dict[soil_key][force_key]
-            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, f_ie, axs)
-        rds = vx_Forces_dict[soil_key]['relative_density']
         for f_iv, force_key in enumerate(vx_force_keys):
             comp_force = vx_Forces_dict[soil_key][force_key]
-            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, (f_ie+1)+f_iv, axs)
+            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, f_iv, axs)
+        for f_ie, force_key in enumerate(est_force_keys):
+            comp_force = est_Forces_dict[soil_key][force_key]
+            _, _ = compute_and_plot_F_err(truth_force, comp_force, soil_key, rds, s, (f_iv+1)+f_ie, axs)
+        rds = vx_Forces_dict[soil_key]['relative_density']
 
     # Draw 100% line
     axs[0].hlines(y=100, color='k', xmin=0, xmax=100, linewidth=2, linestyle='-')
@@ -1209,7 +1215,7 @@ if __name__ == '__main__':
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
                     # 'end2end_mae_reg': 0.1, # used for nll loss
-                    'end2end_mae_reg': 0.03, # used for mae loss or mae-nll loss
+                    'end2end_mae_reg': 0.1, # used for mae loss or mae-nll loss
                     'end2endxz_mae_reg': [1.0, 0.2],
                     'F_mag_mae_loss': 1.0,
                     'Fxz_mae_loss': [1.0, 0.5],
@@ -1286,16 +1292,33 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v0 - Debugging Training with New Dataset"]
+        'notes' : [ "v0 - Debugging Training with New Dataset",
+                    "v1 - Increasing end2end weight to see we get better force ests for high rd.",
+                    "v2 - Reverting end2end weight. Setting higher z end2end weight only.",
+                    "v3 - Reverting back to original weights. Disabling delta estimation to see if that results in better z forces",
+                    "v4 - Now increasing the z end2end weight and the end2end overall weight while leaving delta known to see if phi ests get better for clay and loam.",
+                    "v5 - Leaving weights where they are at and adding delta back in. Hope to see better delta est and better phi and c est for sand and gravel at low end.",
+                    "v6 - Try turning up z force gain to see if we can force better estimation of delta and push it into a realm where phi and c are better.",
+                    "v7 - Turning up z force gain further.",
+                    "v8 - v7 was an improvement on parameter estiamtes. Increasing z force gain again by doubling.",
+                    "v9 - v8 was an improvement on parameter estiamtes. Now trying to reduce end2end z by increasing z weight for end2end.",
+                    "v10 - v9 was also an improvement on parameter estimates. Now increasing z force gain agian by doubling again to see if we can get lower z force errors for low rds.",
+                    "v11 - v10 helped with c substatially but made phi worse. Want to try to increase x force gain (x2) to see if we can get better phi ests while maintaining delta and c., but first disabling the delta_leq_phi loss because it is violated for correct phi values.",
+                    "v12 - disabling delta_leq_phi improved clay phi, but made c, delta, worse. and made all ests worse for other soils. Trying increasing x force gain by 2x. Also fixed force error plot labels.",
+                    "v13 - Lookign at v12 vs v9 we see better phi, c, and delta in the metrics. Going to try and increase end2endz weight to replicate. although 9 had delta_leq_phi enabled pushing phi up and delta down a bit.",
+                    "v14 - v13 made delta substantially better and c a bit better, but made phi worse overall. Reverting weights to v9, but leaving delta_leq_phi disabled. Also Big change to invalidate in loss to only use end2end.",
+                    "v15 - v14 did well on clay, but phi was bad for the others. Needs tuning, but for now trying changing end2end loss invalidation to d < 0.05. Hope this allows model to focus on lower rds when physics is working properly.",
+                    "v16 - Starting back at v0 loss weights, but with changes to loss function (no delta_leq_phi, end2end loss invalidation for d<0.05, invalid loss for just end2end not full cuttingForce).",
+                    "v17 - This looks similar to v0 results now. Going to try and increase the end2end weight to see if we can get better delta and c without making phi worse.",]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
-    task = ['train']
-    task = ['eval']
+    task = ['train','eval']
+    # task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 0; d_eval = 0.2
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 12; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
@@ -1311,6 +1334,7 @@ if __name__ == '__main__':
     run_param_unc = True
     run_param_avgs = True
     run_rollouts = True
+    n_rollout = 8
     data_dir_eval, _, _, _, _, _ = dataset_helper(dataset_shorthand_eval)
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
@@ -1387,7 +1411,7 @@ if __name__ == '__main__':
                     fig.savefig(filepath+'.png')
                     fig.savefig(filepath+'.svg')
             if run_forces:
-                force_fig = plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict)
+                force_fig = plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=False)
                 # Save figure in log directory
                 filepath = os.path.join(fig_dir, "Force_Errors")
                 filepath = filepath.replace(':', '--')
@@ -1399,7 +1423,7 @@ if __name__ == '__main__':
                 if dz.hparams['dataset_shorthand'] != 'Vortex-FEE':
                     plot_ranges['c'][1] = 20000.0
                 param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, plot_ranges)
-                f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=0.0)
+                f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=Q_eval, w=w_eval, alpha=alpha_eval, rho=rho_eval)
                 # Save figures in log directory
                 for soil_type in param_figs.keys():
                     fig = param_figs[soil_type]
@@ -1413,12 +1437,11 @@ if __name__ == '__main__':
                 f_v_rd_fig.savefig(filepath+'.svg')
         
         if run_rollouts:
-            n_seq = 3
             rnd_vis_gen = random.Random()
             # Could use dz.rnd_vis_gen here, but that might result in different sequences being visualized run to run if training differs
             # rnd_vis_gen.seed(dz.hparams.get("random_vis_state", 42))
             rnd_vis_gen.seed(0)
-            seqs = rnd_vis_gen.sample(range(len(preds['input'])), n_seq)
+            seqs = rnd_vis_gen.sample(range(len(preds['input'])), n_rollout)
             force_figs, fee_figs = generate_plots(dz, preds, seqs)
             # Save figures in log directory
             for seq in force_figs.keys():

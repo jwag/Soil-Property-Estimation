@@ -787,7 +787,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERegBounds['res_beta'] = [-allowed_res_beta_, allowed_res_beta_]
     # TODO: Consider adding tighter regularization of beta
     # FEERegBounds['beta'] = [torch.pi/4 - 0.5*FEERegBounds['phi'][1] - allowed_res_beta_, torch.pi/4 - 0.5*FEERegBounds['phi'][0] + allowed_res_beta_]
-    FEERegBounds['delta'] = [ 11*torch.pi/180, 22*torch.pi/180]
+    FEERegBounds['delta'] = [ 10*torch.pi/180, 35*torch.pi/180]
     # We do want to regularize d_res to stay small even though we don't want to clip it
     allowed_d_res_ = 0.5 # 10 cm total
     FEERegBounds['d_res'] = [-allowed_d_res_, allowed_d_res_]

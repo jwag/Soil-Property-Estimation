@@ -1521,6 +1521,9 @@ class CuttingForceLoss(nn.Module):
                 # Should be ok as we in this case we assume knowledge of d and want to not penalize the model for when the blade
                 # is not in the soil. Throw a warning just in case
                 warnings.warn('d is not an unknown parameter, but is being used for regularization.')
+            # For end2end regularization we want to invalidate the residual force regularization loss if d is less than a threshold,
+            # but only invalidate the FEE force if d is less than 0
+            d_un_truth = truth_un['metadata']['d']
             
             # Want d to be regularized to be within the specified range [None, .6ish]
             # However we want to invalidate the residual Force regularization loss if d is less than 0
@@ -1543,7 +1546,7 @@ class CuttingForceLoss(nn.Module):
                 if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
                 reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
-                reg_loss_sum += rl
+                # reg_loss_sum += rl # Disable delta_leq_phi as we set delta to .5 in sim... so this is violated for low rd for true values
 
             # Add the angsum regularization loss
             if len(set(self.angsum_keys)-set(self.unknown_FEE_params)) == len(self.angsum_keys):
@@ -1554,7 +1557,6 @@ class CuttingForceLoss(nn.Module):
             rl, v = reg_loss_fn.forward(out_n[param])
             if param in self.invalidate_mse_params:
                     valid = torch.logical_and(valid, v)
-            valid = torch.logical_and(valid, v)
             reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
             reg_loss_sum += rl
 
@@ -1577,8 +1579,13 @@ class CuttingForceLoss(nn.Module):
                 param = 'end2end'
                 reg_loss_fn =  self.FEE_losses[param+'_mae']
                 # Only apply regularization when d is valid, i.e. blade in soil
+                # However, for high RD the simulation is buggy and the blade barely penetrates the soil but the resulting
+                # forces are still very large. So we want to allow the end2end to compensate without penalty even though d is technically valid
+                # So compute another valid mask for when d is greater than a threshold
+                end2end_d_thresh = 0.05
+                d_end2end_valid = d_un_truth > end2end_d_thresh
                 # When blade isn't in the soil we don't want to penalize the model for the end2end force being large
-                rl = reg_loss_fn.forward_valid(out_n[param], d_valid)
+                rl = reg_loss_fn.forward_valid(out_n[param], d_end2end_valid)
                 reg_loss['FEE/reg/'+param] = rl/reg_loss_fn.weight
                 reg_loss_sum += rl
 
@@ -1661,13 +1668,15 @@ class CuttingForceLoss(nn.Module):
         F_loss_fn = self.FEE_losses['F_loss_mae']
         F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mae'] = F_loss_mae/F_loss_fn.weight
-        F_loss_mae_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], invalid)
+        # Only look at the end2end force when the FEE model is invalid
+        F_loss_mae_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key] - out_n['cuttingForce_FEE'], truth_n[loss_key], invalid)
         metrics['FEE/weighted_F_mae_invalid'] = F_loss_mae_invalid/F_loss_fn.weight
 
         F_loss_fn = self.FEE_losses['F_loss_mse']
         F_loss_mse = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mse'] = F_loss_mse/F_loss_fn.weight
-        F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], invalid)
+        # Only look at the end2end force when the FEE model is invalid
+        F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key] - out_n['cuttingForce_FEE'], truth_n[loss_key], invalid)
         metrics['FEE/weighted_F_mse_invalid'] = F_loss_mse_invalid/F_loss_fn.weight
         
         # Return loss and metrics separately. Loss is what should be used for backprop
