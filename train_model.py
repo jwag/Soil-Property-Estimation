@@ -34,7 +34,7 @@ import re
 f_x_max = 30000.0
 f_z_max = 20000.0
 f_mag_max = math.sqrt(f_x_max**2+f_z_max**2)
-latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\\rho$', "alpha": '$\\alpha$', "w": '$w$', "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
+latex_FEE_params = {"phi": '$\phi$', "gamma": '$\gamma$', "delta": '$\delta$', "beta": '$\\beta$', "rho": '$\\rho$', "alpha": '$\\alpha$', "w": '$w$', "d": '$d$', "c": '$c$', "c_a": '$c_a$', "Q": '$Q$', "s_q": '$s_q$',"vx": '$v_x$', "vz": '$v_z$', 'end2endx': '$F_{x}^r$', 'end2endz': '$F_{z}^r$'}
 # Function x**(1/2)
 def sqrt_forward(x):
     return x**(1/2)
@@ -427,7 +427,7 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
     
     return figs
 
-def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
+def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, s_q=0.5, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
@@ -480,6 +480,7 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
                 est_params[param_name] = est_stats[param_name]['mean'][i].item()
             # Now set Q and d to the fixed values
             est_params['Q'] = Q
+            est_params['s_q'] = s_q
             est_params['d'] = d
             est_params['w'] = w
             est_params['alpha'] = alpha
@@ -487,6 +488,7 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
             est_params['vx'] = vx
             est_params['vz'] = vz
             vx_params['Q'] = Q
+            vx_params['s_q'] = s_q
             vx_params['d'] = d
             vx_params['w'] = w
             vx_params['alpha'] = alpha
@@ -1231,6 +1233,7 @@ if __name__ == '__main__':
                     'fee_param_logvar_range_reg': 0.1,
                     'd_res_mse_reg': 0.1, # possibly revert to 0.05
                     'beta_res_mse_reg': 0.05, # comment in our out to disable these res reg terms
+                    'Q_res_mse_reg': 0.4,
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
@@ -1306,10 +1309,10 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta'],
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta','s_q'],
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
-        'residual_FEE_params': ['d', 'beta'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
+        'residual_FEE_params': ['d', 'beta', 's_q'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz', 'Q'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
         'notes' : [ "v0 - Debugging Training with New Dataset",
@@ -1329,16 +1332,24 @@ if __name__ == '__main__':
                     "v14 - v13 made delta substantially better and c a bit better, but made phi worse overall. Reverting weights to v9, but leaving delta_leq_phi disabled. Also Big change to invalidate in loss to only use end2end.",
                     "v15 - v14 did well on clay, but phi was bad for the others. Needs tuning, but for now trying changing end2end loss invalidation to d < 0.05. Hope this allows model to focus on lower rds when physics is working properly.",
                     "v16 - Starting back at v0 loss weights, but with changes to loss function (no delta_leq_phi, end2end loss invalidation for d<0.05, invalid loss for just end2end not full cuttingForce).",
-                    "v17 - This looks similar to v0 results now. Going to try and increase the end2end weight to see if we can get better delta and c without making phi worse.",]
+                    "v17 - This looks similar to v0 results now. Going to try and increase the end2end weight to see if we can get better delta and c without making phi worse.",
+                    "v18 - Debugging adding res params for alpha, Q, w, rho. (slight change to rho range normalization)",
+                    "v19 - Enabed Q res as an intial test.",
+                    "v20 - Turning off Q res to get a baseline. Should start the same as v18.0,"
+                    "v21 - Enabling Q res again but with added .05 mse reg loss.",
+                    "v22 - v21, didn't have much of an effect. Trying to increase Q res reg to 0.2.",
+                    "v23 - Instead of Q res use s_q.",
+                    "v24 - v23 had much better delta and somewhat beter phi, but worse c. Changing s_q normalization range, and enabling Q res again, but with doubling Q mse gain. Also enabling Q variance est.",
+                    "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7."]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
     task = ['train','eval']
-    task = ['eval']
+    # task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 17; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 17; d_eval = 0.2; Q_eval = 0.0; s_q_eval = 0.5; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
@@ -1443,7 +1454,7 @@ if __name__ == '__main__':
                 if dz.hparams['dataset_shorthand'] != 'Vortex-FEE':
                     plot_ranges['c'][1] = 20000.0
                 param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, plot_ranges)
-                f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=Q_eval, w=w_eval, alpha=alpha_eval, rho=rho_eval)
+                f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=Q_eval, s_q=s_q_eval, w=w_eval, alpha=alpha_eval, rho=rho_eval)
                 # Save figures in log directory
                 for soil_type in param_figs.keys():
                     fig = param_figs[soil_type]

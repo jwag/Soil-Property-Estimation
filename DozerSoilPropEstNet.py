@@ -779,13 +779,13 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: Resume Here and double check that it works with the normal dataset
                 FEE_params_std_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un).squeeze(dim=2)
                 # NOTE: this is still the std not the logvar. Keeping this way so we can add to the estimated std
-                FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, J_est_keys_unmod) # Double check this works....
+                FEE_params_std_null_metadata = self.unpack_fee_params(FEE_params_std_null, J_est_keys_unmod, is_logvar=True) # Double check this works....
                 # Now we need to convert the std back to logvars and then to normalized logvars
                 full_logvars_dict_un = copy.deepcopy(_unnorm_dict)
                 for key in J_est_keys_unmod:
                     full_logvars_dict_un['metadata'][key+'_logvar_nn'] = estimates_un['metadata'][key+'_logvar'].clone()
                     # NOTE: FEE_params_std_null_metadata uses param name, but contains std here
-                    param_std = FEE_params_std_null_metadata[key].abs()
+                    param_std = FEE_params_std_null_metadata[key+'_logvar'].abs()
                     # Clip the unc to be within the bounds
                     # param_logvar = torch.clamp(pow(param_std, 2).log(), min=self.FEE_bounds[key+'_logvar'][0], max=self.FEE_bounds[key+'_logvar'][1])
                     # param_std = torch.sqrt(param_logvar.exp())
@@ -796,11 +796,11 @@ class DozerSoilPropEstNet(nn.Module):
                     full_logvars_dict_un['metadata'][key+'_logvar'] = torch.maximum(param_logvar, estimates_un['metadata'][key+'_logvar'])
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = estimates_un['metadata'][key+'_logvar'] # DEBUGGING no nulll now
                     # full_logvars_dict_un['metadata'][key+'_logvar'] = param_logvar # Debugging no force unc
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
+                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key+'_logvar'].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                     # Overwrite the std of the estimated FEE params with the combined uncertainties to encourage reducing the null space unc. 
                     # estimates_un['metadata'][key+'_logvar'] = full_logvars_dict_un['metadata'][key+'_logvar']
                     # Add the std of the estimated FEE params to the std of the null FEE params then square and take the log to get the logvar
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
+                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key+'_logvar'].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                 full_logvars_dict_n = self.normalize(full_logvars_dict_un)
                 # Now add back into the estimates_n dict
                 for key in J_est_keys_unmod:
@@ -1268,8 +1268,8 @@ class MVGaussianNLLLoss(nn.Module):
             out = torch.clamp(out, max=self.loss_limit)
         if torch.isnan(out).any():
             print('Nan in MVGaussianNLLLoss')
-            warnings.warn('Nan in MVGaussianNLLLoss')
-            raise Exception('Nan in MVGaussianNLLLoss')
+            warnings.warn('!!!!!!!!!!!!!!!!!!!!!!Nan in MVGaussianNLLLoss!!!!!!!!!!!!!!!!!!!!!!')
+            # raise Exception('Nan in MVGaussianNLLLoss')
             # Remove the nan values
             out = out[~torch.isnan(out)] # Add back in once I figure out hwat is calling this
         if not no_mean:

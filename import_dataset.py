@@ -744,13 +744,19 @@ def build_FEELimits( metadata_FEE_param_names):
     FEEClipBounds['c_a'] = [0.0, None]
     alpha_deg_maxmin = 30 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     FEEClipBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    FEEClipBounds['alpha_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     rho_buffer_deg = 2
     FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - rho_buffer_deg)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
+    FEEClipBounds['rho_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEEClipBounds['w_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['Q'] = [0.0, None]
+    FEEClipBounds['Q_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
+    FEEClipBounds['s_q_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
+    FEEClipBounds['d_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     # beta_buffer_deg = 2
     # FEEClipBounds['beta'] = [(0.0+beta_buffer_deg)*torch.pi/180, (180- beta_buffer_deg)*torch.pi/180] # Technically beta could be 180 if the failure wedge is tall and skinny (i.e. failure point is touching blade as the surface)
@@ -769,7 +775,6 @@ def build_FEELimits( metadata_FEE_param_names):
     # angsum = delta + rho + phi + beta
     FEEClipBounds['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180] # Singularity at pi and 0
     # We are not clipping d_res because it is added to d in the network prior to clipping d
-    FEEClipBounds['d_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     # Max commanded velocity is 1 m/s, but system is a bit oscillatory sometimes resulting in higher velocities. 
     FEEClipBounds['vx'] = [-2, 2]
     FEEClipBounds['vz'] = [-2, 2] 
@@ -777,22 +782,40 @@ def build_FEELimits( metadata_FEE_param_names):
 
     FEERegBounds = copy.deepcopy(FEEClipBounds)
     # Override some of the bounds above to enable regularization to differ on some params than the clipping bounds
-    # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
-    # as there are some cases where our blade actually goes above ground level. 
-    FEERegBounds['d'][0] = None
-    FEERegBounds['c'][1] = 20e3 
     FEERegBounds['phi'] = [15*torch.pi/180, 55*torch.pi/180]
+    FEERegBounds['c'][1] = 20e3 
     # Allow for some deviation of beta from the phi derived value
     # allowed_res_beta_ = 0.1
     # FEERegBounds['res_beta'] = [-allowed_res_beta_, allowed_res_beta_]
     # TODO: Consider adding tighter regularization of beta
     # FEERegBounds['beta'] = [torch.pi/4 - 0.5*FEERegBounds['phi'][1] - allowed_res_beta_, torch.pi/4 - 0.5*FEERegBounds['phi'][0] + allowed_res_beta_]
+    FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
     FEERegBounds['delta'] = [ 10*torch.pi/180, 35*torch.pi/180]
+    # alpha_deg_maxmin = 15 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
+    # FEERegBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    allowed_res_alpha_ = 5*torch.pi/180 # allow the network to correct up to 5 degrees
+    FEERegBounds['alpha_res'] = [-allowed_res_alpha_, allowed_res_alpha_]
+    # Setting range to reasonable values given the slopes we can expect
+    # rho_deg_maxmin = alpha_deg_maxmin
+    # rho_deg_nominal = 80
+    # FEERegBounds['rho'] = [(rho_deg_nominal-rho_deg_maxmin)*torch.pi/180, (rho_deg_nominal+rho_deg_maxmin)*torch.pi/180]
+    allowed_res_rho_ = allowed_res_alpha_ # allow the network to correct up to 5 degrees
+    FEERegBounds['rho_res'] = [-allowed_res_rho_, allowed_res_rho_]
+    # Leave w reg bounds the same, but add res bounds
+    allowed_res_w_ = 0.1 # allow the network to correct up to 10 cm
+    FEERegBounds['w_res'] = [-allowed_res_w_, allowed_res_w_]
+    # FEERegBounds['Q'] = [0.0, 15e3] # Currently EM params set so that max Q is .3*3.164*14635.9=13892.4 N, but we want to allow for higher
+    allowed_res_Q_ = 5e3 # allow the network to correct up to 5 kN
+    FEERegBounds['Q_res'] = [allowed_res_Q_, allowed_res_Q_]
+    # FEERegBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
+    allowed_res_s_q_ = 0.2 # allow the network to correct up to 10%
+    FEERegBounds['s_q_res'] = [-allowed_res_s_q_, allowed_res_s_q_]
+    # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
+    # as there are some cases where our blade actually goes above ground level. 
+    FEERegBounds['d'][0] = None
     # We do want to regularize d_res to stay small even though we don't want to clip it
     allowed_d_res_ = 0.5 # 10 cm total
     FEERegBounds['d_res'] = [-allowed_d_res_, allowed_d_res_]
-    FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
-
 
     # Dict that hold reasonable ranges for the metadata fee_params. This is used for normalization of the params
     # prior to feeding to the integration network to help training stability. Many of these values are the same as the FEEClipBounds,
@@ -812,18 +835,32 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
     alpha_deg_maxmin = 10 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
+    allowed_res_alpha_ = 5*torch.pi/180 # allow the network to correct up to 5 degrees
+    FEERanges['alpha_res'] = [-allowed_res_alpha_, allowed_res_alpha_]
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     # rho_buffer_deg = 2
     # # rho is set to 10 deg for all of our tests based on alpha=0 (flat ground) and a fixed blade angle, but for sloped terrain it could be larger
     # FEERanges['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - alpha_deg_maxmin)*torch.pi/180]
-    # Changing range so that it will plot better. Regularization and clipping still allow larger values though
-    rho_deg_maxmin = 40
+    # Changing range so that it will plot better. Clipping still allow larger values though
+    rho_deg_maxmin = alpha_deg_maxmin
     rho_deg_nominal = 80
     FEERanges['rho'] = [(rho_deg_nominal-rho_deg_maxmin)*torch.pi/180, (rho_deg_nominal+rho_deg_maxmin)*torch.pi/180]
+    allowed_res_rho_ = allowed_res_alpha_ # allow the network to correct up to 5 degrees
+    FEERanges['rho_res'] = [-allowed_res_rho_, allowed_res_rho_]
     FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    allowed_res_w_ = 0.1 # allow the network to correct up to 10 cm
+    FEERanges['w_res'] = [-allowed_res_w_, allowed_res_w_]
     FEERanges['Q'] = [0.0, 15e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
-    FEERanges['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
+    allowed_res_Q_ = 5e3 # allow the network to correct up to 5 kN
+    FEERanges['Q_res'] = [-allowed_res_Q_, allowed_res_Q_]
+    nominal_s_q = 0.5
+    s_q_maxmin = 0.3 # Allow for beter scaling of the in the plots
+    FEERanges['s_q'] = [nominal_s_q-s_q_maxmin, nominal_s_q+s_q_maxmin] # surcharge contribution factor. nominally will be 0.5
+    allowed_res_s_q_ = 0.2 # allow the network to correct up to 10%
+    FEERanges['s_q_res'] = [-allowed_res_s_q_, allowed_res_s_q_]
     FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
+    allowed_d_res_ = 0.05 # 10 cm
+    FEERanges['d_res'] = [-allowed_d_res_, allowed_d_res_]
     # The 2 degree buffer is arbitrary
     # beta_buffer_deg = 2
     # Not fed to the integration network, but these values will affect the regularization weighting.
@@ -839,8 +876,6 @@ def build_FEELimits( metadata_FEE_param_names):
     angsum_buffer_deg = 2
     # angsum = delta + rho + phi + beta
     FEERanges['angsum'] = [(0.0+angsum_buffer_deg)*torch.pi/180, (180- angsum_buffer_deg)*torch.pi/180]# No idea what range should be here, but singularity at pi and 0
-    allowed_d_res_ = 0.05 # 10 cm
-    FEERanges['d_res'] = [-allowed_d_res_, allowed_d_res_]
     FEERanges['vx'] = [0, 1] # Max commanded velocity is 1 m/s
     FEERanges['vz'] = [-1, 1] # Not sure what this should be exactly
     FEERanges['delta_leq_phi'] = FEERanges['delta'] # phi - delta >= 0 # shouldn't really be used now, but would be cleaner if we did
