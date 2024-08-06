@@ -1234,6 +1234,8 @@ if __name__ == '__main__':
                     'd_res_mse_reg': 0.1, # possibly revert to 0.05
                     'beta_res_mse_reg': 0.05, # comment in our out to disable these res reg terms
                     'Q_res_mse_reg': 0.4,
+                    'alpha_res_mse_reg': 0.05,
+                    'rho_res_mse_reg': 0.05,
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
                     'dN_gamma_beta_mae_reg': 0.2,
                     'N_c_mae_reg': 0.1, # Not Used
@@ -1309,10 +1311,10 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta','s_q'],
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho'],
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
-        'residual_FEE_params': ['d', 'beta', 's_q'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz', 'Q'], # not trying w or s_q
+        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
         'notes' : [ "v0 - Debugging Training with New Dataset",
@@ -1340,7 +1342,9 @@ if __name__ == '__main__':
                     "v22 - v21, didn't have much of an effect. Trying to increase Q res reg to 0.2.",
                     "v23 - Instead of Q res use s_q.",
                     "v24 - v23 had much better delta and somewhat beter phi, but worse c. Changing s_q normalization range, and enabling Q res again, but with doubling Q mse gain. Also enabling Q variance est.",
-                    "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7."]
+                    "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7.",
+                    "v26 - Turning off s_q and adding alpha, rho res with .1 mse reg and variance est.",
+                    "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
