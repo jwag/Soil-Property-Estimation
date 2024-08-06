@@ -612,6 +612,36 @@ def compute_moments(sample, fst_moment, snd_moment, cnt):
     cnt += n
     return fst_moment, snd_moment, cnt
 
+def compute_range(sample, range):
+    # Converting to float64 to ensure precision
+    samp = sample.to(torch.float64)
+    shp = samp.shape
+    # Static FEE params are 1D
+    if len(shp) == 1:
+        reduce_dims = [0]
+        feat_shp = [2,1]
+    # Dynamic FEE params are 2D
+    elif len(shp) == 2:
+        reduce_dims = [0, 1]
+        feat_shp = [2,1]
+    # Regular Input features, not image
+    elif len(shp) == 3:
+        reduce_dims = [0, 1]
+        feat_shp = [2,shp[2]]
+    # Else depth image. Normalize over all pixels
+    elif len(shp) == 4:
+        reduce_dims = [0, 1, 2, 3]
+        feat_shp = [2,1]
+    else:
+        raise ValueError("Invalid shape shape {}".format(shp))
+    if range is None:
+        range = torch.zeros(feat_shp, dtype=torch.float64)
+    min_ = torch.amin(samp, dim=reduce_dims)
+    max_ = torch.amax(samp, dim=reduce_dims)
+    range[0] = torch.min(range[0], min_)
+    range[1] = torch.max(range[1], max_)
+    return range
+
 def compute_std_mean_from_moments(fst_moment, snd_moment, cnt):
     correction = cnt / (cnt - 1)
     mean = fst_moment
@@ -624,11 +654,12 @@ def compute_std_mean_from_moments(fst_moment, snd_moment, cnt):
 
 # For some reason these two functions compute slightly different means and stds when the features get large
 # It is very minor though. I think it has to do with their internal floating point representations
-def batch_std_mean(loader, metadata_FEE_param_names):
+def batch_std_mean_rng(loader, metadata_FEE_param_names):
     
     cnt = {}
     fst_moment = {}
     snd_moment = {}
+    range = {}
 
     for sample in loader:
         keys = list(sample.keys())
@@ -637,20 +668,25 @@ def batch_std_mean(loader, metadata_FEE_param_names):
             if key not in fst_moment:
                 fst_moment[key] = None
                 snd_moment[key] = None
+                range[key] = None
                 cnt[key] = 0
             if key == 'metadata':
                 for mkey in metadata_FEE_param_names:
                     if fst_moment[key] == None:
                         fst_moment[key] = {}
                         snd_moment[key] = {}
+                        range[key] = {}
                         cnt[key] = {}
                     if mkey not in fst_moment[key]:
                         fst_moment[key][mkey] = None
                         snd_moment[key][mkey] = None
+                        range[key][mkey] = None
                         cnt[key][mkey] = 0
                     fst_moment[key][mkey], snd_moment[key][mkey], cnt[key][mkey] = compute_moments(sample[key][mkey], fst_moment[key][mkey], snd_moment[key][mkey], cnt[key][mkey])
+                    range[key][mkey] = compute_range(sample[key][mkey], range[key][mkey])
             else:
                 fst_moment[key], snd_moment[key], cnt[key] = compute_moments(sample[key], fst_moment[key], snd_moment[key], cnt[key])
+                range[key] = compute_range(sample[key], range[key])
 
     mean = {}
     std = {}
@@ -662,6 +698,7 @@ def batch_std_mean(loader, metadata_FEE_param_names):
                 std['metadata'] = {}
             for mkey in metadata_FEE_param_names:
                 std[key][mkey], mean[key][mkey] = compute_std_mean_from_moments(fst_moment[key][mkey], snd_moment[key][mkey], cnt[key][mkey])
+                range[key][mkey] = range[key][mkey].to(torch.float32)
                 # Possibly override the mean and std for parameters that we don't have measurements of in the dataset
                 # e.g. beta. SHould use limits from FEERanges probably
                 if mkey == 'beta':
@@ -671,7 +708,7 @@ def batch_std_mean(loader, metadata_FEE_param_names):
                     continue
         else:
             std[key], mean[key] = compute_std_mean_from_moments(fst_moment[key], snd_moment[key], cnt[key])
-    return std, mean
+    return std, mean, range
 
 def ceildiv(a, b):
     return -(a // -b)
@@ -1021,7 +1058,7 @@ class TransformMetadata(object):
         Compute soil tool angle from blade angle
     """
 
-    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True):
+    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[]):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
@@ -1037,6 +1074,8 @@ class TransformMetadata(object):
         self.s_q_default = np.array(s_q_default, dtype=self.dtype)
         # If the data is from the EM dataset then we need to handle the metadata differently
         self.EM_data = EM_data
+        # Keep list of extra em metadata keys that we want to include in the metadata
+        self.extra_EM_metadata_keys = extra_EM_metadata_keys
         # If the data is from the old position dataset then we need to handle the metadata differently
         self.old_pos = old_pos
 
@@ -1108,6 +1147,14 @@ class TransformMetadata(object):
         metadata['w'] = w
         metadata['Q'] = Q
         metadata['d'] = d
+        for key in self.extra_EM_metadata_keys:
+            metadata[key] = np.array(em_metadata[key], dtype=self.dtype)
+            # Replace any nAn values with the default value
+            # These should all be variances at this point so we can select a default value that indicates no variance available
+            # i.e. the variance is 0.0 or -1.0. We will use -1.0 as the default value to avoid confusion with low variance ests.
+            metadata[key][np.isnan(metadata[key])] = -1.0
+            # Replace any inf values with the default value
+            metadata[key][np.isinf(metadata[key])] = -1.0
 
         # Metadata params that are partially derived from the time series data
         metadata['s_q'] = np.array(metadata['surcharge_contribution_factor'], dtype=self.dtype)
@@ -1136,8 +1183,8 @@ class TransformMetadata(object):
 class TransformMetadataWithVariances(TransformMetadata):
     """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
 
-    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True):
-        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos)
+    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[]):
+        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos, extra_EM_metadata_keys=extra_EM_metadata_keys)
         self.metadata_std = metadata_std
         self.metadata_logvar = {}
         for key in metadata_std.keys():
@@ -1437,11 +1484,14 @@ class MakePositionAbsolute(object):
             del sample['metadata']['starting_position']
         return sample
 class DozerSoilDataset(Dataset):
-    def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None, pred_len=10, EM_data=False):
+    def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None, pred_len=10, EM_data=False, extra_EM_metadata_keys=[]):
         # TODO: Consider moving dataset to tensor and put of GPU to speed up training
         self.EM_data = EM_data
         if self.EM_data:
-            self.dataset = self.chunk_em_data(dataset, sample_len, pred_len)
+            # List of keys we want to process for the EM data
+            # will have to change if EM estimates other parameters
+            em_metadata_keys = ['d', 'rho', 'alpha', 'w', 'Q'] + extra_EM_metadata_keys
+            self.dataset = self.chunk_em_data(dataset, sample_len, pred_len, em_keys=em_metadata_keys)
         else:
             self.dataset = self.chunk_data(dataset, sample_len, pred_len)
         self.metadata_transform = metadata_transform
@@ -1533,8 +1583,7 @@ class DozerSoilDataset(Dataset):
     # sweeps of the blade over a short distance/period of time. Sweeps are variable length and may be 
     # shorter than the pred_len. They can be longer as well, but in that case some data in the sweep will
     # be discarded. The start_step can be used to determine the extent of the sweep
-    def chunk_em_data(self, data, sample_len, pred_len):
-        em_keys = ['d', 'rho', 'alpha', 'w', 'Q'] # List of keys we want to process for the EM data
+    def chunk_em_data(self, data, sample_len, pred_len, em_keys):
         data_keys = list(data[0].keys())
         data_keys.remove('metadata')
         data_keys.remove('em_metadata')
@@ -1587,7 +1636,9 @@ class DozerSoilDataset(Dataset):
     def expand_em_metadata(self, sweep_param, pred_len, n_steps):
         if sweep_param.shape == ():
             # Also use np.broadcast_to to save data
-            sweep_param = np.repeat(sweep_param, pred_len)
+            # sweep_param = np.repeat(sweep_param, pred_len)
+            # Leave the scalar as a scalar. The network can handle this case and it is more efficient
+            pass
             # sweep_param = np.broadcast_to(sweep_param, pred_len)
         else:
             n_sweep_param = sweep_param.shape[0]
@@ -1613,7 +1664,7 @@ if __name__ == '__main__':
     train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data)//4)
     # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data))
     std, mean = std_mean(train_dataloader)
-    std_b, mean_b = batch_std_mean(train_dataloader_batch)
+    std_b, mean_b, rng_b = batch_std_mean_rng(train_dataloader_batch)
     print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position']))))
     data_transform_n = transforms.Compose([TransformDozerSoil(),
                                         NormalizeDozerSoil(mean, std)])

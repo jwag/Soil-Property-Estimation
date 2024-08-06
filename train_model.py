@@ -12,7 +12,7 @@ import pandas as pd
 import numpy as np
 import copy
 from sklearn.linear_model import LinearRegression
-from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logvar_to_std,  batch_std_mean, build_FEELimits, \
+from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logvar_to_std,  batch_std_mean_rng, build_FEELimits, \
                                         build_FEE_Metadata_std, build_end2end_norms, build_force_covar_ranges, build_same_norm_keys_dict, \
                                         get_metadata_FEE_param_names, \
                                         DozerSoilDataset, \
@@ -403,7 +403,7 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
             # est_pl_handles.append(est_pl)
             # We don't have an actual ground truth beta for end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
-                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$')
+                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$', alpha=.5)
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
             fontsize = 10
@@ -950,19 +950,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
             torch.cuda.manual_seed_all(seed)
     
     def _build_datasets(self, train, val, test, full_data, n_vis_seq):
-        train_data = DozerSoilDataset(train, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        train_data = DozerSoilDataset(train, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         n_train_vis_seq = min(n_vis_seq, len(train))
         train_vis = train[self.rnd_vis_seq_gen.sample(range(len(train)), n_train_vis_seq)]
-        train_vis_data = DozerSoilDataset(train_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
-        val_data = DozerSoilDataset(val, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        train_vis_data = DozerSoilDataset(train_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        val_data = DozerSoilDataset(val, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         n_val_vis_seq = min(n_vis_seq, len(test))
         test_vis = test[self.rnd_vis_seq_gen.sample(range(len(test)), n_val_vis_seq)]
-        test_vis_data = DozerSoilDataset(test_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
-        test_data = DozerSoilDataset(test, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        test_vis_data = DozerSoilDataset(test_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        test_data = DozerSoilDataset(test, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         n_test_vis_seq = min(n_vis_seq, len(val))
         val_vis = val[self.rnd_vis_seq_gen.sample(range(len(val)), n_test_vis_seq)]
-        val_vis_data = DozerSoilDataset(val_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
-        full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False))
+        val_vis_data = DozerSoilDataset(val_vis, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data):
@@ -970,20 +970,29 @@ class DozerSoilPropEstModel(pl.LightningModule):
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True))
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         posRel = MakePositionRelative(self.hparams.get("old_pos", True))
         data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel]) 
-        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=self.hparams.get("EM_data", False))
+        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
-        std, mean = batch_std_mean(train_dataloader, metadata_FEE_param_names)
+        params_to_compute_stats = metadata_FEE_param_names.copy()
+
+        ranges = FEERanges
+        # For extr integration network parameters use data to compute normalization
+        extra_int_net_FEE_params = self.hparams.get("extra_int_net_FEE_params", [])
+        if extra_int_net_FEE_params != []:
+            params_to_compute_stats += extra_int_net_FEE_params
+        std, mean, range = batch_std_mean_rng(train_dataloader, params_to_compute_stats)
+        for param in extra_int_net_FEE_params:
+            ranges[param] = range['metadata'][param]
+
         # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
         # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
-        ranges = FEERanges
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True))
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params)
             force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
@@ -1105,6 +1114,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
+                        extra_int_net_FEE_params=self.hparams.get("extra_int_net_FEE_params", []),
                         residual_FEE_params=self.hparams['residual_FEE_params'], unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
@@ -1312,6 +1322,7 @@ if __name__ == '__main__':
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
         'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho'],
+        'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
         'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
@@ -1344,7 +1355,8 @@ if __name__ == '__main__':
                     "v24 - v23 had much better delta and somewhat beter phi, but worse c. Changing s_q normalization range, and enabling Q res again, but with doubling Q mse gain. Also enabling Q variance est.",
                     "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7.",
                     "v26 - Turning off s_q and adding alpha, rho res with .1 mse reg and variance est.",
-                    "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",]
+                    "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",
+                    "v28 - Trying adding var_alpha_t, var_alpha_perp_t, var_d_t, var_d_perp_t to the extra_int_net_FEE_params. Want to see if network is more discerning where it changes geom params.",]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']

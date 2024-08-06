@@ -489,7 +489,7 @@ class DozerSoilPropEstNet(nn.Module):
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, pred_len, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
-                 residual_FEE_params=['d','beta'], unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
+                 extra_int_net_FEE_params=[], residual_FEE_params=['d','beta'], unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
                  NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True,
                  add_uncertainty=False, add_end2end_uncertainty=False, beta_from_phi=False):
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
@@ -529,6 +529,8 @@ class DozerSoilPropEstNet(nn.Module):
             assert param in unknown_FEE_params, 'Cannot have residual_FEE_params that are not in unknown_FEE_params'
         assert not (self.add_end2end_uncertainty and not self.add_end2end), 'Cannot add end2end uncertainty without adding end2end forces'
         assert not (not self.physics_infused and self.add_end2end), 'Cannot add end2end forces without physics infused model'
+        for param in extra_int_net_FEE_params:
+            assert param not in metadata_FEE_param_names, 'Cannot have extra_int_net_FEE_params in metadata_FEE_param_names'
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
@@ -545,6 +547,8 @@ class DozerSoilPropEstNet(nn.Module):
         self.metadata_FEE_param_names.sort() # ensures that the order of the params is the same every time (already should be sorted though)
         self.unknown_FEE_params = unknown_FEE_params
         self.unknown_FEE_params.sort() # ensures that the order of the unknown params is the same every time
+        self.extra_int_net_FEE_params = extra_int_net_FEE_params
+        self.extra_int_net_FEE_params.sort()
         self.residual_FEE_params = residual_FEE_params
         self.residual_FEE_params.sort() # ensures that the order of the residual params is the same every time
         # Inludes fee params that are being estimated independentlt, i.e. the network actually produces a value for this parameter
@@ -569,9 +573,11 @@ class DozerSoilPropEstNet(nn.Module):
             _, known_FEE_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params)
             # Take the end index for the last known param as the size of the compressed tensor. Should be same as _.shape[1]
             n_known_fee = known_FEE_pack_inds[-1][1]  # Note that we don't have beta in our known params
+            n_extra_int_net_fee = len(self.extra_int_net_FEE_params)
         else:
             n_known_fee = 0
             self.n_independent_unknown_fee = 0
+            n_extra_int_net_fee = 0
 
         n_known_fee_uncertainty = 0
         if self.add_uncertainty:
@@ -617,7 +623,7 @@ class DozerSoilPropEstNet(nn.Module):
         
         # This is the integration network
         self.fc = nn.Sequential(
-            nn.Linear(d_model * max_len + n_known_fee + n_known_fee_uncertainty, dim_feedforward),
+            nn.Linear(d_model * max_len + n_known_fee + n_known_fee_uncertainty + n_extra_int_net_fee, dim_feedforward),
             act_layer(),
             # nn.Dropout(dropout*(1.0 - freeze)),
             norm_layer(dim_feedforward, eps=1e-5),
@@ -644,7 +650,7 @@ class DozerSoilPropEstNet(nn.Module):
         if self.physics_infused:
             # Concatenate the known FEE metadata params to the output of the transformer
             # TODO: Determine if we need a clone here
-            known_param_subset,_ = self.pack_fee_params(input['metadata'], self.known_FEE_params)
+            known_param_subset,_ = self.pack_fee_params(input['metadata'], self.known_FEE_params + self.extra_int_net_FEE_params)
             # Also concatenate the known FEE metadata params uncertainties to the output of the transformer
             if self.add_uncertainty:
                 known_param_subset_logvars, _ = self.pack_fee_params(input['metadata'], self.known_FEE_params_logvars, is_logvar=True)
