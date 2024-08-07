@@ -1058,7 +1058,7 @@ class TransformMetadata(object):
         Compute soil tool angle from blade angle
     """
 
-    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[]):
+    def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[], apply_extra_em_transform=True):
         self.correct_friction_angles = correct_friction_angles
         # List that determines the order of the FEE parameters in the metadata field 'FEE_params'
         self.metadata_FEE_param_names = metadata_FEE_param_names
@@ -1076,6 +1076,8 @@ class TransformMetadata(object):
         self.EM_data = EM_data
         # Keep list of extra em metadata keys that we want to include in the metadata
         self.extra_EM_metadata_keys = extra_EM_metadata_keys
+        # Force the extra EM metadata to be transformed
+        self.apply_extra_em_transform = apply_extra_em_transform
         # If the data is from the old position dataset then we need to handle the metadata differently
         self.old_pos = old_pos
 
@@ -1148,13 +1150,23 @@ class TransformMetadata(object):
         metadata['Q'] = Q
         metadata['d'] = d
         for key in self.extra_EM_metadata_keys:
-            metadata[key] = np.array(em_metadata[key], dtype=self.dtype)
-            # Replace any nAn values with the default value
+            if self.apply_extra_em_transform:
+                # We will convert the variance values to std dev values (Note the key name does not change though for simplicity)
+                val = np.sqrt(em_metadata[key])
+            else:
+                val = em_metadata[key]
+            # We want to replace any nAn values with the default value, but want to do this after we have taken the square rooth for variance values
             # These should all be variances at this point so we can select a default value that indicates no variance available
             # i.e. the variance is 0.0 or -1.0. We will use -1.0 as the default value to avoid confusion with low variance ests.
-            metadata[key][np.isnan(metadata[key])] = -1.0
+            invalid_mask = np.isnan(val)
             # Replace any inf values with the default value
-            metadata[key][np.isinf(metadata[key])] = -1.0
+            invalid_mask = np.logical_or(invalid_mask, np.isinf(val))
+            if val.shape == ():
+                if invalid_mask:
+                    val = -1.0
+            else:
+                val[invalid_mask] = -1.0
+            metadata[key] = np.array(val, dtype=self.dtype)
 
         # Metadata params that are partially derived from the time series data
         metadata['s_q'] = np.array(metadata['surcharge_contribution_factor'], dtype=self.dtype)
@@ -1183,8 +1195,8 @@ class TransformMetadata(object):
 class TransformMetadataWithVariances(TransformMetadata):
     """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
 
-    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[]):
-        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos, extra_EM_metadata_keys=extra_EM_metadata_keys)
+    def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[], apply_extra_em_transform=True):
+        super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos, extra_EM_metadata_keys=extra_EM_metadata_keys, apply_extra_em_transform=apply_extra_em_transform)
         self.metadata_std = metadata_std
         self.metadata_logvar = {}
         for key in metadata_std.keys():

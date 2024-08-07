@@ -403,7 +403,7 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
             # est_pl_handles.append(est_pl)
             # We don't have an actual ground truth beta for end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
-                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$', alpha=.5)
+                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$', alpha=0.7)
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
             fontsize = 10
@@ -970,7 +970,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
         # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []), apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
         removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         posRel = MakePositionRelative(self.hparams.get("old_pos", True))
@@ -992,7 +992,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
         if self.hparams.get("add_uncertainty", False):
             FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params)
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
             force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
             ranges = {**ranges, **force_covar_ranges}
         # Add in the end2end parameter normalizations if we are using them
@@ -1321,8 +1321,9 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho'],
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma'],
         'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
+        'apply_extra_em_transform': False, # Currently will take a square root of the extra_int_net_FEE_params
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
         'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
@@ -1356,7 +1357,9 @@ if __name__ == '__main__':
                     "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7.",
                     "v26 - Turning off s_q and adding alpha, rho res with .1 mse reg and variance est.",
                     "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",
-                    "v28 - Trying adding var_alpha_t, var_alpha_perp_t, var_d_t, var_d_perp_t to the extra_int_net_FEE_params. Want to see if network is more discerning where it changes geom params.",]
+                    "v28 - Trying adding var_alpha_t, var_alpha_perp_t, var_d_t, var_d_perp_t to the extra_int_net_FEE_params. Want to see if network is more discerning where it changes geom params.",
+                    "v29 - Trying now by using std instead of var for the extra_int_net_FEE_params to see if scaling has an effect.",
+                    "v30 - v29 was a bit worse, but that might just be initialization differences. Now trying to see if we can get rid of gamma. (interrupted trial, at 5 epoch, but still looks good. may need to add unc est.)", ]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
