@@ -427,7 +427,7 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
     
     return figs
 
-def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, s_q=0.5, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
+def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, s_q=None, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
     colors = ['b', 'g', 'r', 'c', 'm', 'y', 'k'] # Used for denoting soil type
@@ -477,7 +477,10 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
                 vx_params[param_name] = vx_stats[param_name]['mean'][i].item()
                 est_params[param_name] = vx_stats[param_name]['mean'][i].item()
             for param_name in est_param_names:
-                est_params[param_name] = est_stats[param_name]['mean'][i].item()
+                # Don't overwrite the s_q value for vortex here as we are not going to be tracking s_q as a soil property
+                # Override it later if it is estimated as a fixed parameter and provided via s_q arg
+                if param_name != 's_q':
+                    est_params[param_name] = est_stats[param_name]['mean'][i].item()
             # Now set Q and d to the fixed values
             est_params['Q'] = Q
             est_params['s_q'] = s_q
@@ -487,8 +490,10 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
             est_params['rho'] = rho
             est_params['vx'] = vx
             est_params['vz'] = vz
+            # Only override geometric params
             vx_params['Q'] = Q
-            vx_params['s_q'] = s_q
+            # Don't override the s_q value for vortex as it is derived from the metadata
+            # vx_params['s_q'] = s_q
             vx_params['d'] = d
             vx_params['w'] = w
             vx_params['alpha'] = alpha
@@ -553,6 +558,11 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
     axs[0].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
     axs[1].set_ylabel('$\left|\hat{F}_z^\mathrm{FEE}\\right|$ (% of max)', fontsize=fontsize)
     axs[1].set_yscale('function', functions=(sqrt_forward, sqrt_inverse))
+    # Don't add to plot title because it will only apply to the est params
+    # if s_q is not None:
+    #     s_q_str = '$s_q$='+'{:.2f}'.format(s_q)
+    # else:
+    #     s_q_str = '$s_q$=default'
     fig.suptitle('$F^\mathrm{FEE}$ & $\hat{F}^\mathrm{FEE}$ vs. $I_d$ for $d$='+'{:0.2f}m & '.format(d) + ', ' + latex_FEE_params['alpha']+'={:0.1f}'.format(alpha*180/np.pi) + '$\degree$, ' +latex_FEE_params['rho']+'={:0.2f}'.format(rho*180/np.pi) + '$\degree$, ' +'w='+'{:0.2f}m'.format(w) + ', ' +'$Q$='+'{:0.1f}N'.format(Q), fontsize=fontsize+6)
     axs[0].tick_params(axis='both', which='major', labelsize=fontsize)
     axs[1].tick_params(axis='both', which='major', labelsize=fontsize)
@@ -1114,7 +1124,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
                         metadata_FEE_param_names=metadata_FEE_param_names, unknown_FEE_params=self.hparams['unknown_FEE_params'],
-                        extra_int_net_FEE_params=self.hparams.get("extra_int_net_FEE_params", []),
+                        fixed_learnable_FEE_params=self.hparams.get("fixed_learnable_FEE_params", []), extra_int_net_FEE_params=self.hparams.get("extra_int_net_FEE_params", []),
                         residual_FEE_params=self.hparams['residual_FEE_params'], unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
@@ -1244,6 +1254,7 @@ if __name__ == '__main__':
                     'd_res_mse_reg': 0.1, # possibly revert to 0.05
                     'beta_res_mse_reg': 0.05, # comment in our out to disable these res reg terms
                     'Q_res_mse_reg': 0.4,
+                    's_q_res_mse_reg': 0.1,
                     'alpha_res_mse_reg': 0.05,
                     'rho_res_mse_reg': 0.05,
                     'N_gamma_beta_mae_reg': 1.0, # Not Used
@@ -1321,12 +1332,13 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma'],
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma', 's_q'],
+        'fixed_learnable_FEE_params': ['s_q'], # These are the parameters that are fixed and learnable
         'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
         'apply_extra_em_transform': False, # Currently will take a square root of the extra_int_net_FEE_params
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
-        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters
-        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz'], # not trying w or s_q
+        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho', 's_q'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters # test with and without s_q
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta','vz', 'gamma'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
         'notes' : [ "v0 - Debugging Training with New Dataset",
@@ -1359,16 +1371,18 @@ if __name__ == '__main__':
                     "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",
                     "v28 - Trying adding var_alpha_t, var_alpha_perp_t, var_d_t, var_d_perp_t to the extra_int_net_FEE_params. Want to see if network is more discerning where it changes geom params.",
                     "v29 - Trying now by using std instead of var for the extra_int_net_FEE_params to see if scaling has an effect.",
-                    "v30 - v29 was a bit worse, but that might just be initialization differences. Now trying to see if we can get rid of gamma. (interrupted trial, at 5 epoch, but still looks good. may need to add unc est.)", ]
+                    "v30 - v29 was a bit worse, but that might just be initialization differences. Now trying to see if we can get rid of gamma. (interrupted trial, at 5 epoch, but still looks good. may need to add unc est.)",
+                    "v31 - Testing with s_q as a fixed learnable param (to better handle learning on real platform) and residual to allow for some surcharge compensation.",
+                    "v32 - Adding gamma unc. Changed s_q range for plotting, but will increase clipping reg gain effectively. increased reg bounds from 0-.6 to 0-1."]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
     task = ['train','eval']
-    # task = ['eval']
+    task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 17; d_eval = 0.2; Q_eval = 0.0; s_q_eval = 0.5; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 31; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
@@ -1473,6 +1487,12 @@ if __name__ == '__main__':
                 if dz.hparams['dataset_shorthand'] != 'Vortex-FEE':
                     plot_ranges['c'][1] = 20000.0
                 param_figs = plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, plot_ranges)
+                # Override the s_q value if we have learned it
+                if 's_q' in dz.hparams['fixed_learnable_FEE_params']:
+                    s_q_eval = dz.model.get_fixed_learnable_FEE_param('s_q')
+                    print("!!!!!!!!!!!!!!!!Learned Fixed Param s_q_eval: {:.2f} !!!!!!!!!!!!!!!!!!!!!!".format(s_q_eval))
+                else:
+                    s_q_eval = None
                 f_v_rd_fig = plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=d_eval, Q=Q_eval, s_q=s_q_eval, w=w_eval, alpha=alpha_eval, rho=rho_eval)
                 # Save figures in log directory
                 for soil_type in param_figs.keys():

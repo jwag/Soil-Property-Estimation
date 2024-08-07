@@ -844,7 +844,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERegBounds['Q'] = [0.0, 15e3] # Currently EM params set so that max Q is .3*3.164*14635.9=13892.4 N, but we want to allow for higher
     allowed_res_Q_ = 5e3 # allow the network to correct up to 5 kN
     FEERegBounds['Q_res'] = [allowed_res_Q_, allowed_res_Q_]
-    # FEERegBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
+    FEERegBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
     allowed_res_s_q_ = 0.2 # allow the network to correct up to 10%
     FEERegBounds['s_q_res'] = [-allowed_res_s_q_, allowed_res_s_q_]
     # The model already zeros the force output when d is negative so we don't want to regularize d when it is negative
@@ -891,7 +891,8 @@ def build_FEELimits( metadata_FEE_param_names):
     allowed_res_Q_ = 5e3 # allow the network to correct up to 5 kN
     FEERanges['Q_res'] = [-allowed_res_Q_, allowed_res_Q_]
     nominal_s_q = 0.5
-    s_q_maxmin = 0.3 # Allow for beter scaling of the in the plots
+    # # TODO: add in after plotting
+    s_q_maxmin = 0.2 # Allow for beter scaling of the in the plots
     FEERanges['s_q'] = [nominal_s_q-s_q_maxmin, nominal_s_q+s_q_maxmin] # surcharge contribution factor. nominally will be 0.5
     allowed_res_s_q_ = 0.2 # allow the network to correct up to 10%
     FEERanges['s_q_res'] = [-allowed_res_s_q_, allowed_res_s_q_]

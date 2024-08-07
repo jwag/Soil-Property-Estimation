@@ -488,7 +488,7 @@ class DozerSoilPropEstNet(nn.Module):
     # TODO: Add model configuration parameters
     def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, pred_len, d_model, n_heads, num_layers, dim_feedforward,
                  dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
-                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'],
+                 physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'], fixed_learnable_FEE_params=[],
                  extra_int_net_FEE_params=[], residual_FEE_params=['d','beta'], unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
                  NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True,
                  add_uncertainty=False, add_end2end_uncertainty=False, beta_from_phi=False):
@@ -527,6 +527,8 @@ class DozerSoilPropEstNet(nn.Module):
             assert 'beta' in unknown_FEE_params, 'If beta is being estimated from phi, it must be in unknown_FEE_params'
         for param in residual_FEE_params:
             assert param in unknown_FEE_params, 'Cannot have residual_FEE_params that are not in unknown_FEE_params'
+        for param in fixed_learnable_FEE_params:
+            assert param in metadata_FEE_param_names, 'Cannot have fixed_learnable_FEE_params that are not in metadata_FEE_param_names'
         assert not (self.add_end2end_uncertainty and not self.add_end2end), 'Cannot add end2end uncertainty without adding end2end forces'
         assert not (not self.physics_infused and self.add_end2end), 'Cannot add end2end forces without physics infused model'
         for param in extra_int_net_FEE_params:
@@ -536,7 +538,9 @@ class DozerSoilPropEstNet(nn.Module):
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
         # Get feat dim from sample loader
         self.example_input = next(iter(sample_dataloader))
-        self.feat_dim = self.pack_input(self.example_input).shape[2]
+        inp = self.pack_input(self.example_input)
+        self.device = inp.device
+        self.feat_dim = inp.shape[2]
         self.pred_len = pred_len
 
         max_len = math.ceil(sample_len/t_reduction)
@@ -547,6 +551,8 @@ class DozerSoilPropEstNet(nn.Module):
         self.metadata_FEE_param_names.sort() # ensures that the order of the params is the same every time (already should be sorted though)
         self.unknown_FEE_params = unknown_FEE_params
         self.unknown_FEE_params.sort() # ensures that the order of the unknown params is the same every time
+        self.fixed_learnable_FEE_params = fixed_learnable_FEE_params
+        self.fixed_learnable_FEE_params.sort() # ensures that the order of the fixed learnable params is the same every time
         self.extra_int_net_FEE_params = extra_int_net_FEE_params
         self.extra_int_net_FEE_params.sort()
         self.residual_FEE_params = residual_FEE_params
@@ -558,10 +564,19 @@ class DozerSoilPropEstNet(nn.Module):
         self.independent_unknown_FEE_params = self.unknown_FEE_params.copy()
         if self.beta_from_phi and 'beta' not in self.residual_FEE_params:
             self.independent_unknown_FEE_params.remove('beta')
+        self.fixed_learnable_FEE_params_values_n = torch.nn.ParameterDict()
+        for param in self.fixed_learnable_FEE_params:
+            if param not in self.residual_FEE_params:
+                # Remove fixed learnable params from the independent unknown params list as they are not estimated by the network
+                # and are instead fixed values that are learned during training.
+                self.independent_unknown_FEE_params.remove(param)
+            # Add the normalized fixed learnable params to the model as learnable parameters and organize into dictionary
+            self.fixed_learnable_FEE_params_values_n[param] = torch.nn.Parameter(torch.tensor([0.0], dtype=torch.float32, device=self.device), requires_grad=True)
         self.independent_unknown_FEE_params.sort() # ensures that the order of the independent unknown params is the same every time
         # This set logic for computing known_FEE_params is a bit convoluted, but it ensures that the known params includes
         # all of the params that are not in the unknown params unless they are in the residual params.
-        self.known_FEE_params = list((set(self.metadata_FEE_param_names) - (set(self.unknown_FEE_params)-set(self.residual_FEE_params))))
+        # The fixed_learnable_FEE_params are not included either as we don't want to bias the network assuming that they are known
+        self.known_FEE_params = list((set(self.metadata_FEE_param_names) - (set(self.unknown_FEE_params)-set(self.residual_FEE_params)) - set(self.fixed_learnable_FEE_params)))
         # However, if beta is estimated from phi then we don't want to provide it to the network as a known param regardless of if it is residual or not
         if self.beta_from_phi and 'beta' in self.known_FEE_params:
             self.known_FEE_params.remove('beta')
@@ -716,6 +731,12 @@ class DozerSoilPropEstNet(nn.Module):
                     est_params_n = torch.clone(out)
                     estimates_n['metadata'].update(self.unpack_fee_params(est_params_n, self.independent_unknown_FEE_params))
 
+            # Add in the fixed learnable FEE params here, prior to un-normalizing to make learning them easier
+            # TODO: See if we can do the un-normalization on the lower dim representaiton and then expand it
+            for key in self.fixed_learnable_FEE_params:
+                if inp_device != self.fixed_learnable_FEE_params_values_n[key].device:
+                    self.fixed_learnable_FEE_params_values_n[key] = self.fixed_learnable_FEE_params_values_n[key].to(inp_device)
+                estimates_n['metadata'][key] = self.fixed_learnable_FEE_params_values_n[key].repeat(batch_sz)
             # Instead of making this dict might just be able to call this function directly
             # self.inverse_normalize.apply_inverse_normalization(est_params_n, 'metadata*FEE_params', FEE_params_partial=self.FEE_params_partial)
             estimates_un = self.inverse_normalize(estimates_n)
@@ -729,6 +750,8 @@ class DozerSoilPropEstNet(nn.Module):
             combined_fee_params = self.combine_known_and_est_FEE_params(fee_inp_dict_un['metadata'], estimates_un['metadata'], beta_from_phi=self.beta_from_phi)
             
             # Add full FEE params computed from the residuals to the combined FEE params that are output from the network
+            # This is necessary because the residuals are added to the base params in the combine_known_and_est_FEE_params function after
+            # being un-normalized. Therefore the normalized values for the full parameters e.g. d for d_res, are not included in the estimates_n dict yet
             full_fee_keys = self.residual_FEE_params.copy()
             # Additionally include beta if we are estimating it from phi
             if self.beta_from_phi and 'beta' not in full_fee_keys:
@@ -749,7 +772,8 @@ class DozerSoilPropEstNet(nn.Module):
 
                 # Now formulate the Jacobian vector taking care to ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
                 J_keys = self.metadata_FEE_param_names.copy()
-                # Remove s_q as we don't currently estimate it or take its derivative
+                # Remove s_q as we don't currently have it in the Jacobian math because it wasn't used previously.
+                # TODO: Consider adding s_q to the jacobian math to enable use of s_q_logvars. Right now can use Q_logvars instead and it should be fine.
                 J_keys.remove('s_q')
                 J = torch.stack([J_dict[key] for key in J_keys], dim=2) # This will ensure the ordering of the keys is the same as the ordering of the params in the FEE_params_vars
                 # TODO: Consider detatching J here so that FEE param estimates don't get affected by the goal of estimating uncertainties...
@@ -917,6 +941,15 @@ class DozerSoilPropEstNet(nn.Module):
     
         return f_dict_n
     
+    def get_fixed_learnable_FEE_param(self, key):
+        assert key in self.fixed_learnable_FEE_params, 'Key {} is not a fixed learnable FEE param'.format(key)
+        # Un-normalize the fixed learnable param before returning it
+        param_n = self.fixed_learnable_FEE_params_values_n[key].clone()
+        device = param_n.device
+        param_norm_dict = {'metadata': {'normalized': torch.ones(1, dtype=torch.bool, device=device), key: param_n}}
+        param_un_dict = self.inverse_normalize(param_norm_dict)
+        return param_un_dict['metadata'][key].cpu().detach().item()
+    
     # Will return a dictionary with all FEE params where residuals are added to the estimated params
     # and beta is computed from phi if beta_from_phi is True
     def combine_known_and_est_FEE_params(self, known_fee_params_dict, est_FEE_params_dict, beta_from_phi=False):
@@ -932,7 +965,13 @@ class DozerSoilPropEstNet(nn.Module):
         for key in params:
             if key in self.residual_FEE_params:
                 est_res_params = est_FEE_params_dict[key+'_res'].clone()
-                base_params = known_fee_params_dict[key].clone()
+                # Use the estimated params as the base params if they are available
+                # This should only occur if the param is a fixed learnable param
+                if key in est_FEE_params_dict.keys():
+                    assert key in self.fixed_learnable_FEE_params, 'Residual param {} should not be in estimated FEE params'.format(key)
+                    base_params = est_FEE_params_dict[key].clone()
+                else:
+                    base_params = known_fee_params_dict[key].clone()
                 if est_res_params.shape != base_params.shape:
                     # Assumption is that base_params is size (batch_sz,pred_len), where as base_params is only (batch_sz)
                     # so we need to unsqueeze it to add them together
@@ -1080,7 +1119,9 @@ class DozerSoilPropEstNet(nn.Module):
         for i, name in enumerate(param_names_copy):
             if is_logvar:
                 name = name + '_logvar'
-            elif name in self.residual_FEE_params:
+            # Note that even if a param is also in the fixed learnable FEE params, we only ever want to unpack the residual
+            # because the fixed learnable params are not estimated by the network outputs and are instead independent
+            elif name in self.residual_FEE_params: 
                 name = name + '_res'
             params_dict[name] = packed_params[:, i]
         return params_dict
