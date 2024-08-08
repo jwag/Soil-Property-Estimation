@@ -1373,7 +1373,9 @@ if __name__ == '__main__':
                     "v29 - Trying now by using std instead of var for the extra_int_net_FEE_params to see if scaling has an effect.",
                     "v30 - v29 was a bit worse, but that might just be initialization differences. Now trying to see if we can get rid of gamma. (interrupted trial, at 5 epoch, but still looks good. may need to add unc est.)",
                     "v31 - Testing with s_q as a fixed learnable param (to better handle learning on real platform) and residual to allow for some surcharge compensation.",
-                    "v32 - Adding gamma unc. Changed s_q range for plotting, but will increase clipping reg gain effectively. increased reg bounds from 0-.6 to 0-1."]
+                    "v32 - Adding gamma unc. Changed s_q range for plotting, but will increase clipping reg gain effectively. increased reg bounds from 0-.6 to 0-1.",
+                    "v33 - Debugging constant gamma variance estimation. Setting rtol in jacobian inverse to 1e-15 from 1e-2. Essentially reducing the size of the approximate nullspace.",
+                    "v34 - Determined this is Jacobian related and related to rtol. Doing more debugging with scale_only for null parameters.",]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
@@ -1382,7 +1384,7 @@ if __name__ == '__main__':
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 31; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 34; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
@@ -1394,9 +1396,9 @@ if __name__ == '__main__':
     # Angsum is derived from the other params so it is the only param that will cause the FEE to produce invalid forces even after clipping.
     # But we now can clip angsum in the non network FEE function in the same way as is done in the network FEE function so we won't invalidate
     force_invalidation_params = []
-    run_forces = True # speeds up eval if we don't care about the force graphs
-    run_param_unc = True
-    run_param_avgs = True
+    run_forces = False # speeds up eval if we don't care about the force graphs
+    run_param_unc = False
+    run_param_avgs = False
     run_rollouts = True
     n_rollout = 8
     data_dir_eval, _, _, _, _, _ = dataset_helper(dataset_shorthand_eval)
