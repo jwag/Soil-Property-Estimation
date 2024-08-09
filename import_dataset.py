@@ -1285,21 +1285,12 @@ class NormalizeDozerSoil(object):
         keys = list(sample.keys())
         for key in keys:
             if key == 'metadata':
-                # Possibly add in if statement to see if we are even attempting to normalize fEE params
-                if [self.can_normalize(mkey) for mkey in sample[key].keys()].count(True) == 0:
+                metadata = self.normalize_metadata(sample[key], scale_only=scale_only)
+                if metadata is not None:
+                    norm_sample[key] = metadata
+                else:
                     # No FEE params to normalize. Skip normalizing the metadata
                     continue
-                elif 'metadata_processed' not in sample[key]:
-                    raise Exception("Metadata has not been processed yet")
-                for metadata_key in sample[key].keys():
-                    # Now normalize the FEE_params 
-                    if self.FEE_metadata_norm_method == 'range' and metadata_key in self.ranges.keys():
-                        norm_sample[key][metadata_key] = self.apply_range_normalization(sample[key][metadata_key], self.ranges[metadata_key], scale_only=scale_only)
-                    elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean.keys():
-                        norm_sample[key][metadata_key] = self.apply_gaussian_normalization(sample[key][metadata_key], self.mean[key][metadata_key], self.std[key][metadata_key], scale_only=scale_only)
-                    else:
-                        # Don't normalize this key
-                        norm_sample[key][metadata_key] = sample[key][metadata_key]
             elif key in self.gauss_keys: # Default to gaussian normalization for non-metadata keys
                 norm_sample[key] = self.apply_gaussian_normalization(sample[key], self.mean[key], self.std[key], scale_only=scale_only)
             elif key in self.rng_keys: # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
@@ -1362,6 +1353,25 @@ class NormalizeDozerSoil(object):
         if key not in self.gauss_keys:
             raise Exception("Invalid key")
         return self.apply_gaussian_normalization(samp, self.mean[key], self.std[key], scale=scale, scale_only=scale_only)
+    
+    def normalize_metadata(self, metadata, scale_only=False):
+        norm_metadata = {}
+        # Possibly add in if statement to see if we are even attempting to normalize fEE params
+        if [self.can_normalize(mkey) for mkey in metadata.keys()].count(True) == 0:
+            # No FEE params to normalize. Skip normalizing the metadata
+            return None
+        elif 'metadata_processed' not in metadata:
+            raise Exception("Metadata has not been processed yet")
+        for metadata_key in metadata.keys():
+            # Now normalize the FEE_params 
+            if self.FEE_metadata_norm_method == 'range' and metadata_key in self.ranges.keys():
+                norm_metadata[metadata_key] = self.apply_range_normalization(metadata[metadata_key], self.ranges[metadata_key], scale_only=scale_only)
+            elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean.keys():
+                norm_metadata[metadata_key] = self.apply_gaussian_normalization(metadata[metadata_key], self.mean[key][metadata_key], self.std[key][metadata_key], scale_only=scale_only)
+            else:
+                # Don't normalize this key
+                norm_metadata[metadata_key] = metadata[metadata_key]
+        return norm_metadata
 
 class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
@@ -1393,15 +1403,7 @@ class InverseNormalize(object):
         #     keys.remove('metadata')
         for key in keys:
             if key == 'metadata':
-                for metadata_key in sample[key].keys():
-                    # Now Inverse normalize the FEE_params
-                    if self.FEE_metadata_norm_method == 'range' and metadata_key in self.ranges.keys():
-                        inv_sample[key][metadata_key] = self.apply_inverse_range_normalization(sample[key][metadata_key], self.ranges[metadata_key], scale_only=scale_only)
-                    elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean.keys():
-                        inv_sample[key][metadata_key] = self.apply_inverse_gaussian_normalization(sample[key][metadata_key], self.mean[key][metadata_key], self.std[key][metadata_key], scale_only=scale_only)
-                    else:
-                        # Don't inverse normalize this key
-                        inv_sample[key][metadata_key] = sample[key][metadata_key]
+                inv_sample[key] = self.inverse_normalize_metadata(sample[key], scale_only=scale_only)
             elif key in self.gauss_keys: # Default to gaussian normalization for non-metadata keys
                 inv_sample[key] = self.apply_inverse_gaussian_normalization(sample[key], self.mean[key], self.std[key], scale_only=scale_only)
             elif key in self.rng_keys: # For all non-FEE parameters that are in the ranges dict, e.g. N_gamma_beta
@@ -1458,6 +1460,19 @@ class InverseNormalize(object):
         else:
             inv_samp = ((samp +1)*(Vrange[1] - Vrange[0])/2) + Vrange[0]
         return inv_samp
+    
+    def inverse_normalize_metadata(self, metadata, scale_only=False):
+        inv_metadata = {}
+        for metadata_key in metadata.keys():
+            # Now Inverse normalize the FEE_params
+            if self.FEE_metadata_norm_method == 'range' and metadata_key in self.ranges.keys():
+                inv_metadata[metadata_key] = self.apply_inverse_range_normalization(metadata[metadata_key], self.ranges[metadata_key], scale_only=scale_only)
+            elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean.keys():
+                inv_metadata[metadata_key] = self.apply_inverse_gaussian_normalization(metadata[metadata_key], self.mean[key][metadata_key], self.std[key][metadata_key], scale_only=scale_only)
+            else:
+                # Don't inverse normalize this key
+                inv_metadata[metadata_key] = metadata[metadata_key]
+        return inv_metadata
 
 class RemoveEMMetadata(object):
     """
