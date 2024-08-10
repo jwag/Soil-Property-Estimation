@@ -1379,7 +1379,7 @@ if __name__ == '__main__':
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
-    task = ['train','eval']
+    # task = ['train','eval']
     task = ['eval']
 
     # Config for loading a checkpoint. overrides hparams if not training.
@@ -1396,9 +1396,9 @@ if __name__ == '__main__':
     # Angsum is derived from the other params so it is the only param that will cause the FEE to produce invalid forces even after clipping.
     # But we now can clip angsum in the non network FEE function in the same way as is done in the network FEE function so we won't invalidate
     force_invalidation_params = []
-    run_forces = False # speeds up eval if we don't care about the force graphs
-    run_param_unc = False
-    run_param_avgs = False
+    run_forces = True # speeds up eval if we don't care about the force graphs
+    run_param_unc = True
+    run_param_avgs = True
     run_rollouts = True
     n_rollout = 8
     data_dir_eval, _, _, _, _, _ = dataset_helper(dataset_shorthand_eval)
