@@ -780,107 +780,65 @@ class DozerSoilPropEstNet(nn.Module):
                 # TODO: Consider detatching J here so that FEE param estimates don't get affected by the goal of estimating uncertainties...
                 J = J.detach()
 
-                # Only apply nullspace uncertainty estimation to the FEE params that are estimated and have logvars
-                J_est_keys = list(set(self.unknown_FEE_params_logvars.copy()).intersection(set(self.unknown_FEE_params.copy())))
+                # Only apply nullspace uncertainty estimation to the FEE params that are estimated independently, have logvars, and are not residual
+                J_est_keys = list(set(self.unknown_FEE_params_logvars.copy()).intersection(set(self.independent_unknown_FEE_params.copy())).difference(set(self.residual_FEE_params.copy())))
                 if 'beta' in J_est_keys:
                     # remove beta from J_est_keys as we have other constraints on beta (arg min N_gamma_beta via min |dN_gamma_beta|)
                     J_est_keys.remove('beta')
                 n_null_est = len(J_est_keys)
                 J_est_keys.sort()
                 J_est_keys_unmod = J_est_keys.copy() # Useful for combining with estimated FEE params logvars
-                # Do we scale by the parameters or the logvars for the parameters?
-                J_dict_fx = {key: J_dict[key][:,0] for key in J_est_keys}
-                J_dict_fz = {key: J_dict[key][:,1] for key in J_est_keys}
-                J_dict_fx_scaled = self.inverse_normalize.inverse_normalize_metadata(J_dict_fx, scale_only=True)
-                J_dict_fz_scaled = self.inverse_normalize.inverse_normalize_metadata(J_dict_fz, scale_only=True)
-                # Recombine the scaled Jacobians
-                J_dict_scaled = {key: torch.stack((J_dict_fx_scaled[key], J_dict_fz_scaled[key]), dim=1) for key in J_est_keys}
-                J_est_scaled = torch.stack([J_dict_scaled[key] for key in J_est_keys], dim=2)
-                J_est_scaled = J_est_scaled.reshape(batch_sz, self.pred_len*self.dim_out, n_null_est)
                 J_est = torch.stack([J_dict[key] for key in J_est_keys], dim=2)
                 J_est = J_est.reshape(batch_sz, self.pred_len*self.dim_out, n_null_est)
 
-                # TODO: All of this should be the same for each run. Move into init
+                # TODO: Creating this null_logvar_un should be done in init as it shouldn't change
                 # Also, think about if this is what we wnat to use for null_std or if we want something else
-                null_std_dict_n = copy.deepcopy(_norm_dict)
-                null_logvar_dict_n = copy.deepcopy(_norm_dict)
+                null_logvar_dict_n = {}
+                # Select the logvar at the top of the range for each param. In normalized space this is 1.0
                 null_scale = 1.0 # TODO: Should be a parmaeter of the network that can change after training
-                null_std_n = null_scale*torch.ones(n_null_est,1, device=inp_device)
                 for key in J_est_keys:
                     # Give the normalized std a value of 1.0 to back out the scaled std
-                    null_std_dict_n['metadata'][key] = null_scale*torch.ones(1, device=inp_device)
-                    null_logvar_dict_n['metadata'][key+'_logvar'] = null_scale*torch.ones(1, device=inp_device)
-                null_std_dict_un = self.inverse_normalize(null_std_dict_n, scale_only=True)
-                null_logvar_dict_un_old = self.inverse_normalize(null_logvar_dict_n, scale_only=False)
-                null_std_un = torch.stack([ null_std_dict_un['metadata'][key].abs() for key in J_est_keys])
-                null_std_un_old = torch.sqrt(torch.stack([ null_logvar_dict_un_old['metadata'][key+'_logvar'] for key in J_est_keys]).exp())
-                null_var_un_old = torch.stack([ null_logvar_dict_un_old['metadata'][key+'_logvar'] for key in J_est_keys]).exp()
+                    null_logvar_dict_n[key+'_logvar'] = null_scale*torch.ones(1, device=inp_device)
+                null_logvar_dict_un = self.inverse_normalize.inverse_normalize_metadata(null_logvar_dict_n, scale_only=False)
+                null_var_un = torch.stack([ null_logvar_dict_un[key+'_logvar'] for key in J_est_keys]).exp()
 
                 rtol = 0.05 # TODO: Should be a parameter of the network that can change after training
                 atol = None
-                atol_scaled = 30000.0 * 0.2
+                atol_scaled = 30000.0 * 0.05 # doesn't really have much of an effect
                 batch_eye = torch.eye(n_null_est,device=inp_device).repeat((batch_sz,1,1))
                 # Nullspace projection Math: https://robotics.stackexchange.com/questions/23600/redundancy-and-null-space-projection
                 # The use of linalg.lstsq is supposedly more stable than the inverse method i.e. J_est.pinv(rcond=rcond)@J_est
                 # But it doesn't support use of rtol on GPU so we will use the inverse method for now
-                # FEE_params_std_null = (batch_eye - torch.linalg.lstsq(J_est, J_est, rcond=rcond).solution)@null_std_un
-                # TODO: Resume Here and double check that it works with the normal dataset
-                # batch_eye_64 = batch_eye.double()
-                # J_est_64 = J_est.double()
-                # null_std_un_64 = null_std_un.double()
-                # FEE_params_std_null_64 = ((batch_eye_64 - torch.linalg.pinv(J_est_64)@J_est_64)@null_std_un_64).squeeze(dim=2)
-                # The individual projection is necessarily smaller
-                # FEE_params_std_null = (torch.diagonal(batch_eye - torch.linalg.pinv(J_est, atol=atol_scaled, rtol=rtol)@J_est, dim1=1, dim2=2)*null_std_un.T).abs()
-                # FEE_params_std_null = (((batch_eye - torch.linalg.pinv(J_est, atol=atol_scaled, rtol=rtol)@J_est)@torch.diag(null_std_un[:,0])).abs()).sum(dim=2)
-                FEE_params_var_null = torch.diagonal(((batch_eye - torch.linalg.pinv(J_est, atol=atol_scaled, rtol=rtol)@J_est)@torch.diag(null_var_un_old[:,0])).abs(),dim1=1,dim2=2)
-                # FEE_params_std_null_scaled = (torch.diagonal(batch_eye - torch.linalg.pinv(J_est_scaled, atol=atol_scaled, rtol=rtol)@J_est_scaled, dim1=1, dim2=2)*null_std_n.T).abs()
-                FEE_params_std_null_scaled_n = (((batch_eye - torch.linalg.pinv(J_est_scaled, atol=atol_scaled, rtol=rtol)@J_est_scaled)@torch.diag(null_std_n[:,0])).abs()).sum(dim=2)
-                FEE_params_std_null_scaled_n_metadata = self.unpack_fee_params(FEE_params_std_null_scaled_n, J_est_keys_unmod, is_logvar=False)
-                # Get back in the unnormalized space
-                FEE_params_std_null_scaled_un_metadata = self.inverse_normalize.inverse_normalize_metadata(FEE_params_std_null_scaled_n_metadata, scale_only=True)
-                # Change to logvar keyword for now.
-                FEE_params_std_null_scaled_metadata = {}
-                for key in J_est_keys_unmod:
-                    FEE_params_std_null_scaled_metadata[key+'_logvar'] = FEE_params_std_null_scaled_un_metadata[key].abs()
-                #TODO: Try version of this where we use the a scaled version of J_est and set the rtol wrt that..
-                # FEE_params_std_null = (((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_std_un_old).squeeze(dim=2)).abs()
-                # NOTE: this is still the std not the logvar. Keeping this way so we can add to the estimated std
-                FEE_params_var_null_metadata = self.unpack_fee_params(FEE_params_var_null, J_est_keys_unmod, is_logvar=True) # Double check this works....
-                # FEE_params_std_null_scaled_metadata = self.unpack_fee_params(FEE_params_std_null_scaled, J_est_keys_unmod, is_logvar=True) # TODO: Decide on logvar vs std
-                # Now we need to convert the std back to logvars and then to normalized logvars
+                # The diag() is used to turn the variance into a diagonal covariance matrix
+                # The diagonal() is used to extract the diagonal of the projected covariance matrix
+                # Comment in and out the below lines to switch between methods
+                FEE_params_var_null = torch.diagonal(((batch_eye - torch.linalg.pinv(J_est, atol=atol_scaled, rtol=rtol)@J_est)@torch.diag(null_var_un[:,0])).abs(),dim1=1,dim2=2)
+                # alternative method for projecting the covariance as a vector. This is what was done before ish with different scaling
+                # Below seems worse than the above method
+                # FEE_params_var_null = ((batch_eye - torch.linalg.pinv(J_est, atol=atol, rtol=rtol)@J_est)@null_var_un).abs().squeeze(dim=2)
+                # NOTE: this is still the var not the logvar. Keeping this way to avoid accidentially unpacking into residual
+                FEE_params_var_null_metadata = self.unpack_fee_params(FEE_params_var_null, J_est_keys_unmod, is_logvar=True)
+                # Now we need to convert the var back to logvars and then to normalized logvars
                 full_logvars_dict_un = copy.deepcopy(_unnorm_dict)
                 for key in J_est_keys_unmod:
                     full_logvars_dict_un['metadata'][key+'_logvar_nn'] = estimates_un['metadata'][key+'_logvar'].clone()
-                    # NOTE: FEE_params_std_null_metadata uses param name, but contains std here
-                    # param_std = FEE_params_std_null_metadata[key+'_logvar'].abs()
+                    # NOTE: FEE_params_var_null_metadata uses logvar name, but contains var here
                     param_var = FEE_params_var_null_metadata[key+'_logvar'].abs() # Shouldn't need abs here as it is above
-                    # param_std = FEE_params_std_null_scaled_metadata[key+'_logvar']
                     # Clip the unc to be within the bounds
                     # param_logvar = torch.clamp(pow(param_std, 2).log(), min=self.FEE_bounds[key+'_logvar'][0], max=self.FEE_bounds[key+'_logvar'][1])
                     # param_std = torch.sqrt(param_logvar.exp())
                     # Disabling clipping for now
-                    # param_logvar = pow(param_std, 2).log()
+                    # Convert to logvar
                     param_logvar = param_var.log()
                     full_logvars_dict_un['metadata'][key+'_logvar_null'] = param_logvar
                     # Take the maximum of the null std and force propogation std. Idea is that the null std is the minimum std for estimatabiilty
                     full_logvars_dict_un['metadata'][key+'_logvar'] = torch.maximum(param_logvar, estimates_un['metadata'][key+'_logvar'])
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = estimates_un['metadata'][key+'_logvar'] # DEBUGGING no nulll now
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = param_logvar # Debugging no force unc
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key+'_logvar'].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
-                    # Overwrite the std of the estimated FEE params with the combined uncertainties to encourage reducing the null space unc. 
-                    # estimates_un['metadata'][key+'_logvar'] = full_logvars_dict_un['metadata'][key+'_logvar']
-                    # Add the std of the estimated FEE params to the std of the null FEE params then square and take the log to get the logvar
-                    # full_logvars_dict_un['metadata'][key+'_logvar'] = pow(FEE_params_std_null_metadata[key+'_logvar'].abs() + torch.sqrt(estimates_un['metadata'][key+'_logvar'].exp()), 2).log()
                 full_logvars_dict_n = self.normalize(full_logvars_dict_un)
-                # TODO: Resume here trying to figure out if gamma std null is always bigger than gamma std nn
                 # Now add back into the estimates_n dict
                 for key in J_est_keys_unmod:
                     estimates_n['metadata'][key+'_logvar'] = full_logvars_dict_n['metadata'][key+'_logvar']
                     estimates_n['metadata'][key+'_logvar_nn'] = full_logvars_dict_n['metadata'][key+'_logvar_nn']
                     estimates_n['metadata'][key+'_logvar_null'] = full_logvars_dict_n['metadata'][key+'_logvar_null']
-                # FEE_params_std_null = FEE_params_std_null.permute(0,2,1).repeat(1,self.pred_len*self.dim_out,1)
-                # FEE_params_vars_null = pow(FEE_params_std_null, 2)
-                # FEE_params_vars_null = FEE_params_vars_null.repeat((self.pred_len,1))
                     
                 # Combine the known and unknown FEE params logvars
                 combined_fee_params_logvars = self.combine_known_and_est_FEE_logvars(fee_inp_dict_un['metadata'], estimates_un['metadata'])
