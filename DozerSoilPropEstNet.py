@@ -790,6 +790,8 @@ class DozerSoilPropEstNet(nn.Module):
                 J_est_keys_unmod = J_est_keys.copy() # Useful for combining with estimated FEE params logvars
                 J_est = torch.stack([J_dict[key] for key in J_est_keys], dim=2)
                 J_est = J_est.reshape(batch_sz, self.pred_len*self.dim_out, n_null_est)
+                # TODO: Consider detatching J_est here
+                J_est = J_est.detach()
 
                 # TODO: Creating this null_logvar_un should be done in init as it shouldn't change
                 # Also, think about if this is what we wnat to use for null_std or if we want something else
