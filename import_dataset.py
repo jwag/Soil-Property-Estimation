@@ -828,6 +828,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERegBounds['beta'] = [torch.pi/4 - 0.5*FEERegBounds['phi'][1] - allowed_res_beta_, torch.pi/4 - 0.5*FEERegBounds['phi'][0] + allowed_res_beta_]
     FEERegBounds['gamma'] = [10e3, 22e3] # mathalino but lower minimum because vortex uses even smaller values
     FEERegBounds['delta'] = [ 10*torch.pi/180, 35*torch.pi/180]
+    FEERegBounds['c_a'] = [0.0, 10e3] # making the same as 50% of max c for now
     # alpha_deg_maxmin = 15 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     # FEERegBounds['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     allowed_res_alpha_ = 5*torch.pi/180 # allow the network to correct up to 5 degrees
@@ -869,7 +870,7 @@ def build_FEELimits( metadata_FEE_param_names):
     # FEERanges['c'] = [0.0, 5e3] # Debugging
     FEERanges['gamma'] = [10e3, 22e3] # https://mathalino.com/reviewer/geotechnical-engineering/unit-weights-and-densities-soil, lower limit lowered because vortex uses even smaller values
     FEERanges['delta'] = [ 11*torch.pi/180, 35*torch.pi/180] #https://www.finesoftware.eu/help/geo5/en/table-of-ultimate-friction-factors-for-dissimilar-materials-01/
-    FEERanges['c_a'] = FEERanges['c'].copy() # making the same as c for now 
+    FEERanges['c_a'] = [0.0, 10e3] # making the same as 50% of max c for now
     alpha_deg_maxmin = 10 # Slope randomization is .1 rad= +-5.7 deg, but terrain randomization also means we can have higher slopes
     FEERanges['alpha'] = [-alpha_deg_maxmin*torch.pi/180, alpha_deg_maxmin*torch.pi/180]
     allowed_res_alpha_ = 5*torch.pi/180 # allow the network to correct up to 5 degrees

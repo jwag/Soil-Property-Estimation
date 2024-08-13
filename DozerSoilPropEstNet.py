@@ -638,6 +638,7 @@ class DozerSoilPropEstNet(nn.Module):
         norm_layer = _get_norm_layer(norm)
         
         # This is the integration network
+        # TODO: Remove n_known_fee_uncertainty inputs as they are fixed
         self.fc = nn.Sequential(
             nn.Linear(d_model * max_len + n_known_fee + n_known_fee_uncertainty + n_extra_int_net_fee, dim_feedforward),
             act_layer(),
@@ -1656,7 +1657,10 @@ class CuttingForceLoss(nn.Module):
             d_valid_frac = torch.mean(d_valid.float())
             metrics['FEE/d_valid_frac'] = d_valid_frac
 
-            # Add the FEE contributions to the covariance matrix regularization loss
+            # Add the FEE contributions to the covariance matrix regularization loss.
+            # This was an old idea to make the contributions to uncertianty the same, from each of the parameters,
+            # but this neglects the fact that parameters have a varying influence on the force based on the
+            # point in the parameter space we are in.
             if self.add_uncertainty:
                 param = 'Sigma_F_fee_contrib'
                 reg_loss_fn =  self.FEE_losses[param+'_mae']
@@ -1717,15 +1721,15 @@ class CuttingForceLoss(nn.Module):
         F_loss_fn = self.FEE_losses['F_loss_mae']
         F_loss_mae = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mae'] = F_loss_mae/F_loss_fn.weight
-        # Only look at the end2end force when the FEE model is invalid
-        F_loss_mae_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key] - out_n['cuttingForce_FEE'], truth_n[loss_key], invalid)
+        # Look only at the end2end force when the FEE model is invalid
+        F_loss_mae_invalid = F_loss_fn.forward_valid_subtraction(out_n['end2end'], truth_n[loss_key], invalid)
         metrics['FEE/weighted_F_mae_invalid'] = F_loss_mae_invalid/F_loss_fn.weight
 
         F_loss_fn = self.FEE_losses['F_loss_mse']
         F_loss_mse = F_loss_fn.forward_valid_subtraction(out_n[loss_key], truth_n[loss_key], valid_fee)
         metrics['FEE/weighted_F_mse'] = F_loss_mse/F_loss_fn.weight
-        # Only look at the end2end force when the FEE model is invalid
-        F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n[loss_key] - out_n['cuttingForce_FEE'], truth_n[loss_key], invalid)
+        # Look only at the end2end force when the FEE model is invalid
+        F_loss_mse_invalid = F_loss_fn.forward_valid_subtraction(out_n['end2end'], truth_n[loss_key], invalid)
         metrics['FEE/weighted_F_mse_invalid'] = F_loss_mse_invalid/F_loss_fn.weight
         
         # Return loss and metrics separately. Loss is what should be used for backprop
