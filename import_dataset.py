@@ -891,7 +891,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['Q'] = [0.0, 15e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
     allowed_res_Q_ = 5e3 # allow the network to correct up to 5 kN
     FEERanges['Q_res'] = [-allowed_res_Q_, allowed_res_Q_]
-    nominal_s_q = 0.5
+    nominal_s_q = 1.0
     # # TODO: add in after plotting
     s_q_maxmin = 0.2 # Allow for beter scaling of the in the plots
     FEERanges['s_q'] = [nominal_s_q-s_q_maxmin, nominal_s_q+s_q_maxmin] # surcharge contribution factor. nominally will be 0.5
@@ -1171,7 +1171,11 @@ class TransformMetadata(object):
             metadata[key] = np.array(val, dtype=self.dtype)
 
         # Metadata params that are partially derived from the time series data
-        metadata['s_q'] = np.array(metadata['surcharge_contribution_factor'], dtype=self.dtype)
+        # metadata['s_q'] = np.array(metadata['surcharge_contribution_factor'], dtype=self.dtype)
+        # Overwrite the metadata value with s_q = 1.0 since we are representing the entire force with the FEE not just the heightmap portion.
+        # i.e. Vortex uses the FEE plus the DEM forces to compute the total force. They set s_q to .5, but since we aren't using a DEM portion
+        # to predict forces then we need the FEE to predict the entire force. This is a bit of a hack, but it should work for now.
+        metadata['s_q'] = np.array(1.0, dtype=self.dtype)
         soil_surface_height = metadata['cut_depth_offset']
         # TODO: Move all FEE calcs into single file that can be referenced across all places in the code
         metadata['beta'] = (np.pi/4 - 0.5*metadata['phi']).astype(self.dtype)#https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure

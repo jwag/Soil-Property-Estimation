@@ -483,7 +483,8 @@ def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0
                     est_params[param_name] = est_stats[param_name]['mean'][i].item()
             # Now set Q and d to the fixed values
             est_params['Q'] = Q
-            est_params['s_q'] = s_q
+            if s_q is not None:
+                est_params['s_q'] = s_q
             est_params['d'] = d
             est_params['w'] = w
             est_params['alpha'] = alpha
@@ -1263,7 +1264,7 @@ if __name__ == '__main__':
                     # 'end2end_mae_reg': 0.1, # used for nll loss
                     'end2end_mae_reg': 0.1, # used for mae loss or mae-nll loss
                     'end2endxz_mae_reg': [1.0, 0.2],
-                    'F_mag_mae_loss': 1.0,
+                    'F_mag_mae_loss': 1.2,
                     'Fxz_mae_loss': [1.0, 0.5],
                     'F_mag_mse_loss': 1.0, # Not Used
                     'Fxz_mse_loss': [1.0, 0.1], # Not Used
@@ -1289,7 +1290,7 @@ if __name__ == '__main__':
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
         'random_vis_state': 42, # For selecting Visualization ranges
-        'random_state': 4, # For Making training deterministic
+        'random_state': 3, # For Making training deterministic
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -1332,12 +1333,12 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
-        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma', 's_q', 'c_a'],
-        'fixed_learnable_FEE_params': ['s_q'], # These are the parameters that are fixed and learnable
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma', 'c_a'],
+        'fixed_learnable_FEE_params': [ ], # These are the parameters that are fixed and learnable
         'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
         'apply_extra_em_transform': False, # Currently will take a square root of the extra_int_net_FEE_params
         'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
-        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho', 's_q'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters # test with and without s_q
+        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters # test with and without s_q
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'vz', 'gamma', 'c_a'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
@@ -1379,16 +1380,22 @@ if __name__ == '__main__':
                     "v35 - Got Nullspace stuff working a bit better, but still not happy. Now trying to make sure that adding a residual parameter as a logvar means nullspace logvar is not used for that param.",
                     "v36 - Happy enough with nullspace unc. Essentially the same as before. Now trying adding c_a as a parameter to estimate with logvar est.",
                     "v37 - c_a estimates weren't bad. Try running for longer this time and change the seed/random_state.",
-                    "v14debug - verify no cross contamination between known and unknown metadata."]
+                    "v14debug - verify no cross contamination between known and unknown metadata.",
+                    "v38 - Testing again with change to end2end invalid loss. Same config as 37 otherwise, but also changed random state.",
+                    "v39 - Upping F mag loss, lowering end2end loss to see if we can get better force error and improve phi param ests.",
+                    "v40 - v39 was better with phi, c. delta was worse, s_q ended up at .98, alpha and rho were very close to EM values. unc are allright. Try setting s_q to 1(not estimating) and increasing end2end weight.", 
+                    "v41 - v40 was great. Now trying to add Q residual back in along with logvar for Q.  -Not great. ended early",
+                    ]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval']
     task = ['train','eval']
     # task = ['eval']
+    
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 37; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 40; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
