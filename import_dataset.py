@@ -18,6 +18,33 @@ metadata_FEE_param_names.sort() # Sort the list so that it is always in the same
 def get_metadata_FEE_param_names():
     return metadata_FEE_param_names.copy()
 
+def load_file(data_dir, filename, remove_keys=['depth', 'lidar_rear', 'lidar_front'], EM_data=True):
+    fpath = os.path.join(data_dir, filename)
+    data = np.load(fpath, allow_pickle=True)
+    keys = list(data.keys())
+    # Remove keys that are not needed for training
+    for key in remove_keys:
+        if key in keys:
+            del keys[keys.index(key)]
+    data_dict = {key: data[key] for key in keys}
+
+    if not EM_data:
+        # Throw out data where forward velocity is too low and relative density is too high
+        # TODO: Possibly remove this
+        if data['action'][1,0] < 0.3:
+            return None
+    
+    metadata = data_dict['metadata'][()]
+    # Add in original file name for tracking later on
+    metadata['filename'] = filename
+    # Convert metadata entry to dictionary not object
+    data_dict['metadata'] = metadata
+    if EM_data:
+        em_metadata = data_dict['em_metadata'][()]
+        data_dict['em_metadata'] = em_metadata
+    
+    return data_dict
+
 def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_fraction_of_train=0.1, soil_type_test_holdout=['Clay'], remove_keys=['depth', 'lidar_rear', 'lidar_front'], EM_data=False):
     if type(soil_type_test_holdout) is not list:
         raise ValueError('soil_type_test_holdout must be a list')
@@ -34,38 +61,17 @@ def create_splits(data_dir ='./data/record_dataset0', test_fraction = 0.3, val_f
             print_update += 0.1
             print("Loading file: {}/{} = {}%".format(i, N, completion_percent*100))
         if x.endswith(".npz"):
-            fpath = os.path.join(data_dir, x)
-            data = np.load(fpath, allow_pickle=True)
-            keys = list(data.keys())
-            # Remove keys that are not needed for training
-            for key in remove_keys:
-                if key in keys:
-                    del keys[keys.index(key)]
-            data_dict = {key: data[key] for key in keys}
-
-            if not EM_data:
-                # Throw out data where forward velocity is too low and relative density is too high
-                # TODO: Possibly remove this
-                if data['action'][1,0] < 0.3:
-                    continue
-            
-            metadata = data_dict['metadata'][()]
-            # Add in original file name for tracking later on
-            metadata['filename'] = x
-            # Convert metadata entry to dictionary not object
-            data_dict['metadata'] = metadata
-            if EM_data:
-                em_metadata = data_dict['em_metadata'][()]
-                data_dict['em_metadata'] = em_metadata
-            
+            data_dict = load_file(data_dir, x, remove_keys=remove_keys, EM_data=EM_data)
+            if data_dict is None:
+                continue
             # Hold out all some soil types for testing
-            if metadata['soil_type'] in soil_type_test_holdout:
+            if data_dict['metadata']['soil_type'] in soil_type_test_holdout:
                 test_data = np.append(test_data, data_dict)
             else:
                 dataset = np.append(dataset, data_dict)
                 # stratify_string = "{}-{}-{:.2f}-{:.2f}".format(metadata['soil_type'], metadata['relative_density'], data['action'][1,0], data['action'][1,2])
                 # stratify_string = "{}-{}".format(metadata['soil_type'], metadata['relative_density'])
-                stratify_string = "{}".format(metadata['soil_type'])
+                stratify_string = "{}".format(data_dict['metadata']['soil_type'])
                 stratify_classes = np.append(stratify_classes, stratify_string)
             #     print(stratify_string)
             # print("Recording Configuration - soil type: {}, relative density: {}, forward velocity: {}, depth command:{}, ".\

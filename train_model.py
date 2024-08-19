@@ -932,6 +932,15 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return DataLoader(self.full_data, shuffle=shuffle,
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
+    
+    def deploy_dataloader(self, data):
+        dataset = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], 
+                                   pred_len=self.hparams['pred_len'], 
+                                   metadata_transform=self.metadata_transform, 
+                                   data_transform=self.data_transform, 
+                                   EM_data=self.hparams.get("EM_data", False), 
+                                   extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        return DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0)
 
     def training_step(self, batch, batch_idx):
         # training_step defines the train loop.
@@ -971,6 +980,21 @@ class DozerSoilPropEstModel(pl.LightningModule):
         out_dict = self.forward(batch)
         pred = {"input": batch, "output": out_dict}
         return pred
+    
+    def deploy_step(self, batch):
+        # batch should be a single sequence
+        self.eval() # WARNING: This will change the mode of the model to eval and not change it back
+        # Would be nice to have a .deploy() method that takes in a dataset and returns the predictions
+        with torch.no_grad():
+            out_dict = self.forward(batch)
+        # renormalize the data
+        output = self.inverse_normalize_transform(out_dict)
+        # Pull out only the metadata parameters that we are estimating
+        unk_keys = self.hparams['unknown_FEE_params']
+        logvar_keys = [key+"_logvar" for key in self.hparams['unknown_FEE_params_logvars'] if key in unk_keys ]
+        keys = unk_keys+ logvar_keys
+        metadata = {key: output['metadata'][key] for key in keys}
+        return metadata
     
     # TODO: Determine if we need this method
     # def validation_epoch_end(self, outputs):
