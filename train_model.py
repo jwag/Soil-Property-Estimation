@@ -800,51 +800,100 @@ class FigureCallback(pl.Callback):
 
 # define the LightningModule
 class DozerSoilPropEstModel(pl.LightningModule):
-    def __init__(self, hparams, **kwargs):
+    def __init__(self, hparams={}, mode='train', **kwargs):
         for override_hparam in kwargs.keys():
             hparams[override_hparam] = kwargs[override_hparam]
         for data_key in ["data_dir", "feat_keys"]:
             if data_key not in hparams.keys():
                 raise KeyError(f"{data_key} is a required hparam in this model" )
+        self.save_hyperparameters(hparams)
         
         super(DozerSoilPropEstModel,self).__init__()
-        self.save_hyperparameters(hparams)
-        # Create random number generator for selecting the sequences to visualize
-        self.rnd_vis_seq_gen = random.Random()
-        self.rnd_vis_seq_gen.seed(self.hparams.get("random_vis_state", 42))
         # Set seed for reproducibility if desired
-        if self.hparams.get("random_state", None) is not None:
-            self._set_seed(self.hparams["random_state"])
-        train, val, test, full = create_splits(data_dir=
-                                    self.hparams.get("data_dir",'./data/debug_dataset_loader'),
-                                    test_fraction = self.hparams.get("test_fraction", 0.3),
-                                    val_fraction_of_train = self.hparams.get("val_fraction_of_train", 0.1),
-                                    soil_type_test_holdout=hparams['soil_type_test_holdout'],
-                                    EM_data=hparams.get("EM_data", False))
+        if self.hparams.get("random_state", None) is None:
+            # randomly select seed to enable tracking of the seed used (shouldn't affect data split as that is hardcoded currently)
+            seed = np.random.randint(0, 1000)
+            self.hparams["random_state"] = seed
+        self._set_seed(self.hparams["random_state"])
         
-        # Annoying long number of return args. IDK if this is the best way to make this clean
-        transforms = self._build_transforms(train)
-        self.metadata_transform = transforms[0]
-        self.metadata_FEE_param_names = transforms[1]
-        self.data_transform = transforms[2]
-        self.inverse_data_transform = transforms[3]
-        self.normalize_transform = transforms[4]
-        self.inverse_normalize_transform = transforms[5]
-        self.FEEClipBounds = transforms[6]
-        self.FEERegBounds = transforms[7]
-        self.FEERanges = transforms[8]
+        # Only load the data if we are in train mode
+        if mode in ['train', 'resume-train', 'eval']:
+            # Create random number generator for selecting the sequences to visualize
+            self.rnd_vis_seq_gen = random.Random()
+            self.rnd_vis_seq_gen.seed(self.hparams.get("random_vis_state", 42))
+            train, val, test, full = create_splits(data_dir=
+                                        self.hparams.get("data_dir",'./data/debug_dataset_loader'),
+                                        test_fraction = self.hparams.get("test_fraction", 0.3),
+                                        val_fraction_of_train = self.hparams.get("val_fraction_of_train", 0.1),
+                                        soil_type_test_holdout=hparams['soil_type_test_holdout'],
+                                        EM_data=hparams.get("EM_data", False))
+    
+        # If we are training from scratch, we need to build the transforms
+        if mode == 'train':
+            # Annoying long number of return args. IDK if this is the best way to make this clean
+            transforms = self._build_transforms(train)
+            self.metadata_transform = transforms[0]
+            self.metadata_FEE_param_names = transforms[1]
+            self.data_transform = transforms[2]
+            self.inverse_data_transform = transforms[3]
+            self.normalize_transform = transforms[4]
+            self.inverse_normalize_transform = transforms[5]
+            self.FEEClipBounds = transforms[6]
+            self.FEERegBounds = transforms[7]
+            self.FEERanges = transforms[8]
+            means = transforms[9]
+            stds = transforms[10]
+            FEE_Metadata_std = transforms[11]
+            self._build_trainer(mode) # Need to call this to get the logger
+            # self.logger.save() # Make sure the folder is created
+            # Add log_dir to hparams
+            self.hparams["log_dir"] = self.logger.log_dir
+            if not os.path.exists(self.hparams["log_dir"]):
+                os.makedirs(self.hparams["log_dir"])
+            self.save_scaling_params(self.hparams["log_dir"], self.FEEClipBounds, self.FEERegBounds, self.FEERanges, means, stds, FEE_Metadata_std)
 
-        self.n_vis_seq = self.hparams.get("n_vis_seq", 8)
-        self.train_data, self.val_data, self.test_data, self.full_data, self.train_vis_data, self.val_vis_data, self.test_vis_data = self._build_datasets(train, val, test, full, self.n_vis_seq)
-        self.model = self._build_model()
-        self.loss = self._build_loss()
-        self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but doesn't work with dicts
-        self.hparams["feat_dim"] = feat_dim
-        self.save_hyperparameters(hparams) # Save again to include feat_dim
-        
-        self.train_log_data = []
-        self.validation_log_data = []
-        self.test_log_data = []
+        # Reload the scaling/normalization parameters if we are not training from scratch
+        elif mode in ['eval', 'deploy', 'resume-train']:
+            self.FEEClipBounds, self.FEERegBounds, self.FEERanges, means, stds, FEE_Metadata_std = self.load_scaling_params(self.hparams["log_dir"])
+            transforms = self._build_transforms(mean=means, std=stds, ranges=self.FEERanges, FEE_Metadata_std=FEE_Metadata_std)
+            self.metadata_transform = transforms[0]
+            self.metadata_FEE_param_names = transforms[1]
+            self.data_transform = transforms[2]
+            self.inverse_data_transform = transforms[3]
+            self.normalize_transform = transforms[4]
+            self.inverse_normalize_transform = transforms[5]
+            self.model = self._build_model()
+        # We don't need the trainer or the datasets if we are deploying
+        if mode in ['eval', 'train', 'resume-train']:
+            self.n_vis_seq = self.hparams.get("n_vis_seq", 8)
+            self.train_data, self.val_data, self.test_data, self.full_data, self.train_vis_data, self.val_vis_data, self.test_vis_data = self._build_datasets(train, val, test, full, self.n_vis_seq)
+            self.loss = self._build_loss()
+            self._build_trainer(mode)
+        # If we are training from scratch, we need to build the model and save the network deploy parameters
+        if mode == 'train':
+            self.model = self._build_model()
+            self.example_input, feat_dim = self.model.get_example_input() # should be example_input_array to make graph work, but doesn't work with dicts
+            self.hparams["feat_dim"] = feat_dim
+            self.hparams.update(self.model.get_deploy_params()) # Saves to hparams so that it can be read during deployment without having example_input
+            self.save_hyperparameters(self.hparams) # Save again to include feat_dim and log_dir
+            # Force save of hyperparameters to checkpoint
+            self.logger.log_hyperparams(self.hparams)
+            # Save the model deploy parameters to the log_dir
+            self.logger.save()
+            
+            self.train_log_data = []
+            self.validation_log_data = []
+            self.test_log_data = []
+    
+    def save_scaling_params(self, log_dir, FEEClipBounds, FEERegBounds, FEERanges, means, stds, FEE_Metadata_std):
+        # Save parameters to .npz file alongside hparams.yaml
+        scaling_params = {"FEEClipBounds": FEEClipBounds, "FEERegBounds": FEERegBounds, "FEERanges": FEERanges, "means": means, "stds": stds, "FEE_Metadata_std": FEE_Metadata_std}
+        np.savez(os.path.join(log_dir,"scaling_params.npz"), **scaling_params, allow_pickle=True)
+
+    def load_scaling_params(self, log_dir):
+        # Load parameters from .npz file
+        scaling_params = np.load(os.path.join(log_dir,"scaling_params.npz"), allow_pickle=True)
+        return scaling_params["FEEClipBounds"][()], scaling_params["FEERegBounds"][()], scaling_params["FEERanges"][()], scaling_params["means"][()], scaling_params["stds"][()], scaling_params["FEE_Metadata_std"][()]
     
     def forward(self, input):
         return self.model.forward(input)
@@ -855,7 +904,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
                             num_workers=self.hparams.get("num_workers", 16))
     
     def train_vis_dataloader(self, shuffle=False):
-        return DataLoader(self.train_vis_data, shuffle=False,
+        return DataLoader(self.train_vis_data, shuffle=shuffle,
                             batch_size=self.n_vis_seq, 
                             num_workers=self.hparams.get("num_workers", 16))
     
@@ -942,11 +991,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return optimizer
     
     ## Convenience Methods ##
-    def fit(self): #TODO: Evaluate if this had an effect
+    def fit(self, ckpt_path=None): #TODO: Evaluate if this had an effect
         # self._set_seed(self.hparams.get("random_state", 42))
-        self._build_trainer()
+        # self._build_trainer()
         # self.logger.log_graph(self)
-        self.trainer.fit(self)
+        self.trainer.fit(self, ckpt_path=ckpt_path)
 
     def test(self):
         # self._set_seed(self.hparams.get("random_state", 42))
@@ -976,40 +1025,46 @@ class DozerSoilPropEstModel(pl.LightningModule):
         full_data = DozerSoilDataset(full_data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=self.metadata_transform, data_transform=self.data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
-    def _build_transforms(self, data):
-        # Create temporary datasets and dataloders to compute the mean and std of the data
-        metadata_FEE_param_names = get_metadata_FEE_param_names()
-        FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
-        # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
-        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []), apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
+    def _build_transforms(self, data=None, mean=None, std=None, ranges=None, FEE_Metadata_std=None):
         removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         posRel = MakePositionRelative(self.hparams.get("old_pos", True))
-        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel]) 
-        train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
-        train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
-        params_to_compute_stats = metadata_FEE_param_names.copy()
-
-        ranges = FEERanges
+        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel])
+        metadata_FEE_param_names = get_metadata_FEE_param_names()
         # For extr integration network parameters use data to compute normalization
         extra_int_net_FEE_params = self.hparams.get("extra_int_net_FEE_params", [])
-        if extra_int_net_FEE_params != []:
-            params_to_compute_stats += extra_int_net_FEE_params
-        std, mean, range = batch_std_mean_rng(train_dataloader, params_to_compute_stats)
-        for param in extra_int_net_FEE_params:
-            ranges[param] = range['metadata'][param]
 
-        # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
-        # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
-        if self.hparams.get("add_uncertainty", False):
-            FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
-            force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
-            ranges = {**ranges, **force_covar_ranges}
-        # Add in the end2end parameter normalizations if we are using them
-        if self.hparams.get("add_end2end", False):
-            std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_end2end_uncertainty=self.hparams.get("add_end2end_uncertainty", False))
-            ranges = {**ranges, **end2end_covar_ranges}
+        if data is None:
+            if self.hparams.get("add_uncertainty", False):
+                assert FEE_Metadata_std is not None, "FEE_Metadata_std must be provided if add_uncertainty is True and no data is provided"
+                metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
+        else:
+            # Create temporary datasets and dataloders to compute the mean and std of the data if 
+            FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
+            # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
+            metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []), apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
+            train_data_unnorm = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], pred_len=self.hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=self.hparams.get("EM_data", False), extra_EM_metadata_keys=extra_int_net_FEE_params)
+            train_dataloader = DataLoader(train_data_unnorm, batch_size=self.hparams.get("batch_size", 100))
+            params_to_compute_stats = metadata_FEE_param_names.copy()
+
+            ranges = FEERanges
+            if extra_int_net_FEE_params != []:
+                params_to_compute_stats += extra_int_net_FEE_params
+            std, mean, range = batch_std_mean_rng(train_dataloader, params_to_compute_stats)
+            for param in extra_int_net_FEE_params:
+                ranges[param] = range['metadata'][param]
+
+            # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
+            # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
+            if self.hparams.get("add_uncertainty", False):
+                FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
+                metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
+                force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
+                ranges = {**ranges, **force_covar_ranges}
+            # Add in the end2end parameter normalizations if we are using them
+            if self.hparams.get("add_end2end", False):
+                std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_end2end_uncertainty=self.hparams.get("add_end2end_uncertainty", False))
+                ranges = {**ranges, **end2end_covar_ranges}
         same_norm_keys_dict = build_same_norm_keys_dict()
 
         # Now build the transforms
@@ -1017,7 +1072,10 @@ class DozerSoilPropEstModel(pl.LightningModule):
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
         data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
-        return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges
+        if data is None:
+            return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
+        else:
+            return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges, mean, std, FEE_Metadata_std
     
     def _build_loss(self):
         # TODO: Determine if we want more metrics if they should be separate classes or added to this class
@@ -1026,16 +1084,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
                                 self.hparams["unknown_FEE_params"], self.hparams['residual_FEE_params'], self.hparams['unknown_FEE_params_logvars'], self.hparams["loss_type"], self.hparams["loss_weights"],
                                 self.hparams["pred_len"])
 
-    def _build_trainer(self):
+    def _build_trainer(self, mode=None):
         # Try catch block to determine if the trainer is already defined
         try:
             hasattr(self, 'trainer')
         except:
-            self.trainer_params = self._get_trainer_params()
+            self.trainer_params = self._get_trainer_params(mode)
             self.trainer = pl.Trainer(**self.trainer_params)
         
     
-    def _get_trainer_params(self):
+    def _get_trainer_params(self, mode):
 
         monitor = self.hparams.get("checkpoint_monitor", "Train/Loss/loss")
         # replace all / with - for filename
@@ -1086,7 +1144,12 @@ class DozerSoilPropEstModel(pl.LightningModule):
                 phys_inf = "no_phys_inf"
             dataset_shorthand = self.hparams["dataset_shorthand"]
             save_dir = f"./lightning_logs/{dataset_shorthand}-{phys_inf}/"
-            logger = pl_loggers.TensorBoardLogger(save_dir=save_dir,log_graph=True)
+            if mode == 'resume-train':
+                version = self.hparams['log_dir'].split('_')[-1]
+            else:
+                # Have logger inspect the directory and find the next version number
+                version = None
+            logger = pl_loggers.TensorBoardLogger(save_dir=save_dir,log_graph=True, version=version)
             callbacks = [checkpoint_callback, early_stop_callback, model_summary_callback, fig_callback]
         else:
             logger = False
@@ -1113,14 +1176,23 @@ class DozerSoilPropEstModel(pl.LightningModule):
     
     def _build_model(self):
         # TODO: Consider passing config as a dictionary
-                # Create example input array. Useful for visualizing the model graph and debugging
-        temp_dataloader = DataLoader(self.train_data,
-                                    batch_size=self.hparams.get("batch_size", 4), 
-                                    num_workers=self.hparams.get("num_workers", 16))
         metadata_FEE_param_names = get_metadata_FEE_param_names()
-        return DozerSoilPropEstNet(self.hparams['feat_keys'], temp_dataloader, self.hparams['sample_len'],
+        if 'train_data' in self.__dict__:
+            sample_dataloader = self.train_dataloader(shuffle=False)
+            feat_dim=None
+            device=None
+            n_known_fee=None
+            n_known_fee_uncertainty=None
+        else:
+            sample_dataloader = None
+            feat_dim = self.hparams["feat_dim"]
+            device = self.device
+            n_known_fee = self.hparams["n_known_fee"]
+            n_known_fee_uncertainty = self.hparams["n_known_fee_uncertainty"]
+
+        return DozerSoilPropEstNet(self.hparams['feat_keys'], self.hparams['sample_len'],
                         self.hparams['t_reduction'], self.hparams['pred_len'], self.hparams['d_model'], self.hparams['num_heads'],
-                        self.hparams['num_layers'], self.hparams['dim_feedforward'],
+                        self.hparams['num_layers'], self.hparams['dim_feedforward'], sample_dataloader=sample_dataloader,
                         dropout=self.hparams['dropout'], pos_encoding=self.hparams['pos_encoding'],
                         activation=self.hparams['activation'], norm=self.hparams['normalization_layer'],
                         freeze=self.hparams['freeze'], physics_infused=self.hparams['physics_infused'], 
@@ -1129,7 +1201,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
                         residual_FEE_params=self.hparams['residual_FEE_params'], unknown_FEE_params_logvars=self.hparams['unknown_FEE_params_logvars'],
                         NormalizeTransform=self.normalize_transform, InvNormalizeTransform=self.inverse_normalize_transform,
                         FEE_bounds=self.FEEClipBounds, add_end2end=self.hparams['add_end2end'], add_uncertainty=self.hparams['add_uncertainty'],
-                        add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'], beta_from_phi=self.hparams['beta_from_phi'])
+                        add_end2end_uncertainty=self.hparams['add_end2end_uncertainty'], beta_from_phi=self.hparams['beta_from_phi'],
+                        feat_dim=feat_dim, device=device, n_known_fee=n_known_fee, n_known_fee_uncertainty=n_known_fee_uncertainty)
 
 def find_best_epoch(ckpt_folder):
     """
@@ -1306,7 +1379,7 @@ if __name__ == '__main__':
         "disable_logging": False,
         "checkpoint_monitor": "Train/Loss/N_mag_mean",
         "checkpoint_monitor_mode": "min",
-        "checkpoint_every_n_epochs": 10,
+        "checkpoint_every_n_epochs": 1,
         # "early_stop_monitor": "Validation/Loss/N_mag_mean", # TODO: Should probably be validation if we are using validation
         "early_stop_monitor": "Train/Loss/N_mag_mean",
         "early_stop_min_delta": 10,
@@ -1385,17 +1458,18 @@ if __name__ == '__main__':
                     "v39 - Upping F mag loss, lowering end2end loss to see if we can get better force error and improve phi param ests.",
                     "v40 - v39 was better with phi, c. delta was worse, s_q ended up at .98, alpha and rho were very close to EM values. unc are allright. Try setting s_q to 1(not estimating) and increasing end2end weight.", 
                     "v41 - v40 was great. Now trying to add Q residual back in along with logvar for Q.  -Not great. ended early",
+                    "v42 - Debugging saving normalization params."
                     ]
     }
 
-    # task = ['train', 'eval'] # ['train', 'test', 'eval']
-    task = ['train','eval']
-    # task = ['eval']
+    # task = ['train', 'eval'] # ['train', 'test', 'eval', 'resume-train']
+    task = ['resume-train','eval']
+    task = ['eval']
     
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 40; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 42; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
@@ -1413,25 +1487,29 @@ if __name__ == '__main__':
     run_rollouts = True
     n_rollout = 8
     data_dir_eval, _, _, _, _, _ = dataset_helper(dataset_shorthand_eval)
+    # TODO: Consider loading best not last all of the time for evaluation
     log_dir, checkpoint_path = logpath_helper(phys_inf_eval, dataset_shorthand_eval, version_eval, checkpoint_type='best')
     fig_dir_name = "figures_latex_svg"
 
     dz = None
 
-    if 'train' in task:
-        dz = DozerSoilPropEstModel(hparams)
-        dz.fit()
+    if 'train' in task or 'resume-train' in task:
+        if 'train' in task:
+            mode = 'train'
+            # Don't pass log_dir as it will get determined based on the next available version number
+            dz = DozerSoilPropEstModel(hparams, mode=mode)
+            dz.fit()
+        else:
+            mode = 'resume-train'
+            # TODO: Remove log_dir arg after debugging deployment issues.
+            # # Could pass log_dir and data_dir_eval to enable training on new dataset... (maybe a bad idea)
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, mode=mode) # Loading data_dir instead for debugging
+            dz.fit(ckpt_path=checkpoint_path)
         log_dir, _ = logpath_helper(hparams['physics_infused'], dataset_shorthand, dz.trainer.logger.version)
-        # For restoring full training....
-        # model = LitModel()
-        # trainer = Trainer()
-
-        # # automatically restores model, epoch, step, LR schedulers, etc...
-        # trainer.fit(model, ckpt_path="some/path/to/my_checkpoint.ckpt")
     
     if 'test' in task:
         if dz is None:
-            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path)
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, mode='eval')
         with torch.no_grad():
             dz.test()
 
@@ -1440,7 +1518,8 @@ if __name__ == '__main__':
             raise ValueError("No evaluation tasks selected")
         if dz is None:
             # TODO: Consider loading best not last all of the time for evaluation
-            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=data_dir_eval, disable_logging=False) # Loading data_dir instead for debugging
+            # TODO: Remove log_dir arg after debugging deployment issues
+            dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, data_dir=data_dir_eval, disable_logging=False, mode='eval', log_dir=log_dir) # Loading data_dir instead for debugging
         # dz.eval() # Turns off dropout and layer norm I think... # TODO: !!!!!!!!!!!!!!!!!!!!!!!!!!!!!Probably comment this back in!!!!!!!!!!!!
         # dz._build_trainer()
         # trainer = dz.trainer
@@ -1462,7 +1541,7 @@ if __name__ == '__main__':
         if not os.path.exists(fig_dir):
             os.makedirs(fig_dir)
 
-        if hparams['physics_infused']:
+        if dz.hparams['physics_infused']:
             if run_param_avgs or run_param_unc or run_forces:
                 est_FEE_params_dict, vx_FEE_params_dict, est_Forces_dict, vx_Forces_dict = extract_FEE_vs_rd(dz, preds, dz.FEEClipBounds, param_invalidation_params=param_invalidation_params, force_invalidation_params=force_invalidation_params, run_forces=run_forces)
 

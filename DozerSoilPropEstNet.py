@@ -486,12 +486,13 @@ def expand_and_flatten(Dict, pred_len, valid_pred_len=None, keys=None):
 class DozerSoilPropEstNet(nn.Module):
 
     # TODO: Add model configuration parameters
-    def __init__(self, feat_keys, sample_dataloader, sample_len, t_reduction, pred_len, d_model, n_heads, num_layers, dim_feedforward,
-                 dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
+    def __init__(self, feat_keys, sample_len, t_reduction, pred_len, d_model, n_heads, num_layers, dim_feedforward,
+                 sample_dataloader=None, dropout=0.1, pos_encoding='fixed', activation='gelu', norm='BatchNorm', freeze=False, 
                  physics_infused = False, metadata_FEE_param_names= [], unknown_FEE_params=['phi', 'delta', 'beta'], fixed_learnable_FEE_params=[],
                  extra_int_net_FEE_params=[], residual_FEE_params=['d','beta'], unknown_FEE_params_logvars=['phi', 'delta', 'beta'],
                  NormalizeTransform=None, InvNormalizeTransform=None, FEE_bounds=None, add_end2end=True,
-                 add_uncertainty=False, add_end2end_uncertainty=False, beta_from_phi=False):
+                 add_uncertainty=False, add_end2end_uncertainty=False, beta_from_phi=False,
+                 feat_dim=None, device=None, n_known_fee=None, n_known_fee_uncertainty=None): # These last few are only needed if no sample_dataloader is provided
         # FEE_bounds should be FEEClipBounds here as that is how it is used by the FEE model
         # this is the place where you instantiate all your modules
         # you can later access them using the same names you've given them in
@@ -536,11 +537,18 @@ class DozerSoilPropEstNet(nn.Module):
         self.normalize = NormalizeTransform # For rescaling output forces
         self.inverse_normalize = InvNormalizeTransform # For rescaling fee_params prior to feeding to FEE model
         self.FEE_bounds = FEE_bounds # For limiting values of the params in the network i.e. FEEClipBounds!!!!
-        # Get feat dim from sample loader
-        self.example_input = next(iter(sample_dataloader))
-        inp = self.pack_input(self.example_input)
-        self.device = inp.device
-        self.feat_dim = inp.shape[2]
+        # Get feat dim from sample loader if we have it
+        if sample_dataloader is not None:
+            self.example_input = next(iter(sample_dataloader))
+            inp = self.pack_input(self.example_input)
+            self.device = inp.device
+            self.feat_dim = inp.shape[2]
+        else:
+            self.example_input = None
+            assert 'feat_dim' != None, 'If sample_dataloader is not provided, feat_dim must be provided'
+            assert 'device' != None, 'If sample_dataloader is not provided, device must be provided'
+            self.feat_dim = feat_dim
+            self.device = device
         self.pred_len = pred_len
 
         max_len = math.ceil(sample_len/t_reduction)
@@ -585,16 +593,19 @@ class DozerSoilPropEstNet(nn.Module):
             # Est. FEE params are fixed across param_len # D
             self.n_independent_unknown_fee = len(self.independent_unknown_FEE_params)
             # Number of known FEE params depends on which known FEE params have varied values within the param_len
-            _, known_FEE_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params)
-            # Take the end index for the last known param as the size of the compressed tensor. Should be same as _.shape[1]
-            n_known_fee = known_FEE_pack_inds[-1][1]  # Note that we don't have beta in our known params
+            # Obtain from example input if we have it
+            if sample_dataloader is not None:
+                _, known_FEE_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params)
+                # Take the end index for the last known param as the size of the compressed tensor. Should be same as _.shape[1]
+                n_known_fee = known_FEE_pack_inds[-1][1]  # Note that we don't have beta in our known params
+            else:
+                assert 'n_known_fee' != None, 'If sample_dataloader is not provided, n_known_fee must be provided'
             n_extra_int_net_fee = len(self.extra_int_net_FEE_params)
         else:
             n_known_fee = 0
             self.n_independent_unknown_fee = 0
             n_extra_int_net_fee = 0
 
-        n_known_fee_uncertainty = 0
         if self.add_uncertainty:
             # Double check that these are set properly too
             self.unknown_FEE_params_logvars = unknown_FEE_params_logvars
@@ -602,12 +613,18 @@ class DozerSoilPropEstNet(nn.Module):
             self.known_FEE_params_logvars = list(set(self.metadata_FEE_param_names) - set(self.unknown_FEE_params_logvars))
             self.known_FEE_params_logvars.sort() # ensures that the order of the known params is the same every time
             # Allows for varying number of known FEE params with varied values within the param_len
-            _, known_FEE_logvars_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params_logvars, is_logvar=True)
-            n_known_fee_uncertainty = known_FEE_logvars_pack_inds[-1][1] 
+            # Obtain from example input if we have it
+            if sample_dataloader is not None:
+                _, known_FEE_logvars_pack_inds = self.pack_fee_params(self.example_input['metadata'], self.known_FEE_params_logvars, is_logvar=True)
+                n_known_fee_uncertainty = known_FEE_logvars_pack_inds[-1][1] 
+            else:
+                assert 'n_known_fee_uncertainty' != None, 'If sample_dataloader is not provided, n_known_fee_uncertainty must be provided'
             self.n_unknown_fee_logvars = len(self.unknown_FEE_params_logvars)
             # Define a small value to add to the diagonal of the covariance matrix to ensure it is positive definite
             self.chol_eps_n = 1.0e-6 # For adding to normalized force
             self.chol_eps_un = 10.0 # For adding to unnormalized force
+        else:
+            n_known_fee_uncertainty = 0
         
         if self.add_end2end_uncertainty or (self.add_uncertainty and not self.physics_infused):
             self.n_F_covar = int(self.dim_out + self.dim_out*(self.dim_out-1.0)/2.0) # Triangle rule used to get number of unique elements in a symmetric matrix
@@ -650,8 +667,15 @@ class DozerSoilPropEstNet(nn.Module):
             norm_layer(dim_feedforward, eps=1e-5), # TODO: IDK where norm layers should go
             nn.Linear(dim_feedforward, n_out))
         
+        # Save the params that will be required for deployment later
+        self.n_known_fee = n_known_fee
+        self.n_known_fee_uncertainty = n_known_fee_uncertainty
+        # Also feat_dim, but it is already saved in the model
         
         # self.fc = nn.Linear(d_model * max_len + n_known_fee, n_out)
+    
+    def get_deploy_params(self):
+        return {'feat_dim': self.feat_dim, 'n_known_fee': self.n_known_fee, 'n_known_fee_uncertainty': self.n_known_fee_uncertainty}
 
     def forward(self, input):
         # Pull relevant data out of dictionary
