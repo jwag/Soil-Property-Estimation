@@ -1120,11 +1120,17 @@ class TransformMetadata(object):
             metadata['surcharge_contribution_factor'] = self.s_q_default
 
         # A portion of these params from the metadata will be overwritten by the network estimates
-        metadata['phi'] = np.array(metadata['soil_internal_friction_angle'], dtype=self.dtype)
-        metadata['c'] = np.array(metadata['soil_cohesion'], dtype=self.dtype)
-        metadata['gamma'] = np.array(metadata['soil_moist_unit_weight'], dtype=self.dtype)
-        metadata['delta'] = np.array(metadata['soil_tool_friction_angle'], dtype=self.dtype)
-        metadata['c_a'] = np.array(metadata['soil_tool_adhesion'], dtype=self.dtype)
+        if 'phi' in metadata:
+            metadata['phi'] = np.array(metadata['soil_internal_friction_angle'], dtype=self.dtype)
+        if 'soil_cohesion' in metadata:
+            metadata['c'] = np.array(metadata['soil_cohesion'], dtype=self.dtype)
+        if 'soil_moist_unit_weight' in metadata:
+            metadata['gamma'] = np.array(metadata['soil_moist_unit_weight'], dtype=self.dtype)
+        if 'soil_tool_friction_angle' in metadata:
+            metadata['delta'] = np.array(metadata['soil_tool_friction_angle'], dtype=self.dtype)
+        if 'soil_tool_adhesion' in metadata:
+            metadata['c_a'] = np.array(metadata['soil_tool_adhesion'], dtype=self.dtype)
+
         if self.EM_data:
             # Assume data has already been appropriately chunked in DozerSoilDataset
             # i.e. the last pred_len samples are the ones we want to use
@@ -1182,9 +1188,11 @@ class TransformMetadata(object):
         # i.e. Vortex uses the FEE plus the DEM forces to compute the total force. They set s_q to .5, but since we aren't using a DEM portion
         # to predict forces then we need the FEE to predict the entire force. This is a bit of a hack, but it should work for now.
         metadata['s_q'] = np.array(1.0, dtype=self.dtype)
-        soil_surface_height = metadata['cut_depth_offset']
+        if 'cut_depth_offset' in metadata:
+            soil_surface_height = metadata['cut_depth_offset']
         # TODO: Move all FEE calcs into single file that can be referenced across all places in the code
-        metadata['beta'] = (np.pi/4 - 0.5*metadata['phi']).astype(self.dtype)#https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+        if 'phi' in metadata:
+            metadata['beta'] = (np.pi/4 - 0.5*metadata['phi']).astype(self.dtype)#https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1
         neg_start = min(neg_start, len(data['velocity']))

@@ -19,9 +19,14 @@ def load_model_and_data(single=True, GPU=False):
     data = [load_file(data_dir, filename)]
     if single:
         data[0]['em_metadata'] = data[0]['em_metadata'][0:1]
+        # Test removing all the metadata params
+        metadata_keys = list(data[0]['metadata'].keys())
+        for key in metadata_keys:
+            # remove the data from the dictionary
+            del data[0]['metadata'][key]
     return dz, data
 
-def run_deploy_dataloader(dz, data, single=True):
+def run_deploy_dataloader(dz, data, single=True, print_metadata=False):
     dataset = dz.deploy_dataset(data)
     dataloader = dz.deploy_dataloader(dataset)
     # # TODO: Possibly move to gpu?
@@ -38,7 +43,8 @@ def run_deploy_dataloader(dz, data, single=True):
                         if type(batch[key][key2]) == torch.Tensor:
                             batch[key][key2] = batch[key][key2].to(dz.device)
         metadata = dz.deploy_step(batch)
-        # print(metadata)
+        if print_metadata:
+            print(metadata)
 
 def time_deploy_dataloader(single=True, GPU=False):
     setup = '''
@@ -59,7 +65,7 @@ if __name__ == "__main__":
     print("Running on CPU: ")
     dz, data = load_model_and_data(single=True, GPU=False)
     start = time.time()
-    run_deploy_dataloader(dz, data, single=True)
+    run_deploy_dataloader(dz, data, single=True, print_metadata=True)
     end = time.time()
     print('Time elapsed: ', end-start)
     time_deploy_dataloader(single=True, GPU=False)
