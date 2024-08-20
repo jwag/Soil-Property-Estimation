@@ -933,13 +933,18 @@ class DozerSoilPropEstModel(pl.LightningModule):
                             batch_size=self.hparams.get("batch_size", 4), 
                             num_workers=self.hparams.get("num_workers", 16))
     
-    def deploy_dataloader(self, data):
+    def deploy_dataset(self, data):
         dataset = DozerSoilDataset(data, sample_len=self.hparams['sample_len'], 
-                                   pred_len=self.hparams['pred_len'], 
-                                   metadata_transform=self.metadata_transform, 
-                                   data_transform=self.data_transform, 
-                                   EM_data=self.hparams.get("EM_data", False), 
-                                   extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+                            pred_len=self.hparams['pred_len'], 
+                            metadata_transform=self.metadata_transform, 
+                            data_transform=self.data_transform, 
+                            EM_data=self.hparams.get("EM_data", False), 
+                            extra_EM_metadata_keys=self.hparams.get("extra_int_net_FEE_params", []))
+        return dataset
+    
+    def deploy_dataloader(self, dataset):
+        # TODO: THe correct thing to do here would be to create a custom collate function and pin_memory function to get it to move to the gpu
+        # https://pytorch.org/docs/stable/data.html#memory-pinning
         return DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0)
 
     def training_step(self, batch, batch_idx):
