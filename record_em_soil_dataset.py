@@ -21,6 +21,7 @@ import re
 
 # For Soil Prop Estimation
 from train_model import DozerSoilPropEstModel
+import copy
 
 import cupy as cp
 xp = cp
@@ -150,7 +151,7 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
 
 
 def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True):
-    EST_SOIL_PROPS = True
+    EST_SOIL_PROPS = False
     if EST_SOIL_PROPS:
         checkpoint_path = './lightning_logs/Elevation-Mapping1-phys_inf/lightning_logs/version_42/checkpoints/last.ckpt'
         dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, mode='deploy')
@@ -268,38 +269,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         else:
             # Record the blade position for the FEE interpolation
             M_r_MG = np.vstack((M_r_MG, T_MG1[0:3,3:].T))
-            
         
-        # Input the pointclouds into the EM
-        elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
-        elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
-        FEE_em_params = None
-        # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
-        if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
-            np.sign(vx) != np.sign(vx0) or # Triggering a new sweep if the blade changes direction
-            s == M-1 or  # Ensuring the last sweep is recorded
-            s == map_startup_steps or  # Ensuring that the first sweep starts at map_startup_steps
-            s - s0 > em_max_GET_steps): # Ensuring that the the maximum length of a sweep is not exceeded
-            n_steps = s - s0 + 1
-            FEE_em_params, surf_points_dict = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
-            if FEE_em_params is not None and s < map_startup_steps:
-                    warnings.warn("FEE params are not being recorded before the map is built. {} < {} and this indicates blade terrain interaction prior to recording".format(s, map_startup_steps))
-                    FEE_em_params = None # Force to None so that we don't try to estimate params
-            elif s == map_startup_steps:
-                pass
-            elif FEE_em_params is not None:
-                # Don't record 'T_OD' ore 'G0_D' as they are not used in the FEE calculations
-                FEE_em_params.pop('T_OD', None)
-                FEE_em_params.pop('G0_D', None)
-                FEE_em_params['step'] = FEE_em_params['d_step'] + s0
-                FEE_em_params.pop('d_step', None)
-                recording_FEE_em_params = np.append(recording_FEE_em_params, FEE_em_params)
-            # Update the blade transform
-            T_MG0 = T_MG1.copy()
-            M_r_MG = M_r_MG[-1:]
-            s0 = s
-            vx0 = vx
-
+        # Moved computing action to up here instead of after the EM update so that the action taken at timestep s
+        # is available for the soil property estimation network. This is how the network was trained, but this could
+        # be changed if needed.
         if RECORD_MODE == 'record':
             dir_d = np.array([1.0, 0.0], dtype=np.float32) # Direction of travel we want FEE params for
             d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], dir_d)
@@ -319,6 +292,53 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             
             # The action a_full is applied at timestep s based on the state (obs) at timestep s, and will therefore affect the observation at timestep s+1
             recording_action[s]  = a_full
+        
+        # Input the pointclouds into the EM
+        elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        FEE_em_params = None
+        # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
+        if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
+            np.sign(vx) != np.sign(vx0) or # Triggering a new sweep if the blade changes direction
+            s == M-1 or  # Ensuring the last sweep is recorded
+            s == map_startup_steps or  # Ensuring that the first sweep starts at map_startup_steps
+            s - s0 + 1 >= em_max_GET_steps): # Ensuring that the the maximum length of a sweep is not exceeded
+            n_steps = s - s0 + 1
+            soil_nn_input = None
+            if elevation.param.use_soil_property_estimation:
+                # Form dictionary of input data for soil property estimation
+                soil_nn_input = {}
+                # Add the position, velocity, and action up to 60 steps back
+                sample_len = elevation.dz.hparams['sample_len']
+                start_step = max(0, s - (sample_len-1))
+                soil_nn_input['position'] = recording_pos[start_step:s+1]
+                soil_nn_input['velocity'] = recording_vel[start_step:s+1]
+                soil_nn_input['action'] = recording_action[start_step:s+1]
+                # NOTE: When running live, previously the action at time s was not known until after this point
+                # because the controller wasn't run until after the EM update. However, now the action is computed
+                # before the EM update so that it can be used for soil property estimation. In a real ROS2 based deployment,
+                # more care will need to be taken with regard to this timing.
+            
+            FEE_em_params, surf_points_dict = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0, soil_nn_input=soil_nn_input)
+            if FEE_em_params is not None and s < map_startup_steps:
+                    warnings.warn("FEE params are not being recorded before the map is built. {} < {} and this indicates blade terrain interaction prior to recording".format(s, map_startup_steps))
+                    FEE_em_params = None # Force to None so that we don't try to estimate params
+            elif s == map_startup_steps:
+                pass
+            elif FEE_em_params is not None:
+                # Don't record 'T_OD' ore 'G0_D' as they are not used in the FEE calculations
+                FEE_em_params.pop('T_OD', None)
+                FEE_em_params.pop('G0_D', None)
+                FEE_em_params['step'] = FEE_em_params['d_step'] + s0
+                FEE_em_params.pop('d_step', None)
+                recording_FEE_em_params = np.append(recording_FEE_em_params, FEE_em_params)
+            # Update the blade transform
+            T_MG0 = T_MG1.copy()
+            M_r_MG = M_r_MG[-1:]
+            s0 = s
+            vx0 = vx
+
+        if RECORD_MODE == 'record':
             obs, reward, done, info = env.step(a_full[[0,2]])
             if s % 5 == 0:
                 env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
@@ -341,8 +361,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # soil_nn_input['action'] = recording_action
 
             # Add the FEE parameters
-            FEE_em_params['step'] -= start_step # Adjust for not passing the full pos, vel, action history
-            soil_nn_input['em_metadata'] = [FEE_em_params]
+            em_metadata = copy.deepcopy(FEE_em_params)
+            em_metadata['step'] -= start_step # Adjust for not passing the full pos, vel, action history
+            soil_nn_input['em_metadata'] = [em_metadata]
             soil_nn_input['metadata'] = {}
             dataset = dz.deploy_dataset([soil_nn_input])
             dataloader = dz.deploy_dataloader(dataset)
@@ -416,6 +437,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             em_metadata=recording_FEE_em_params
 
         # Plotting
+        # TODO: Add plot for estimated FEE params and forces
         FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window) # vel_scaling=True, override_sq=True, s_q=0.5)
         # FEE.plot_FEE_vs_measured(data)
         # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
