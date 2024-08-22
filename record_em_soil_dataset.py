@@ -19,6 +19,9 @@ import FEE
 # For Reprocessing
 import re
 
+# For Soil Prop Estimation
+from train_model import DozerSoilPropEstModel
+
 import cupy as cp
 xp = cp
 
@@ -147,6 +150,10 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
 
 
 def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True):
+    EST_SOIL_PROPS = True
+    if EST_SOIL_PROPS:
+        checkpoint_path = './lightning_logs/Elevation-Mapping1-phys_inf/lightning_logs/version_42/checkpoints/last.ckpt'
+        dz = DozerSoilPropEstModel.load_from_checkpoint(checkpoint_path, mode='deploy')
     # start = time.time()
     if RECORD_MODE == 'record':
         obs = env.reset(options=options, seed=seed)
@@ -266,6 +273,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         # Input the pointclouds into the EM
         elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        FEE_em_params = None
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
         if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
             np.sign(vx) != np.sign(vx0) or # Triggering a new sweep if the blade changes direction
@@ -273,9 +281,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             s == map_startup_steps or  # Ensuring that the first sweep starts at map_startup_steps
             s - s0 > em_max_GET_steps): # Ensuring that the the maximum length of a sweep is not exceeded
             n_steps = s - s0 + 1
-            FEE_em_params = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
+            FEE_em_params, surf_points_dict = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0)
             if FEE_em_params is not None and s < map_startup_steps:
                     warnings.warn("FEE params are not being recorded before the map is built. {} < {} and this indicates blade terrain interaction prior to recording".format(s, map_startup_steps))
+                    FEE_em_params = None # Force to None so that we don't try to estimate params
             elif s == map_startup_steps:
                 pass
             elif FEE_em_params is not None:
@@ -313,6 +322,33 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             obs, reward, done, info = env.step(a_full[[0,2]])
             if s % 5 == 0:
                 env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
+        
+        if EST_SOIL_PROPS and FEE_em_params is not None:
+            # Now test computing soil properties
+            # First must form dictionary of input data
+            soil_nn_input = {}
+            # Add the position, velocity, and action up to 60 steps back
+            sample_len = 60 # TODO: Get from hparams model
+            start_step = max(0, s - (sample_len-1))
+            soil_nn_input['position'] = recording_pos[start_step:s+1]
+            soil_nn_input['velocity'] = recording_vel[start_step:s+1]
+            # TODO: Think about how to handle the action as it is delayed by 1 step when live if done above after GET sweep.
+            soil_nn_input['action'] = recording_action[start_step:s+1]
+
+            # soil_nn_input['position'] = recording_pos
+            # soil_nn_input['velocity'] = recording_vel
+            # # TODO: Think about how to handle the action as it is delayed by 1 step when live if done above after GET sweep.
+            # soil_nn_input['action'] = recording_action
+
+            # Add the FEE parameters
+            FEE_em_params['step'] -= start_step # Adjust for not passing the full pos, vel, action history
+            soil_nn_input['em_metadata'] = [FEE_em_params]
+            soil_nn_input['metadata'] = {}
+            dataset = dz.deploy_dataset([soil_nn_input])
+            dataloader = dz.deploy_dataloader(dataset)
+            metadata = dz.deploy_step(next(iter(dataloader)))
+            print(metadata)
+
 
     end = time.time()
     print ("Average FPS: {}".format(M/(end-start)))
@@ -419,7 +455,7 @@ if __name__== "__main__":
     # Configure the Recording. Either 'record', 'reprocess', or 'playback_one'
     RECORD_MODE = 'playback_one'
     PLOT = False # Plotting for Debugging
-    DIR_NAME = 'data_mapping/EM_Dataset_July27'
+    DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
@@ -431,7 +467,7 @@ if __name__== "__main__":
 
     # For reprocessing
     file_start_number = 1
-    playback_one_filename = 'EM_FEEv1_soil-Clay_rd-10_depth-0.3_vel-0.99_2024-07-27--2332.14.npz'
+    playback_one_filename = 'EM_FEEv1_soil-Clay_rd-0_depth-0.1_vel-0.3_2024-07-27--1834.07.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
