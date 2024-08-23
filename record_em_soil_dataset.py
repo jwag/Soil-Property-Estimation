@@ -396,7 +396,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose"]
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "phi"]
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)
@@ -418,8 +418,14 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
                 if coloration_mode == "std_dev":
                     layer = np.sqrt(layer)
 
+            if coloration_mode == "c":
+                layer_truth_str = "c= {:.0f} Pa".format(soil_metadata['soil_cohesion'])
+            elif coloration_mode == "phi":
+                layer_truth_str = "phi= {:.2f} rad.".format(soil_metadata['soil_internal_friction_angle'])
+            else:
+                layer_truth_str = None
 
-            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
+            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str)
             # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
             # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
         # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
@@ -489,7 +495,8 @@ if __name__== "__main__":
 
     # For reprocessing
     file_start_number = 1
-    playback_one_filename = 'EM_FEEv1_soil-Clay_rd-0_depth-0.1_vel-0.3_2024-07-27--1834.07.npz'
+    # playback_one_filename = 'EM_FEEv1_soil-Clay_rd-0_depth-0.1_vel-0.3_2024-07-27--1834.07.npz'
+    playback_one_filename = 'EM_FEEv1_soil-Loam_rd-0_depth-0.3_vel-0.76_2024-07-27--2326.25.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):

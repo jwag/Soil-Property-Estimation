@@ -998,7 +998,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         unk_keys = self.hparams['unknown_FEE_params']
         logvar_keys = [key+"_logvar" for key in self.hparams['unknown_FEE_params_logvars'] if key in unk_keys ]
         keys = unk_keys+ logvar_keys
-        metadata = {key: output['metadata'][key] for key in keys}
+        metadata = {key: output['metadata'][key].numpy() for key in keys}
         return metadata
     
     # TODO: Determine if we need this method
