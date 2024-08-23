@@ -427,6 +427,39 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
     
     return figs
 
+# TODO: possibly make this a class method so that it can be used by delploy after map merging of soil properties
+def get_dig_difficulty_FEE_force(est_FEE_params_dict, vx_FEE_params_dict, metadata_FEE_param_names, fixed_params):
+    est_param_names = list(est_FEE_params_dict.keys())
+    vx_param_names = list(vx_FEE_params_dict.keys())
+    fixed_params_keys = list(fixed_params.keys())
+
+    # Remove any _logvars from the list of params
+    # TODO: Maybe add this back in later to get force uncertainty using Jacobian
+    # est_param_names = [param_name for param_name in est_param_names if not re.search(r'_logvar', param_name)]
+    # Remove beta from the list of params as we want the FEE to find it using optimization of N_gamma
+    if 'beta' in est_param_names:
+        del est_param_names[est_param_names.index('beta')]
+    if 'beta' in vx_param_names:
+        del vx_param_names[vx_param_names.index('beta')]
+
+    est_params = {}
+    # remove the override params from the list of params we are looping over
+    
+    # Initialize est_params with the vx_params and then overwite the remaining params with est_stats
+    for param_name in metadata_FEE_param_names:
+        if param_name in fixed_params:
+            est_params[param_name] = fixed_params[param_name]
+        elif param_name in est_param_names: # TODO: possibly add removal of s_q here and param_name != 's_q'
+            est_params[param_name] = est_FEE_params_dict[param_name].item()
+        elif param_name in vx_param_names:
+            est_params[param_name] = vx_FEE_params_dict[param_name].item()
+        elif param_name != 'beta':
+            raise ValueError("Parameter {} not found in est_FEE_params_dict or vx_FEE_params_dict".format(param_name))
+    # TODO: Should really be clipping the params prior to providing to FEE to ensure valid forces
+    # additionally clip angsum as it is derived from the parameters and wouldn't be clipped anyway
+    F, beta, Fx, Fz = FEE(**est_params, minimizer='accurate', print_ang_sum=False, clip_angsum=True)
+    return F, Fx, Fz
+
 def plot_avg_FEE_force_vs_rd(est_FEE_params_dict, vx_FEE_params_dict, d=0.1, Q=0.0, s_q=None, vx=1, vz=0, w=3.164, alpha=0.0, rho=1.39626, no_end2end=True):
     # Make some plot showing the predicted force vs the relative density for a fixed cut depth, and surcharge force
     fig, axs = plt.subplots(2, 1)
@@ -994,11 +1027,23 @@ class DozerSoilPropEstModel(pl.LightningModule):
             out_dict = self.forward(batch)
         # renormalize the data
         output = self.inverse_normalize_transform(out_dict)
+        in_metadata = self.inverse_normalize_transform.inverse_normalize_metadata(batch['metadata'], scale_only=False)
+        d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626; vx_eval=1.0; vz_eval=0.0
+        # if 's_q' in dz.hparams['fixed_learnable_FEE_params']:
+        #     s_q_eval = dz.model.get_fixed_learnable_FEE_param('s_q')
+        #     print("!!!!!!!!!!!!!!!!Learned Fixed Param s_q_eval: {:.2f} !!!!!!!!!!!!!!!!!!!!!!".format(s_q_eval))
+        # else:
+        # s_q_eval = None
+        fixed_params = {'d': d_eval, 'Q': Q_eval, 'w': w_eval, 'alpha': alpha_eval, 'rho': rho_eval, 'vx': vx_eval, 'vz': vz_eval} #, 's_q': s_q_eval}
+        F, Fx, Fz = get_dig_difficulty_FEE_force(output['metadata'], in_metadata, self.metadata_FEE_param_names, fixed_params)
+        # TODO: Add code here to combine in_metadata with output. Then call FEE function to get the force and also get the Force uncertainty.
         # Pull out only the metadata parameters that we are estimating
         unk_keys = self.hparams['unknown_FEE_params']
         logvar_keys = [key+"_logvar" for key in self.hparams['unknown_FEE_params_logvars'] if key in unk_keys ]
         keys = unk_keys+ logvar_keys
         metadata = {key: output['metadata'][key].numpy() for key in keys}
+        # Append the force to the metadata
+        metadata['dig_difficulty'] = np.array([F], dtype=np.float32)
         return metadata
     
     # TODO: Determine if we need this method
