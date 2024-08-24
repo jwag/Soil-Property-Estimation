@@ -1040,16 +1040,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Pull out only the metadata parameters that we are estimating
         unk_keys = self.hparams['unknown_FEE_params']
         FEE_params = {key: output['metadata'][key].numpy() for key in unk_keys}
-        FEE_params_stds = {}
+        FEE_params_var = {}
         for key in unk_keys:
             logvar_key = key + '_logvar'
             if key in self.hparams['unknown_FEE_params_logvars']:
-                FEE_params_stds[key] = np.sqrt(np.exp(output['metadata'][logvar_key].numpy()))
+                FEE_params_var[key] = np.exp(output['metadata'][logvar_key].numpy())
             else:
-                FEE_params_stds[key] = np.sqrt(np.exp(in_metadata[logvar_key].numpy()))
+                FEE_params_var[key] = np.exp(in_metadata[logvar_key].numpy())
         # Append the force to the metadata
         FEE_params['dig_difficulty'] = np.array([F], dtype=np.float32)
-        return FEE_params, FEE_params_stds
+        return FEE_params, FEE_params_var
     
     # TODO: Determine if we need this method
     # def validation_epoch_end(self, outputs):
