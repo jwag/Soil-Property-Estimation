@@ -296,6 +296,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         # Input the pointclouds into the EM
         elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        # print("Blade X Position: {}".format(T_MG1[0,3]))
         FEE_em_params = None
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
         if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
@@ -341,7 +342,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         if RECORD_MODE == 'record':
             obs, reward, done, info = env.step(a_full[[0,2]])
             if s % 5 == 0:
-                env.set_overlay_text('Cut Depths d: {}, d_prime: {}'.format(d, d_prime))
+                env.set_overlay_text('Cut Depths d: {}, d_prime: {}, X Position: {}'.format(d, d_prime, T_MG1[0,3]))
         
         if EST_SOIL_PROPS and FEE_em_params is not None:
             # Now test computing soil properties
@@ -425,6 +426,24 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             else:
                 layer_truth_str = None
 
+            # Debugging coordinate frames of plots. Leaving for future reference
+            # Mark edges of map
+            # layer[0,:] = 0.1
+            # layer[-1,:] = 0.4
+            # # Mark center 
+            # if elevation.param.cell_n % 2 == 0:
+            #     layer[nrows//2-1,:] = 0.1
+            #     layer[nrows//2,:] = 0.2
+            # elif elevation.param.cell_n % 2 == 1:
+            #     layer[nrows//2,:] = 0.3
+            # # nOw mark the start point of the blade at blade_x
+            # if options is None:
+            #     options = {}
+            #     options['blade_x'] = -7.0
+            # start_x_ind = int((options['blade_x'] - center[0,0]) / elevation.resolution + 0.5*elevation.param.cell_n)
+            # if start_x_ind >= 0 and start_x_ind < ncols:
+            #     layer[start_x_ind,:] = 0.5
+
             bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str)
             # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
             # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
@@ -480,14 +499,15 @@ def parse_filename(filename):
         raise ValueError("Filename does not match the expected pattern")
 
 if __name__== "__main__":
-    # Configure the Recording. Either 'record', 'reprocess', or 'playback_one'
+    # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
     RECORD_MODE = 'playback_one'
-    PLOT = False # Plotting for Debugging
-    DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
+    PLOT = True # Plotting for Debugging
+    # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
+    DIR_NAME = 'data_mapping/EM_Soil_Prop_Map_Aug26_debug'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
-    N = 60 * 5 # 5 seconds
+    N = 60 * 10 # 5 seconds
 
     # Configure the seeds for reproducibility
     # rnd_seed = 1
@@ -496,7 +516,10 @@ if __name__== "__main__":
     # For reprocessing
     file_start_number = 1
     # playback_one_filename = 'EM_FEEv1_soil-Clay_rd-0_depth-0.1_vel-0.3_2024-07-27--1834.07.npz'
-    playback_one_filename = 'EM_FEEv1_soil-Loam_rd-0_depth-0.3_vel-0.76_2024-07-27--2326.25.npz'
+    # playback_one_filename = 'EM_FEEv1_soil-Loam_rd-0_depth-0.3_vel-0.76_2024-07-27--2326.25.npz'
+    # playback_one_filename = 'Layer_full_60den_at_5_Fixed_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-26--1552.22.npz'
+    # playback_one_filename = 'Layer_full_60den_at_-3-1_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-27--1238.24.npz'
+    playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-28--1239.08.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -533,19 +556,19 @@ if __name__== "__main__":
         playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=True)
         print("Played Back: {}".format(playback_one_filename))
         print("----------------------------------")
-    elif RECORD_MODE == 'record':
+    elif RECORD_MODE == 'record' or RECORD_MODE == 'record_one':
         # Setup The Environment
         env = gym.make('simple-blade-v0')
-        mode = None
-        # mode = 'human_vortex'
+        # mode = None
+        mode = 'human_vortex'
         plt.ioff()
         # env.render(mode)
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = 'EM_FEEv1'
-        randomize_hm = True
-        randomize_slope = True
+        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth'
+        randomize_hm = False
+        randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
         insert_obstacle = None
         obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
@@ -556,7 +579,7 @@ if __name__== "__main__":
         particle_config = 'Enable' # allowing merging!
         FEE_compatible = True
 
-        randomize_command = True # Set to false for debugging controller
+        randomize_command = False # Set to false for debugging controller
 
         # Define parameter ranges
         soil_types = ["Sand", "Clay", "Loam", "Gravel"]
@@ -567,9 +590,15 @@ if __name__== "__main__":
         # For resuming interrupted trials
         start_soil_type = "Loam"
         start_relative_density = 10
-        start_cut_depth = 0.3
+        start_cut_depth = 0.1
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params
+        if RECORD_MODE == 'record_one':
+            soil_types = [start_soil_type]
+            relative_densities = [start_relative_density]
+            cut_depths = [start_cut_depth]
+            forward_velocities = [start_forward_velocity]
+            start =  False # Shouldn't matter
 
         i = 0
         I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
