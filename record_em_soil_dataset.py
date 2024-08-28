@@ -397,7 +397,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "phi", "dig_difficulty"]
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std", "dig_difficulty"]
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)
@@ -407,16 +407,21 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         # if flat_a_priori:
         #     z[z == map_z_init] = np.nan # Don't plot the initial map value
         for coloration_mode in coloration_modes:
+            take_sqrt = False
             if coloration_mode == "elevation":
                 layer = z
             else:
                 layer = np.zeros((nrows, ncols), dtype=np.float32)
                 if coloration_mode == "std_dev":
                     layer_name = "variance"
+                    take_sqrt = True
                 else:
                     layer_name = coloration_mode
+                    if "std" in coloration_mode:
+                        layer_name = layer_name.replace("_std", "_var")
+                        take_sqrt = True
                 elevation.get_map_with_name_ref(layer_name, layer)
-                if coloration_mode == "std_dev":
+                if take_sqrt:
                     layer = np.sqrt(layer)
 
             if coloration_mode == "c":
