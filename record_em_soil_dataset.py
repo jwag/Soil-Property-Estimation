@@ -397,7 +397,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std", "dig_difficulty"]
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index"]
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)

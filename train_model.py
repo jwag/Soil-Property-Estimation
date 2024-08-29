@@ -1028,14 +1028,16 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # renormalize the data
         output = self.inverse_normalize_transform(out_dict)
         in_metadata = self.inverse_normalize_transform.inverse_normalize_metadata(batch['metadata'], scale_only=False)
-        d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626; vx_eval=1.0; vz_eval=0.0
-        # if 's_q' in dz.hparams['fixed_learnable_FEE_params']:
-        #     s_q_eval = dz.model.get_fixed_learnable_FEE_param('s_q')
-        #     print("!!!!!!!!!!!!!!!!Learned Fixed Param s_q_eval: {:.2f} !!!!!!!!!!!!!!!!!!!!!!".format(s_q_eval))
-        # else:
-        # s_q_eval = None
-        fixed_params = {'d': d_eval, 'Q': Q_eval, 'w': w_eval, 'alpha': alpha_eval, 'rho': rho_eval, 'vx': vx_eval, 'vz': vz_eval} #, 's_q': s_q_eval}
-        F, Fx, Fz = get_dig_difficulty_FEE_force(output['metadata'], in_metadata, self.metadata_FEE_param_names, fixed_params)
+        do_dig_difficulty = False # Disable for now that we have it as EM plugin
+        if do_dig_difficulty:
+            d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626; vx_eval=1.0; vz_eval=0.0
+            # if 's_q' in dz.hparams['fixed_learnable_FEE_params']:
+            #     s_q_eval = dz.model.get_fixed_learnable_FEE_param('s_q')
+            #     print("!!!!!!!!!!!!!!!!Learned Fixed Param s_q_eval: {:.2f} !!!!!!!!!!!!!!!!!!!!!!".format(s_q_eval))
+            # else:
+            # s_q_eval = None
+            fixed_params = {'d': d_eval, 'Q': Q_eval, 'w': w_eval, 'alpha': alpha_eval, 'rho': rho_eval, 'vx': vx_eval, 'vz': vz_eval} #, 's_q': s_q_eval}
+            F, Fx, Fz = get_dig_difficulty_FEE_force(output['metadata'], in_metadata, self.metadata_FEE_param_names, fixed_params)
         # TODO: Add code here to combine in_metadata with output. Then call FEE function to get the force and also get the Force uncertainty.
         # Pull out only the metadata parameters that we are estimating
         unk_keys = self.hparams['unknown_FEE_params']
@@ -1047,8 +1049,10 @@ class DozerSoilPropEstModel(pl.LightningModule):
                 FEE_params_var[key] = np.exp(output['metadata'][logvar_key].numpy())
             else:
                 FEE_params_var[key] = np.exp(in_metadata[logvar_key].numpy())
-        # Append the force to the metadata
-        FEE_params['dig_difficulty'] = np.array([F], dtype=np.float32)
+        if do_dig_difficulty:
+            FEE_params['dig_difficulty'] = np.array([F], dtype=np.float32)
+            # Append the force to the metadata
+            FEE_params['dig_difficulty'] = np.array([F], dtype=np.float32)
         return FEE_params, FEE_params_var
     
     # TODO: Determine if we need this method
