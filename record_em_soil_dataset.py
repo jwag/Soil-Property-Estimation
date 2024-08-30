@@ -35,19 +35,22 @@ xp = cp
 # This controller assumes a velocity tracking controller exists for the tracking of the desired velocity(in x direction)
 # and an IK controller exists for 
 class BulldozerBladeController:
-    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 20.0, max_z_change=0.02):
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 20.0, max_z_change=0.02, seed = None):
         self.set_setpoints(desired_velocity, desired_depth)
         # These gains are tuned to produce a relatively smooth entrance into the soil
         # and then a relatively smooth response to not meeting the desired velocity
         # such that the depth of cut reches an equilibrium value with only small oscillations
         self.max_velocity_error_percent = max_velocity_error_percent
         self.depth_offset = 0
-        self.vel_gain = 0.01
+        self.vel_gain = 0.5 # Proprotional gain for velocity tracking
+        self.vel_cross_P_base_gain = 0.01
         self.depth_Pgain = 3.0
         self.depth_offset_leak_rate = 0.002
-        self.max_depth_above_surface = 0.1
+        self.max_dist_above_surface = 0.1
+        self.max_depth_offset = 0.2
         self.max_z_change = max_z_change
         self.z_rel_last = None
+        self.rnd_gen = np.random.RandomState(seed)
     
     def set_setpoints(self, desired_velocity, desired_depth):
         self.desired_velocity = desired_velocity
@@ -88,6 +91,9 @@ class BulldozerBladeController:
         self.z_rel_last = z_rel
         return np.array([self.desired_velocity, z_rel], dtype=np.float32)
     
+    def sign(self, x):
+            return 1 if x >= 0 else -1
+    
     def get_action_velocity_controller(self, x_vel, pos, depth_current, randomize_command=True):
         # Returns action adjusing depth command to compensate for tracking velocity
         # action is [desired_velocity, z_relative_target]
@@ -96,38 +102,58 @@ class BulldozerBladeController:
         # Get current velocity
         current_velocity = x_vel
         # Compute velocity error. Only count positive errors
-        max_allowable_vel_error = self.desired_velocity * self.max_velocity_error_percent /100.0
+        max_allowable_vel_error = abs(self.desired_velocity * self.max_velocity_error_percent /100.0)
         velocity_error = self.desired_velocity - current_velocity
-        v_crossPgain = self.vel_gain / self.desired_velocity
-        # doffset  = v_crossPgain * ( velocity_error-max_allowable_vel_error )
-        # Only adjust depth if the velocity error is greather than the max allowable error
-        # or if we are moving faster than the desired velocity
-        if velocity_error > max_allowable_vel_error:
-            doffset  = v_crossPgain * velocity_error
+        # Closed loop velocity command (simple P controller)
+        vel_command = self.desired_velocity + self.vel_gain * velocity_error
+        vel_command = np.clip(vel_command, -1.0, 1.0) # TODO: Pull limits from env
+        v_crossPgain = self.vel_cross_P_base_gain / abs(self.desired_velocity)
+        # Only adjust the depth offset using the gain if the velocity error is greater than the max allowable error
+        # and if the velocity error is in the same direction as the desired velocity i.e. we are moving too slow
+        if abs(velocity_error) > max_allowable_vel_error and self.sign(velocity_error) == self.sign(self.desired_velocity):
+            doffset  = v_crossPgain * abs(velocity_error)
             # Only allow leak up to half of the change in depth offset to prevent stalling
             leak = min(self.depth_offset_leak_rate, doffset/2.0)
             doffset -= leak
         else:
             doffset = - self.depth_offset_leak_rate
-        # Update depth offset ensuring it is is non-negative
-        self.depth_offset = max(self.depth_offset + doffset, 0)
+        # Update depth offset ensuring it is is non-negative and less than max_depth_offset
+        self.depth_offset = np.clip(self.depth_offset + doffset, 0, self.max_depth_offset)
         
         # Obtain the modified depth command
         depth_command = self.desired_depth - self.depth_offset
-        # Limit depth command to be in [-self.max_depth_above_surface, desired_depth]
-        depth_command = np.clip(depth_command, -self.max_depth_above_surface, self.desired_depth)
+        # Limit depth command to be in [-self.max_dist_above_surface, desired_depth]
+        depth_command = np.clip(depth_command, -self.max_dist_above_surface, self.desired_depth)
         z_rel = self.get_relative_z(depth_command, depth_current, pos, self.depth_Pgain)
         self.z_rel_last = z_rel
 
-        return np.array([self.desired_velocity, z_rel], dtype=np.float32)
+        return np.array([vel_command, z_rel], dtype=np.float32)
     
     # Randomize desired velocity and depth using a random walk
     def randomize_desired(self):
-        self.desired_velocity += np.random.uniform(-0.01,0.01) 
-        self.desired_depth += np.random.uniform(-0.005,0.005)
-        self.desired_velocity = np.clip(self.desired_velocity,0.2, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_velocity += self.rnd_gen.uniform(-0.01,0.01) 
+        self.desired_depth += self.rnd_gen.uniform(-0.005,0.005)
+        self.desired_velocity = np.clip(self.desired_velocity,-1.0, 1.0) # TODO: Fix this self.env.max_speed
         self.desired_depth = np.clip(self.desired_depth,0.05,0.3) # TODO: FIx this self.env.blade_min_rel_z_pos
-
+    
+    def set_desired(self, action):
+        # Set the desired velocity and depth from the action
+        # action here is [desired_velocity, relative_depth_target]
+        # Reduce the depth offset by the decrease in the depth command
+        # in addition to the depth offset change
+        depth_offset_decrease = np.clip(self.desired_depth - action[1], 0, self.desired_depth)
+        self.depth_offset = np.clip(self.depth_offset - depth_offset_decrease, 0, self.max_depth_offset)        
+        # if self.sign(action[0]) != self.sign(self.desired_velocity):
+        #     # Changing direction of travel so reset the depth offset
+        #     self.depth_offset = 0
+        # Clip the desired velocity and depth to the limits
+        self.desired_velocity = np.clip(action[0], -1.0, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_depth = np.clip(action[1], -self.max_dist_above_surface, 0.3)
+    
+    def get_desired(self):
+        # Get the desired velocity and depth
+        # return as action with [desired_velocity, z_relative_target]
+        return np.array([self.desired_velocity, self.desired_depth], dtype=np.float32)
 
 
 def get_em_params(em_config_name = 'vortex_simple_blade'):
@@ -150,7 +176,7 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
     return param
 
 
-def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True):
+def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True, use_manual_control=False):
     EST_SOIL_PROPS = False
     if EST_SOIL_PROPS:
         checkpoint_path = './lightning_logs/Elevation-Mapping1-phys_inf/lightning_logs/version_42/checkpoints/last.ckpt'
@@ -274,8 +300,11 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         # is available for the soil property estimation network. This is how the network was trained, but this could
         # be changed if needed.
         if RECORD_MODE == 'record':
-            dir_d = np.array([1.0, 0.0], dtype=np.float32) # Direction of travel we want FEE params for
+            dir_d = np.array([vx, 0.0], dtype=np.float32) # Direction of travel we want FEE params for
             d_prime, d = elevation.get_GET_depth('simple_flat_blade', M_r_MG[-1], dir_d)
+            # OVERRIDE d_prime to be based on position only now to reduce EM dependence for reproducability test
+            # TODO: Remove this line when ready to test with EM
+            # d_prime = -obs['position'][1]
             # print("d_prime: {}, d: {}".format(d_prime, d))
             if s < map_startup_steps:
                 # Have blade maintain be raised up and vehicle move forward to build map of the terrain
@@ -286,6 +315,14 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             elif s < map_startup_steps + controller_startup_steps:
                 a = controller.get_action_no_adjustment(obs['velocity'][0], obs['position'], d_prime)
             else:
+                if use_manual_control:
+                    # Use manual control to increment the depth and velocity commands
+                    curr_des = controller.get_desired()
+                    curr_des[1] *= -1.0 # Invert the depth command for flipping keyboard control
+                    new_des = env.get_keyboard_action(curr_des.copy())
+                    new_des[1] *= -1.0 # Invert the depth command back
+                    controller.set_desired(new_des)
+                
                 a = controller.get_action_velocity_controller(obs['velocity'][0], obs['position'], d_prime, randomize_command)
             
             a_full = env.get_full_action(a, input_action_type='relative')
@@ -505,18 +542,19 @@ def parse_filename(filename):
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
-    RECORD_MODE = 'playback_one'
+    RECORD_MODE = 'record_one'
+    use_manual_control = True
     PLOT = True # Plotting for Debugging
     # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
     DIR_NAME = 'data_mapping/EM_Soil_Prop_Map_Aug26_debug'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
-    N = 60 * 10 # 5 seconds
+    N = 60 * 45 # 5 seconds
 
     # Configure the seeds for reproducibility
     # rnd_seed = 1
-    rnd_seed = None
+    rnd_seed = 1
 
     # For reprocessing
     file_start_number = 1
@@ -524,7 +562,8 @@ if __name__== "__main__":
     # playback_one_filename = 'EM_FEEv1_soil-Loam_rd-0_depth-0.3_vel-0.76_2024-07-27--2326.25.npz'
     # playback_one_filename = 'Layer_full_60den_at_5_Fixed_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-26--1552.22.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-27--1238.24.npz'
-    playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-28--1239.08.npz'
+    # playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-28--1239.08.npz'
+    playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv0_start_-7_.1depth_noparticle_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-29--0930.26.npz' # Need to set NO_PARTICLE to True in the elevation_map
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -571,7 +610,7 @@ if __name__== "__main__":
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth'
+        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_trans_manual_multipassv0'
         randomize_hm = False
         randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
@@ -651,7 +690,7 @@ if __name__== "__main__":
                             FEE_compatible=FEE_compatible)
                         target_commands = np.array([forward_velocity, cut_depth])
                         # TODO: Remove mode and put into options
-                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command)
+                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command, use_manual_control=use_manual_control)
                         # Print percentage completion and number of trials
                         i += 1
                         debug = 0
