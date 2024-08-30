@@ -35,7 +35,7 @@ xp = cp
 # This controller assumes a velocity tracking controller exists for the tracking of the desired velocity(in x direction)
 # and an IK controller exists for 
 class BulldozerBladeController:
-    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 20.0, max_z_change=0.02, seed = None):
+    def __init__(self, desired_velocity, desired_depth, max_velocity_error_percent = 20.0, max_z_change=0.02, seed = None, allow_reverse=False):
         self.set_setpoints(desired_velocity, desired_depth)
         # These gains are tuned to produce a relatively smooth entrance into the soil
         # and then a relatively smooth response to not meeting the desired velocity
@@ -43,6 +43,12 @@ class BulldozerBladeController:
         self.max_velocity_error_percent = max_velocity_error_percent
         self.depth_offset = 0
         self.vel_gain = 0.5 # Proprotional gain for velocity tracking
+        # TODO: Should get these limits from the environment, env.max_speed or something
+        if allow_reverse:
+            self.min_vel = -1.0
+        else:
+            self.min_vel = 0.2
+        self.max_vel = 1.0
         self.vel_cross_P_base_gain = 0.01
         self.depth_Pgain = 3.0
         self.depth_offset_leak_rate = 0.002
@@ -106,7 +112,7 @@ class BulldozerBladeController:
         velocity_error = self.desired_velocity - current_velocity
         # Closed loop velocity command (simple P controller)
         vel_command = self.desired_velocity + self.vel_gain * velocity_error
-        vel_command = np.clip(vel_command, -1.0, 1.0) # TODO: Pull limits from env
+        vel_command = np.clip(vel_command, self.min_vel, self.max_vel)
         v_crossPgain = self.vel_cross_P_base_gain / abs(self.desired_velocity)
         # Only adjust the depth offset using the gain if the velocity error is greater than the max allowable error
         # and if the velocity error is in the same direction as the desired velocity i.e. we are moving too slow
@@ -147,7 +153,7 @@ class BulldozerBladeController:
         #     # Changing direction of travel so reset the depth offset
         #     self.depth_offset = 0
         # Clip the desired velocity and depth to the limits
-        self.desired_velocity = np.clip(action[0], -1.0, 1.0) # TODO: Fix this self.env.max_speed
+        self.desired_velocity = np.clip(action[0],self.min_vel, self.max_vel)
         self.desired_depth = np.clip(action[1], -self.max_dist_above_surface, 0.3)
     
     def get_desired(self):
@@ -486,7 +492,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # if start_x_ind >= 0 and start_x_ind < ncols:
             #     layer[start_x_ind,:] = 0.5
 
-            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str)
+            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str, colormap='viridis')
             # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
             # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
         # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
@@ -542,28 +548,28 @@ def parse_filename(filename):
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
-    RECORD_MODE = 'record_one'
-    use_manual_control = True
+    RECORD_MODE = 'playback_one'
+    use_manual_control = False
     PLOT = True # Plotting for Debugging
     # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
     DIR_NAME = 'data_mapping/EM_Soil_Prop_Map_Aug26_debug'
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
-    N = 60 * 45 # 5 seconds
+    N = 60 * 15 # 15 seconds
 
     # Configure the seeds for reproducibility
     # rnd_seed = 1
-    rnd_seed = 1
+    rnd_seed = None # TODO: SET TO None for dataset recording
+    # WARNING: EM does not seem to be able to be made reproducible currently. IDK what the source of this is.
+    # This affects the controller as well because it uses the EM to get the depth of cut.
+    # For flat ground the blade z pos can be used in place of d_prime, (see action selection in record_run)
 
     # For reprocessing
     file_start_number = 1
-    # playback_one_filename = 'EM_FEEv1_soil-Clay_rd-0_depth-0.1_vel-0.3_2024-07-27--1834.07.npz'
-    # playback_one_filename = 'EM_FEEv1_soil-Loam_rd-0_depth-0.3_vel-0.76_2024-07-27--2326.25.npz'
-    # playback_one_filename = 'Layer_full_60den_at_5_Fixed_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-26--1552.22.npz'
-    # playback_one_filename = 'Layer_full_60den_at_-3-1_trans_test_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-27--1238.24.npz'
-    # playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv7_start_-7_.1depth_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-28--1239.08.npz'
-    playback_one_filename = 'Layer_full_60den_at_-3-1_trans_testv0_start_-7_.1depth_noparticle_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-29--0930.26.npz' # Need to set NO_PARTICLE to True in the elevation_map
+    playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
+    # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
+    # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-30--1404.03.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -610,7 +616,7 @@ if __name__== "__main__":
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_trans_manual_multipassv0'
+        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual'
         randomize_hm = False
         randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
@@ -622,6 +628,7 @@ if __name__== "__main__":
         blade_vx = 0.0
         particle_config = 'Enable' # allowing merging!
         FEE_compatible = True
+        allow_reverse = use_manual_control # Allow reverse for manual control
 
         randomize_command = False # Set to false for debugging controller
 
@@ -634,7 +641,7 @@ if __name__== "__main__":
         # For resuming interrupted trials
         start_soil_type = "Loam"
         start_relative_density = 10
-        start_cut_depth = 0.1
+        start_cut_depth = 0.2
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params
         if RECORD_MODE == 'record_one':
@@ -662,7 +669,7 @@ if __name__== "__main__":
                             i += 1
                             continue
                         # else: # start == True
-                        controller = BulldozerBladeController(forward_velocity, cut_depth)
+                        controller = BulldozerBladeController(forward_velocity, cut_depth, allow_reverse=allow_reverse)
                         timestr = time.strftime("%Y-%m-%d--%H%M.%S")
                         configstr = "_soil-{}_rd-{}_depth-{}_vel-{}_".format(soil_type, relative_density, cut_depth, forward_velocity)
                         filename = DIR_NAME+"/"+TRIAL_NAME_PREFIX + configstr + timestr + ".npz"
