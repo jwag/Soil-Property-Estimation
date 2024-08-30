@@ -548,7 +548,7 @@ def parse_filename(filename):
 
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
-    RECORD_MODE = 'record_one'
+    RECORD_MODE = 'playback_one'
     use_manual_control = False
     PLOT = True # Plotting for Debugging
     # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
@@ -570,6 +570,8 @@ if __name__== "__main__":
     playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-30--1404.03.npz'
+    # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
+    # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v1_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1703.03.npz' # Not great
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -616,9 +618,9 @@ if __name__== "__main__":
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = 'Layer_full_60den_at_-3-1_cleanedupv2_.1depth_rnd_terr'
+        TRIAL_NAME_PREFIX = '.1depth_rnd_terr_small_layer-3to-2v1'
         randomize_hm = True
-        randomize_slope = True
+        randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
         insert_obstacle = None
         obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
@@ -629,7 +631,7 @@ if __name__== "__main__":
         particle_config = 'Enable' # allowing merging!
         FEE_compatible = True
         allow_reverse = use_manual_control # Allow reverse for manual control
-        insert_soil_layer = False
+        insert_soil_layer = True
 
         randomize_command = False # Set to false for debugging controller
 
@@ -642,7 +644,7 @@ if __name__== "__main__":
         # For resuming interrupted trials
         start_soil_type = "Loam"
         start_relative_density = 10
-        start_cut_depth = 0.2
+        start_cut_depth = 0.1
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params
         if RECORD_MODE == 'record_one':
