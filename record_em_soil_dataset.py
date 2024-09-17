@@ -385,8 +385,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         if RECORD_MODE == 'record':
             obs, reward, done, info = env.step(a_full[[0,2]])
             if s % 5 == 0:
-                env.set_overlay_text('Cut Depths d: {}, d_prime: {}, X Position: {}'.format(d, d_prime, T_MG1[0,3]))
-        
+                if d is not None and d_prime is not None:
+                    env.set_overlay_text('Cut Depth d_prime: {:.2f}, X Position: {:.2f}'.format(d_prime.item(), T_MG1[0,3].item()))
+                else:
+                    env.set_overlay_text('Cut Depth d_prime: N/A, X Position: {:.2f}'.format(T_MG1[0,3].item()))
         if EST_SOIL_PROPS and FEE_em_params is not None:
             # Now test computing soil properties
             # First must form dictionary of input data
@@ -440,7 +442,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index"]
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", 'd']
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)
@@ -549,7 +551,7 @@ def parse_filename(filename):
 if __name__== "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
     RECORD_MODE = 'playback_one'
-    use_manual_control = False
+    use_manual_control = True
     PLOT = True # Plotting for Debugging
     # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
     DIR_NAME = 'data_mapping/EM_Soil_Prop_Map_Aug26_debug'
@@ -559,19 +561,20 @@ if __name__== "__main__":
     N = 60 * 15 # 15 seconds
 
     # Configure the seeds for reproducibility
-    # rnd_seed = 1
-    rnd_seed = None # TODO: SET TO None for dataset recording
+    rnd_seed = 3
+    # rnd_seed = None # TODO: SET TO None for dataset recording
     # WARNING: EM does not seem to be able to be made reproducible currently. IDK what the source of this is.
     # This affects the controller as well because it uses the EM to get the depth of cut.
     # For flat ground the blade z pos can be used in place of d_prime, (see action selection in record_run)
 
     # For reprocessing
     file_start_number = 1
-    playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
+    # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-30--1404.03.npz'
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v1_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1703.03.npz' # Not great
+    playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -618,8 +621,8 @@ if __name__== "__main__":
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = '.1depth_rnd_terr_small_layer-3to-2v1'
-        randomize_hm = True
+        TRIAL_NAME_PREFIX = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0'
+        randomize_hm = False
         randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
         insert_obstacle = None
