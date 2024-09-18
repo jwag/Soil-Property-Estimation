@@ -1028,6 +1028,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # renormalize the data
         output = self.inverse_normalize_transform(out_dict)
         in_metadata = self.inverse_normalize_transform.inverse_normalize_metadata(batch['metadata'], scale_only=False)
+        # Un-normalize the measured cutting Force to include in the output for plotting
+        in_force = {}
+        in_force['cuttingForce'] = batch['cuttingForce']
+        in_force['metadata']= {'normalized': batch['metadata']['normalized']}
+        in_force_un = self.inverse_normalize_transform(in_force)
         do_dig_difficulty = False # Disable for now that we have it as EM plugin
         if do_dig_difficulty:
             d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626; vx_eval=1.0; vz_eval=0.0
@@ -1042,6 +1047,9 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Pull out only the metadata parameters that we are estimating
         unk_keys = self.hparams['unknown_FEE_params']
         FEE_params = {key: output['metadata'][key].numpy() for key in unk_keys}
+        # Add Force Magnitude as output for plotting/debugging
+        # TODO: Could make max if we want instead
+        FEE_params['MeanCuttingForceMag'] = np.array(torch.mean(torch.sqrt(in_force_un['cuttingForce'][:,:,0]**2 + in_force_un['cuttingForce'][:,:,1]**2 ), axis=1),dtype=np.float32)
         FEE_params_var = {}
         for key in unk_keys:
             logvar_key = key + '_logvar'

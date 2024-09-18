@@ -357,6 +357,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
                 start_step = max(0, s - (sample_len-1))
                 soil_nn_input['position'] = recording_pos[start_step:s+1]
                 soil_nn_input['velocity'] = recording_vel[start_step:s+1]
+                soil_nn_input['cuttingForce'] = recording_force[start_step:s+1] # Only used for plotting force layer on map
                 soil_nn_input['action'] = recording_action[start_step:s+1]
                 # NOTE: When running live, previously the action at time s was not known until after this point
                 # because the controller wasn't run until after the EM update. However, now the action is computed
@@ -400,6 +401,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             soil_nn_input['velocity'] = recording_vel[start_step:s+1]
             # TODO: Think about how to handle the action as it is delayed by 1 step when live if done above after GET sweep.
             soil_nn_input['action'] = recording_action[start_step:s+1]
+            # The force is only included for plotting purposes as a comparison to the FEE Index
+            # It is not a required input for the estimation at run time
+            soil_nn_input['cuttingForce'] = recording_force[start_step:s+1]
 
             # soil_nn_input['position'] = recording_pos
             # soil_nn_input['velocity'] = recording_vel
@@ -442,7 +446,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", 'd']
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", 'd', 'MeanCuttingForceMag']
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)
