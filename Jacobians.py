@@ -2,8 +2,8 @@ import torch
 
 
 # This file was partially automatically generated using SymPy with the file: c:\Users\RDCERWJW\Documents\REO\code\soil-property-estimation
-# on 2024-01-22 14:59:36
-# at commit: 8058dafe70ffff6feb61233e33cdcc483778b097
+# on 2024-09-19 13:08:09
+# at commit: a7431cff248ffafa90e9283a4c1066bb5609dd61
 
 
 ########################### Jacobians ###########################
@@ -130,6 +130,7 @@ def FEE_jacobian(phi, c, gamma, delta, c_a, d, alpha, rho, beta, w, Q, s_q, vx, 
 	dF_dw = N_a*c_a_prime*d + N_c*c*d + N_gamma*d.pow(2)*gamma
 	J_w = (dF_dw*fxz_.T).T
 	J['w'] = J_w
+
 
 	return J
 

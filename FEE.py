@@ -12,7 +12,7 @@ def cot(r_angle):
 
 
 
-def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, Fx_dir = 1.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
+def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0, Fx_dir = 1.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False, return_components=False):
 
     # ## Parameters
     # # Soil properties
@@ -86,7 +86,7 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
 
         return N_gamma
 
-    def FEE_fn(beta, print_ang_sum=False, print_components=False):
+    def FEE_fn(beta, print_ang_sum=False, print_components=False, return_components=False):
 
         # Model outputs
         # beta:                   soil failure angle
@@ -94,15 +94,17 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
 
         angsum_no_limits = delta + rho + phi + beta
         angsum = clip_angsum(angsum_no_limits)
+        D = math.sin(angsum)
+        A = 1/D
 
         # Weight of soil wedge coeficient
         N_gamma = N_gamma_fn(beta,print_ang_sum)
         # Surcharge force coeficient
-        N_Q = ( math.sin(alpha + phi + beta)) / ( math.sin(angsum) )
+        N_Q = ( math.sin(alpha + phi + beta)) / D
         # Cohesive/Normal forces?
-        N_c = ( math.cos(phi) ) / ( math.sin(beta) * math.sin(angsum) )
+        N_c = ( math.cos(phi) ) / ( math.sin(beta) * D )
         # Adhesive force coeficient
-        N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * math.sin(angsum) )
+        N_a = ( - math.cos(rho + phi + beta)) / ( math.sin(rho) * D )
 
         C_gamma = w * (gamma * pow(d,2) * N_gamma)
         C_c = w * (c * d * N_c)
@@ -113,8 +115,11 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
             print("C_gamma = {}, C_q = {}, C_c = {}, C_a = {}".format(C_gamma, C_q, C_c, C_a))
 
         # F = w * (gamma * pow(d,2) * N_gamma + c * d * N_c + Q * N_Q + c_a * d * N_a)
-
-        return F
+        if return_components:
+            components = {"N_c": N_c, "N_gamma": N_gamma, "N_Q": N_Q, "N_a": N_a, "angsum": angsum, "D": D, "A": A, "F": F, "beta": beta}
+        else:
+            components = None
+        return F, components
 
     class MyBounds(object):
         def __init__(self, delta, rho, phi, betamax=math.pi/2, betamin= 0 , angsummin=0, angsummax=math.pi, fmin=0.0):
@@ -193,22 +198,39 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
         if print_ang_sum:
             print("beta = " + str(beta*180/math.pi))
 
-        F = FEE_fn(beta, print_ang_sum=print_ang_sum)
+        F, components = FEE_fn(beta, print_ang_sum=print_ang_sum, return_components=return_components)
     elif beta is not None:
-        F = FEE_fn(beta, print_ang_sum = print_ang_sum, print_components=print_components)
+        F, components = FEE_fn(beta, print_ang_sum = print_ang_sum, print_components=print_components, return_components=return_components)
     else:
         beta = np.arange(1/180 * math.pi, 89/180 * math.pi , 1/180 * math.pi)
-        F = np.array([FEE_fn(b) for b in beta])
+        F_list = []
+        assert return_components == False, "Cannot return components when computing multiple beta values"
+        for b in beta:
+            F, _ = FEE_fn(b)
+        components = None
+        F = np.array(F_list)
 
-    # Break into X and Z components
-    Fx = math.cos(math.pi/2-rho-delta+alpha)*F
-    Fz = math.sin(math.pi/2-rho-delta+alpha)*F
+    # Break into X and Z components using numpy
+    ang = np.pi/2 - rho - delta + alpha
+    fxz_ = np.stack((np.cos(ang), np.sin(ang)))
+    Fx = F * fxz_[0]
+    Fz = F * fxz_[1]
 
     # Flip the direction of the force if we are cutting in the negative x direction
     if Fx_dir < 0:
         Fx = -Fx
-
-    return F, beta, Fx, Fz
+    
+    if return_components:
+        # Add fxz_, delta_prime, c_a_prime, s, to components
+        components["fxz_"] = fxz_
+        components["delta_prime"] = delta
+        components["c_a_prime"] = c_a
+        components["s"] = scale
+        components["C1"] = c1
+    if return_components:
+        return F, beta, Fx, Fz, components
+    else:
+        return F, beta, Fx, Fz
 
 # Hack to get kwargs to work with FEE() without breaking other things
 def FEE_kwargs(phi=None, c=None, gamma=None, delta=None, c_a=None, d=None, alpha=None, rho=None, w=None, Q=None, s_q=0.5, vx=2.0, vz=0.0, Fx_dir = 1.0, c1=10, beta=None, min_force=True, minimizer='fast', print_ang_sum=True, print_components=False, clip_angsum=False):
