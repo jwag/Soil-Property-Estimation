@@ -446,7 +446,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", 'd', 'MeanCuttingForceMag']
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", "FEE_index_std", 'd', 'MeanCuttingForceMag']
+        # Update the FEE_index layer if it is in the coloration modes
+        if "FEE_index" in coloration_modes or "FEE_index_std" in coloration_modes:
+            elevation.update_plugin(layer_name='FEE_index')
         nrows = ncols = elevation.cell_n - 2
         # Get coordinates of the map
         center = np.zeros((3,1), dtype=np.float32)
@@ -473,13 +476,16 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
                 if take_sqrt:
                     layer = np.sqrt(layer)
 
+            layer_color_rng = [None, None]
+            layer_truth_str = None
             if coloration_mode == "c":
                 layer_truth_str = "c= {:.0f} Pa".format(soil_metadata['soil_cohesion'])
             elif coloration_mode == "phi":
                 layer_truth_str = "phi= {:.2f} rad.".format(soil_metadata['soil_internal_friction_angle'])
-            else:
-                layer_truth_str = None
-
+            elif coloration_mode == "FEE_index_std":
+                # TODO: need to find a way to get ranges set in the neural network for plotting or just reproduce here
+                layer_color_rng = [0.0, 40.0e3] # 36 kPa is the max FEE force magnitude of the machine
+            
             # Debugging coordinate frames of plots. Leaving for future reference
             # Mark edges of map
             # layer[0,:] = 0.1
@@ -498,7 +504,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # if start_x_ind >= 0 and start_x_ind < ncols:
             #     layer[start_x_ind,:] = 0.5
 
-            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str, colormap='viridis')
+            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str, colormap='viridis', layer_color_rng=layer_color_rng)
             # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
             # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
         # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
