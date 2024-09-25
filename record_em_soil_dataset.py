@@ -340,6 +340,9 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         # print("Blade X Position: {}".format(T_MG1[0,3]))
+        if s >= map_startup_steps:
+            # pass
+            elevation.perform_soil_erosion('simple_flat_blade', T_MG1, dt=1.0/60)
         FEE_em_params = None
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
         if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
@@ -363,7 +366,8 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
                 # because the controller wasn't run until after the EM update. However, now the action is computed
                 # before the EM update so that it can be used for soil property estimation. In a real ROS2 based deployment,
                 # more care will need to be taken with regard to this timing.
-            
+            # TODO: Could modify input_GET_movement to track the history and decide when to update the map using min translation.
+            # This would mean we could put the erosion model in the same function and not have to worry about the timing of calling it.
             FEE_em_params, surf_points_dict = elevation.input_GET_movement('simple_flat_blade', T_MG0, T_MG1, M_r_MG, n_steps, var_h, roll=0.0, soil_nn_input=soil_nn_input)
             if FEE_em_params is not None and s < map_startup_steps:
                     warnings.warn("FEE params are not being recorded before the map is built. {} < {} and this indicates blade terrain interaction prior to recording".format(s, map_startup_steps))
@@ -419,6 +423,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             dataloader = dz.deploy_dataloader(dataset)
             metadata = dz.deploy_step(next(iter(dataloader)))
             print(metadata)
+    
+    # Perform the final erosion step once after the last sweep
+    for e in range(5):
+        elevation.perform_soil_erosion('simple_flat_blade', T_MG1, dt=10.0/60)
 
 
     end = time.time()
@@ -568,7 +576,7 @@ if __name__== "__main__":
 
     # EM Parameters
     em_params = get_em_params(em_config_name='vortex_simple_blade')
-    N = 60 * 15 # 15 seconds
+    N = 60 * 6 # 15 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 3
@@ -584,7 +592,8 @@ if __name__== "__main__":
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-30--1404.03.npz'
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v1_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1703.03.npz' # Not great
-    playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
+    # playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
+    playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_no_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-24--1610.05.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -631,7 +640,7 @@ if __name__== "__main__":
         # DIR_NAME = 'data_mapping/debug_dataset'
         if not os.path.exists(DIR_NAME):
             os.makedirs(DIR_NAME)
-        TRIAL_NAME_PREFIX = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0'
+        TRIAL_NAME_PREFIX = 'actually_flat_-3_to_-1_60_layer_manual_no_reverse_scan_v0'
         randomize_hm = False
         randomize_slope = False
         slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
