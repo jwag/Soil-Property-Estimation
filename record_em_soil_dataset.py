@@ -340,9 +340,6 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
         # print("Blade X Position: {}".format(T_MG1[0,3]))
-        if s >= map_startup_steps:
-            # pass
-            elevation.perform_soil_erosion('simple_flat_blade', T_MG1, dt=1.0/60)
         FEE_em_params = None
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
         if (np.linalg.norm(T_MG1[:3,3] - T_MG0[:3,3]) > em_min_translation or # Ensuring the blade has moved a minimum distance
@@ -424,10 +421,6 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             metadata = dz.deploy_step(next(iter(dataloader)))
             print(metadata)
     
-    # Perform the final erosion step once after the last sweep
-    for e in range(5):
-        elevation.perform_soil_erosion('simple_flat_blade', T_MG1, dt=10.0/60)
-
 
     end = time.time()
     print ("Average FPS: {}".format(M/(end-start)))
