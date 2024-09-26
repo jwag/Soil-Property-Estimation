@@ -524,7 +524,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
         # Plotting
         # TODO: Add plot for estimated FEE params and forces
-        FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window) # vel_scaling=True, override_sq=True, s_q=0.5)
+        FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window, override_sq=True, s_q=1.0) # vel_scaling=True, override_sq=True, s_q=0.5)
         # FEE.plot_FEE_vs_measured(data)
         # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
         # FEE.plot_forces(data)
@@ -583,9 +583,9 @@ if __name__== "__main__":
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1347.58.npz'
     # playback_one_filename = 'Layer_full_60den_at_-3-1_cleanedupv2_.2depth_manual_soil-Loam_rd-10_depth-0.2_vel-0.76_2024-08-30--1404.03.npz'
-    # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
+    playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v1_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1703.03.npz' # Not great
-    # playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
+    playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
     playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_no_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-24--1610.05.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
