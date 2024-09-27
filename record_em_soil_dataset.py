@@ -182,7 +182,7 @@ def get_em_params(em_config_name = 'vortex_simple_blade'):
     return param
 
 
-def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True, use_manual_control=False):
+def record_run(N, env, options, em_params, controller, filename, mode, seed=None, PLOT=False, RECORD_MODE='record', new_filename=None, min_cut_depth_to_record=0.05, randomize_command=True, use_manual_control=False, flat_a_priori=False, no_point_cloud=False):
     EST_SOIL_PROPS = False
     if EST_SOIL_PROPS:
         checkpoint_path = './lightning_logs/Elevation-Mapping1-phys_inf/lightning_logs/version_42/checkpoints/last.ckpt'
@@ -200,6 +200,14 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
     elevation = ElevationMap(em_params)
     # end = time.time()
     # print ("Time for reset: {}".format((end-start)))
+    if flat_a_priori:
+        # Initialize map to have a zero elevaiton everywere
+        corner = em_params.true_map_length/2.0
+        map_z_init = 0.0
+        init_points = xp.array([[corner,-corner,map_z_init], [corner,corner,map_z_init], [-corner,corner,map_z_init], [-corner,-corner,map_z_init]])
+        elevation.initialize_map(init_points, method="linear")
+        # elevation.elevation_map[0,:,:] += xp.random.rand(elevation.cell_n, elevation.cell_n)*0.1
+        # elevation.elevation_map[0,:,0:5] = 0.3
 
     # Other parameters for data recording that are hard coded
     # Parameter for filtering velocity for controller and plotting FEE
@@ -267,6 +275,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # time.sleep(1)
     s0 = 0
+    s0_var = 0 # For tracking the start of the variance inflation
     if RECORD_MODE == 'record':
         vx0 = obs['velocity'][0]
     elif RECORD_MODE in ['reprocess', 'playback_one']:
@@ -337,8 +346,16 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             recording_action[s]  = a_full
         
         # Input the pointclouds into the EM
-        elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
-        elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        if not no_point_cloud:
+            elevation.input_pointcloud('lidar_front', obs['lidar_front'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+            elevation.input_pointcloud('lidar_rear', obs['lidar_rear'], point_cloud_channels, C_MB, b_r_MB, Sigma_b_r_MB, Sigma_Theta_MB)
+        # Update the time layer and inflate the variance at the specified rate
+        dt = (s - s0_var)/60.0
+        if dt >= em_params.time_interval:
+            # TODO: probably just have these functions combined in the future
+            elevation.update_time(dt)
+            elevation.update_variance(dt)
+            s0_var = s
         # print("Blade X Position: {}".format(T_MG1[0,3]))
         FEE_em_params = None
         # Update the EM with blade movement either if the blade has moved a minimum distance or changed direction
@@ -447,7 +464,7 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', "FEE_index", "FEE_index_std", 'd', 'MeanCuttingForceMag']
+        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', 'time', "FEE_index", "FEE_index_std", 'd', 'MeanCuttingForceMag']
         # Update the FEE_index layer if it is in the coloration modes
         if "FEE_index" in coloration_modes or "FEE_index_std" in coloration_modes:
             elevation.update_plugin(layer_name='FEE_index')
@@ -457,8 +474,8 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         elevation.get_position(center)
         z = np.zeros((nrows, ncols), dtype=np.float32)
         elevation.get_map_with_name_ref("elevation", z)
-        # if flat_a_priori:
-        #     z[z == map_z_init] = np.nan # Don't plot the initial map value
+        if flat_a_priori:
+            z[z == map_z_init] = np.nan # Don't plot the initial map value
         for coloration_mode in coloration_modes:
             take_sqrt = False
             if coloration_mode == "elevation":
@@ -533,11 +550,11 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         # FEE.plot_depth(data)
         plt.show()
 
-def reprocess_run(em_params, filename, new_filename, seed=None, PLOT=False):
-    record_run(0, None, None, em_params, None, filename, None, seed=seed, PLOT=PLOT, RECORD_MODE='reprocess', new_filename=new_filename,)
+def reprocess_run(em_params, filename, new_filename, seed=None, PLOT=False, flat_a_priori=False, no_point_cloud=False):
+    record_run(0, None, None, em_params, None, filename, None, seed=seed, PLOT=PLOT, RECORD_MODE='reprocess', new_filename=new_filename,flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
 
-def playback_one_run(em_params, filename, seed=None, PLOT=False):
-    record_run(0, None, None, em_params, None, filename, None, seed=seed, PLOT=PLOT, RECORD_MODE='playback_one')
+def playback_one_run(em_params, filename, seed=None, PLOT=False, flat_a_priori=False, no_point_cloud=False):
+    record_run(0, None, None, em_params, None, filename, None, seed=seed, PLOT=PLOT, RECORD_MODE='playback_one', flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
 
 import re
 
@@ -563,6 +580,8 @@ if __name__== "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', or 'playback_one'
     RECORD_MODE = 'playback_one'
     use_manual_control = True
+    flat_a_priori = False
+    no_point_cloud = False
     PLOT = True # Plotting for Debugging
     # DIR_NAME = 'data_mapping/EM_Dataset_July27_debug'
     DIR_NAME = 'data_mapping/EM_Soil_Prop_Map_Aug26_debug'
@@ -586,7 +605,7 @@ if __name__== "__main__":
     playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1657.45.npz' # Ok for rnd terrain
     # playback_one_filename = '.1depth_rnd_terr_small_layer-3to-2v1_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-08-30--1703.03.npz' # Not great
     playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_w_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-09--2126.44.npz'
-    playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_no_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-24--1610.05.npz'
+    # playback_one_filename = 'actually_flat_-3_to_-1_60_layer_manual_no_reverse_scan_v0_soil-Loam_rd-10_depth-0.1_vel-0.76_2024-09-24--1610.05.npz'
     if RECORD_MODE == 'reprocess':
         NEW_DIR_NAME = DIR_NAME+'_reprocessed'
         if not os.path.exists(NEW_DIR_NAME):
@@ -610,7 +629,7 @@ if __name__== "__main__":
             # Parse string filename to replace DIR_NAME with NEW_DIR_NAME
             # TODO: Resume work here once we have a file recorded
             new_filename = filename.replace(DIR_NAME, NEW_DIR_NAME)
-            reprocess_run(em_params, filename, new_filename, seed=rnd_seed, PLOT=PLOT)
+            reprocess_run(em_params, filename, new_filename, seed=rnd_seed, PLOT=PLOT, flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
             print("Reprocessed: {}".format(new_filename))
             print("----------------------------------")
             i += 1
@@ -620,7 +639,7 @@ if __name__== "__main__":
         print("----------------------------------")
         print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
         print("Playback: {}".format(playback_one_filename))
-        playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=True)
+        playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=True, flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
         print("Played Back: {}".format(playback_one_filename))
         print("----------------------------------")
     elif RECORD_MODE == 'record' or RECORD_MODE == 'record_one':
@@ -716,7 +735,7 @@ if __name__== "__main__":
                             insert_soil_layer=insert_soil_layer)
                         target_commands = np.array([forward_velocity, cut_depth])
                         # TODO: Remove mode and put into options
-                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command, use_manual_control=use_manual_control)
+                        record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command, use_manual_control=use_manual_control, flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
                         # Print percentage completion and number of trials
                         i += 1
                         debug = 0
