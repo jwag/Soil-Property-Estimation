@@ -464,7 +464,10 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
 
     # Plot For debugging
     if PLOT:
-        coloration_modes = ["elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', 'time', "FEE_index", "FEE_index_std", 'd', 'MeanCuttingForceMag']
+        coloration_modes = ["elevation", "elevation", "std_dev", "elevation_loose", "c", "c_std", "phi", "phi_std",'gamma', 'gamma_std', 'delta', 'delta_std', 'c_a', 'c_a_std', 'time', "FEE_index", "FEE_index_std", 'd', 'MeanCuttingForceMag']
+        # make array of same length as coloration_modes to indicate if the layer is compact or not
+        compact_layers = [False for _ in range(len(coloration_modes))]
+        compact_layers[1] = True
         # Update the FEE_index layer if it is in the coloration modes
         if "FEE_index" in coloration_modes or "FEE_index_std" in coloration_modes:
             elevation.update_plugin(layer_name='FEE_index')
@@ -473,10 +476,13 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
         center = np.zeros((3,1), dtype=np.float32)
         elevation.get_position(center)
         z = np.zeros((nrows, ncols), dtype=np.float32)
+        loose = np.zeros((nrows, ncols), dtype=np.float32)
         elevation.get_map_with_name_ref("elevation", z)
+        elevation.get_map_with_name_ref("elevation_loose", loose)
+        compact = z - loose
         if flat_a_priori:
             z[z == map_z_init] = np.nan # Don't plot the initial map value
-        for coloration_mode in coloration_modes:
+        for i, coloration_mode in enumerate(coloration_modes):
             take_sqrt = False
             if coloration_mode == "elevation":
                 layer = z
@@ -521,8 +527,13 @@ def record_run(N, env, options, em_params, controller, filename, mode, seed=None
             # start_x_ind = int((options['blade_x'] - center[0,0]) / elevation.resolution + 0.5*elevation.param.cell_n)
             # if start_x_ind >= 0 and start_x_ind < ncols:
             #     layer[start_x_ind,:] = 0.5
-
-            bar_elev_map_plot(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str, colormap='viridis', layer_color_rng=layer_color_rng)
+            if compact_layers[i]:
+                elev = compact
+                elev_name = "Compact Elevation"
+            else:
+                elev = z
+                elev_name = "Elevation"
+            bar_elev_map_plot(elev, elev_name, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal", layer_truth_str=layer_truth_str, colormap='viridis', layer_color_rng=layer_color_rng)
             # surf_elev_map_plot(z, layer, nrows, elevation.resolution, center, scale_mode="equal")
             # surf_elev_map_plot_pretty(z, layer, coloration_mode, nrows, elevation.resolution, center, scale_mode="equal")
         # Set value of corners to 0.1 and -0.1 to make sure we can interpret the plot axes properly
