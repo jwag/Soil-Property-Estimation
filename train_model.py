@@ -1046,17 +1046,19 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # TODO: Add code here to combine in_metadata with output. Then call FEE function to get the force and also get the Force uncertainty.
         # Pull out only the metadata parameters that we are estimating
         unk_keys = self.hparams['unknown_FEE_params']
-        FEE_params = {key: output['metadata'][key].numpy() for key in unk_keys}
+        # Annoying that we have to move to cpu from gpu and then will later move back to gpu but with cupy not tensor...
+        FEE_params = {key: output['metadata'][key].to('cpu').numpy() for key in unk_keys}
         # Add Force Magnitude as output for plotting/debugging
         # TODO: Could make max if we want instead
-        FEE_params['MeanCuttingForceMag'] = np.array(torch.mean(torch.sqrt(in_force_un['cuttingForce'][:,:,0]**2 + in_force_un['cuttingForce'][:,:,1]**2 ), axis=1),dtype=np.float32)
+        MeanCuttingForceMag = torch.mean(torch.sqrt(in_force_un['cuttingForce'][:,:,0]**2 + in_force_un['cuttingForce'][:,:,1]**2 ), axis=1).to('cpu')
+        FEE_params['MeanCuttingForceMag'] = np.array(MeanCuttingForceMag,dtype=np.float32)
         FEE_params_var = {}
         for key in unk_keys:
             logvar_key = key + '_logvar'
             if key in self.hparams['unknown_FEE_params_logvars']:
-                FEE_params_var[key] = np.exp(output['metadata'][logvar_key].numpy())
+                FEE_params_var[key] = np.exp(output['metadata'][logvar_key].to('cpu').numpy())
             else:
-                FEE_params_var[key] = np.exp(in_metadata[logvar_key].numpy())
+                FEE_params_var[key] = np.exp(in_metadata[logvar_key].to('cpu').numpy())
         if do_dig_difficulty:
             FEE_params['dig_difficulty'] = np.array([F], dtype=np.float32)
             # Append the force to the metadata
@@ -1159,8 +1161,8 @@ class DozerSoilPropEstModel(pl.LightningModule):
         same_norm_keys_dict = build_same_norm_keys_dict()
 
         # Now build the transforms
-        normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
-        inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict)
+        normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=self.hparams.get("accelerator", "auto"))
+        inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=self.hparams.get("accelerator", "auto"))
         data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
         inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
         if data is None:
@@ -1410,7 +1412,7 @@ def dataset_helper(dataset_shorthand):
 if __name__ == '__main__':
     # TODO: Load this from file
     dataset_shorthand = 'Elevation-Mapping1_debug'
-    dataset_shorthand = 'Elevation-Mapping1'
+    # dataset_shorthand = 'Elevation-Mapping1'
     # dataset_shorthand = 'Vortex-default-thin-debug'
     data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
@@ -1550,12 +1552,14 @@ if __name__ == '__main__':
                     "v40 - v39 was better with phi, c. delta was worse, s_q ended up at .98, alpha and rho were very close to EM values. unc are allright. Try setting s_q to 1(not estimating) and increasing end2end weight.", 
                     "v41 - v40 was great. Now trying to add Q residual back in along with logvar for Q.  -Not great. ended early",
                     "v42 - Debugging saving normalization params."
+                    "v43 - Trying to debug gpu cpu issues."
                     ]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval', 'resume-train']
     task = ['resume-train','eval']
     task = ['eval']
+    task = ['train']
     
 
     # Config for loading a checkpoint. overrides hparams if not training.

@@ -678,6 +678,9 @@ def batch_std_mean_rng(loader, metadata_FEE_param_names):
                 cnt[key] = 0
             if key == 'metadata':
                 for mkey in metadata_FEE_param_names:
+                    if mkey not in sample[key]:
+                        warnings.warn('metadata key {} not found in sample'.format(mkey))
+                        continue
                     if fst_moment[key] == None:
                         fst_moment[key] = {}
                         snd_moment[key] = {}
@@ -703,6 +706,10 @@ def batch_std_mean_rng(loader, metadata_FEE_param_names):
                 mean['metadata'] = {}
                 std['metadata'] = {}
             for mkey in metadata_FEE_param_names:
+                # Don't compute std and mean for the key if it is not in the dataset
+                if mkey not in fst_moment[key]:
+                    # warnings.warn('metadata key {} not found in sample'.format(mkey))
+                    continue
                 std[key][mkey], mean[key][mkey] = compute_std_mean_from_moments(fst_moment[key][mkey], snd_moment[key][mkey], cnt[key][mkey])
                 range[key][mkey] = range[key][mkey].to(torch.float32)
                 # Possibly override the mean and std for parameters that we don't have measurements of in the dataset
@@ -711,7 +718,8 @@ def batch_std_mean_rng(loader, metadata_FEE_param_names):
                     # Force to be NaN so that it throws an error if we try to use it later
                     mean[key][mkey] = torch.tensor([np.NAN])
                     std[key][mkey] = torch.tensor([np.NAN])
-                    continue
+                    range[key][mkey] = torch.tensor([[np.NAN], [np.NAN]])
+
         else:
             std[key], mean[key] = compute_std_mean_from_moments(fst_moment[key], snd_moment[key], cnt[key])
     return std, mean, range
@@ -1120,7 +1128,7 @@ class TransformMetadata(object):
             metadata['surcharge_contribution_factor'] = self.s_q_default
 
         # A portion of these params from the metadata will be overwritten by the network estimates
-        if 'phi' in metadata:
+        if 'soil_internal_friction_angle' in metadata:
             metadata['phi'] = np.array(metadata['soil_internal_friction_angle'], dtype=self.dtype)
         if 'soil_cohesion' in metadata:
             metadata['c'] = np.array(metadata['soil_cohesion'], dtype=self.dtype)
@@ -1272,7 +1280,7 @@ class NormalizeDozerSoil(object):
     """Normalize the dataset to have zero mean and unit variance
     """
 
-    def __init__(self, mean, std, ranges, metadata_FEE_param_names, FEE_metadata_norm_method, same_norm_keys_dict):
+    def __init__(self, mean, std, ranges, metadata_FEE_param_names, FEE_metadata_norm_method, same_norm_keys_dict, accelerator='gpu'):
         self.mean = mean
         self.std = std
         self.gauss_keys = list(self.mean.keys())
@@ -1285,6 +1293,9 @@ class NormalizeDozerSoil(object):
         # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
         self.same_norm_keys_dict = same_norm_keys_dict 
         self.same_norm_keys = list(self.same_norm_keys_dict.keys())
+        # translation between pytorch lightning accelerator and device nomenclature
+        if accelerator == 'gpu':
+            self.device = 'cuda'
     
     def can_normalize(self, key):
         return key in self.gauss_keys or key in self.rng_keys or key in self.same_norm_keys
@@ -1331,7 +1342,7 @@ class NormalizeDozerSoil(object):
         if nkey in norm_sample['metadata']:
             norm_sample['metadata'][nkey] = torch.ones_like(norm_sample['metadata'][nkey], dtype=torch.bool, device=norm_sample['metadata'][nkey].device)
         else:
-            norm_sample['metadata'][nkey] = True
+            norm_sample['metadata'][nkey] = torch.tensor(1,device=self.device, dtype=torch.bool)
         return norm_sample
     
     def apply_gaussian_normalization(self, samp, mean, std, scale=1.0, scale_only=False):
@@ -1339,9 +1350,12 @@ class NormalizeDozerSoil(object):
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
             samp = torch.tensor(samp, dtype=torch.float32)
-        if samp.device.type != mean.device.type:
-            mean = mean.to(samp.device)
-            std = std.to(samp.device)
+        # Move all values to the accelerator device
+        if samp.device.type != self.device:
+            samp = samp.to(self.device)
+        if mean.device.type != self.device:
+            mean = mean.to(self.device)
+            std = std.to(self.device)
         if scale_only:
             norm_samp = samp / (std*scale)
         else:
@@ -1354,8 +1368,11 @@ class NormalizeDozerSoil(object):
     def apply_range_normalization(self, samp, v_range, scale=1.0, scale_only=False):
         if type(samp) is not torch.Tensor:
             samp = torch.tensor(samp, dtype=torch.float32)
-        if samp.device.type != v_range.device.type:
-            v_range = v_range.to(samp.device)
+        # Move all values to the accelerator device
+        if samp.device.type != self.device:
+            samp = samp.to(self.device)
+        if v_range.device.type != self.device:
+            v_range = v_range.to(self.device)
         Vrange = v_range*scale # Don't modify the original range
         if scale_only:
             norm_samp = samp / (Vrange[1] - Vrange[0])
@@ -1385,8 +1402,8 @@ class NormalizeDozerSoil(object):
             # Now normalize the FEE_params 
             if self.FEE_metadata_norm_method == 'range' and metadata_key in self.ranges.keys():
                 norm_metadata[metadata_key] = self.apply_range_normalization(metadata[metadata_key], self.ranges[metadata_key], scale_only=scale_only)
-            elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean.keys():
-                norm_metadata[metadata_key] = self.apply_gaussian_normalization(metadata[metadata_key], self.mean[key][metadata_key], self.std[key][metadata_key], scale_only=scale_only)
+            elif self.FEE_metadata_norm_method == 'gaussian' and metadata_key in self.mean['metadata'].keys():
+                norm_metadata[metadata_key] = self.apply_gaussian_normalization(metadata[metadata_key], self.mean['metadata'][metadata_key], self.std['metadata'][metadata_key], scale_only=scale_only)
             else:
                 # Don't normalize this key
                 norm_metadata[metadata_key] = metadata[metadata_key]
@@ -1396,7 +1413,7 @@ class InverseNormalize(object):
     """Apply the Inverse of the Normalization for getting value in real units
     """
 
-    def __init__(self, mean, std, ranges, FEE_metadata_norm_method, same_norm_keys_dict):
+    def __init__(self, mean, std, ranges, FEE_metadata_norm_method, same_norm_keys_dict, accelerator='cuda'):
         self.mean = mean
         self.std = std
         self.gauss_keys = list(mean.keys())
@@ -1408,6 +1425,9 @@ class InverseNormalize(object):
         # e.g. {'end2end': {'same_norm_key': 'cuttingForce', 'scale': 0.1} means use the same normalization as cuttingForce but scale it by 0.1
         self.same_norm_keys_dict = same_norm_keys_dict 
         self.same_norm_keys = list(self.same_norm_keys_dict.keys())
+        # translation between pytorch lightning accelerator and device nomenclature
+        if accelerator == 'gpu':
+            self.device = 'cuda'
 
     def __call__(self, sample, scale_only=False):
         nkey = 'normalized'
@@ -1454,9 +1474,12 @@ class InverseNormalize(object):
         # after training begins I believe that the sample is on the GPU, but not sure
         if type(samp) is not torch.Tensor:
             samp = torch.tensor(samp, dtype=torch.float32)
-        if samp.device.type != mean.device.type:
-            mean = mean.to(samp.device)
-            std = std.to(samp.device)
+        # Move all values to the accelerator device
+        if samp.device.type != self.device:
+            samp = samp.to(self.device)
+        if mean.device.type != self.device:
+            mean = mean.to(self.device)
+            std = std.to(self.device)
         stds = std*scale
         means = mean*scale
         if scale_only:
@@ -1470,9 +1493,13 @@ class InverseNormalize(object):
     # Inverse Normalize the FEE Params using ranges instead of mean and std from dataset
     def apply_inverse_range_normalization(self, samp, v_range, scale=1.0, scale_only=False):
         if type(samp) is not torch.Tensor:
-            samp = torch.tensor(samp, dtype=torch.float32)
-        if samp.device.type != v_range.device.type:
-            v_range = v_range.to(samp.device)
+            # Move to the accelerator. This will cause the range to be moved as well
+            samp = torch.tensor(samp, dtype=torch.float32).to(self.device)
+        # Move all values to the accelerator device
+        if samp.device.type != self.device:
+            samp = samp.to(self.device)
+        if v_range.device.type != self.device:
+            v_range = v_range.to(self.device)
         Vrange = v_range*scale
         if scale_only:
             inv_samp = samp*(Vrange[1] - Vrange[0])
