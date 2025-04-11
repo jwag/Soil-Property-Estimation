@@ -1,8 +1,0 @@
-[submodule "gym-simple-blade"]
-	path = gym-simple-blade
-	url = git@public.git.erdc.dren.mil:erdc_robotics/earthmoving/gym-simple-blade.git
-	branch = soil_mapping
-[submodule "elevation_mapping_cupy"]
-	path = elevation_mapping_cupy
-	url = git@public.git.erdc.dren.mil:erdc_robotics/earthmoving/elevation_mapping_cupy.git
-	branch = soil_mapping	
