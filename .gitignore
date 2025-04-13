@@ -6,3 +6,5 @@ data/
 data_mapping/
 *.pyc
 *lightning_logs*/
+*.npz
+*.pickle

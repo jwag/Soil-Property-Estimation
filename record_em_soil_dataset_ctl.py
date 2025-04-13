@@ -15,14 +15,14 @@ matplotlib.use('TkAgg')
 import FEE # TODO: Need to decide where this package should live
 
 # TODO: Make this a convenience funciton in the controller class
-def make_action_dict(u1, u2, u3, u4):
+def make_action_dict(u1, u2, u3, u4, lt, rt):
     action = {}
     action['Lift'] = u1
     action['Pitch'] = u2
     action['Roll'] = u3
     action['Yaw'] = u4
-    action['Left_Track'] = None
-    action['Right_Track'] = None
+    action['Left_Track'] = lt
+    action['Right_Track'] = rt
     action['Speed_Setpoint'] = 1500.0
     action['High_Speed_Mode'] = 0
     return action
@@ -31,11 +31,14 @@ def get_action_array(action_dict):
     return np.array([np.squeeze(action_dict['Lift']), 
                      np.squeeze(action_dict['Pitch']), 
                      np.squeeze(action_dict['Roll']), 
-                     np.squeeze(action_dict['Yaw'])], dtype=np.float32)
+                     np.squeeze(action_dict['Yaw']),
+                     np.squeeze(action_dict['Left_Track']),
+                     np.squeeze(action_dict['Right_Track'])],  dtype=np.float32)
 
 
 def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='default_filename.npz', PLOT=False):
     is_playback = env_options.get('playback', False)
+    record_raw = env_options.get('record_raw', False)
     # EST_SOIL_PROPS = False # TODO: Add back in, but do it as configuring the underlying env
     # Initialize the Recording Variables
     if env is None:
@@ -87,7 +90,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     s0 = 0
     # Initialize commands
     u1, u2, u3, u4 = 0.0, 0.0, 0.0, 0.0 # TODO: put this in the controller class and have it track return the last command when one of the inputs is invalid
-
+    lt, rt = 0.2, 0.2 
     start = time.time()
     for s in range(M):
         # Moved computing action to up here instead of after the EM update so that the action taken at timestep s
@@ -138,7 +141,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
             #         controller.set_desired(new_des)
                 
             # The action is applied at timestep s based on the state (obs) at timestep s, and will therefore affect the observation at timestep s+1
-            action = make_action_dict(u1, u2, u3, u4)
+            action = make_action_dict(u1, u2, u3, u4, lt, rt)
         else:
             # Obtain the action that was actually taken at timestep s
             action = env.unwrapped.get_next_action()
@@ -162,6 +165,9 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
 
     end = time.time()
     print ("Average FPS: {}".format(M/(end-start)))
+    # Record the raw data if requested
+    if record_raw:
+        env.unwrapped.save_raw_data()
     # Remove the old file if it exists
     if os.path.exists(recording_filename):
         os.remove(recording_filename)
@@ -262,7 +268,11 @@ def plot_recorded_data(filename, env):
 
     data = data = np.load(filename, allow_pickle=True)
     em_metadata = data['em_metadata'][()]
-    env.unwrapped.plot_test(show=False) # TODO: Rethink this...
+    # TODO: Rethink this...
+    if env is not None:
+        env.unwrapped.plot_test(show=False)
+    else:
+        plt.figure()
 
 
     # Plotting
@@ -277,9 +287,9 @@ def plot_recorded_data(filename, env):
     plt.show()
 
 
-def parse_filename(filename):
+def parse_filename(filename, is_raw=False):
     # Define the regex pattern
-    pattern = r"_soil-(?P<soil_type>Clay|Sand|Loam|Gravel)_rd-(?P<relative_density>\d+(\.\d+)?)_depth-(?P<cut_depth>\d+\.\d+)_vel-(?P<forward_velocity>\d+\.\d+)_\d{4}-\d{2}-\d{2}--\d{4}\.\d{2}\.pickle"
+    pattern = r"_soil-(?P<soil_type>Clay|Sand|Loam|Gravel)_rd-(?P<relative_density>\d+(\.\d+)?)_depth-(?P<cut_depth>\d+\.\d+)_vel-(?P<forward_velocity>\d+\.\d+)_\d{4}-\d{2}-\d{2}--\d{4}\.\d{2}" + (r"\.pickle" if is_raw else r"\.npz")
     
     # Search for the pattern in the filename
     match = re.search(pattern, filename)
@@ -296,42 +306,18 @@ def parse_filename(filename):
         raise ValueError("Filename does not match the expected pattern")
 
 if __name__ == "__main__":
-    # env = gym.make("ctl_env/CTLVxEMEnv-v0", playback=True, recorded_data_filename="test_raw_filename.pickle")
-    # obs = env.unwrapped.start_obs
-    # done = False
-    # # Load config from file
-    # config_dir = env.unwrapped.config_dir
-    # ctrl_params_file = os.path.join(config_dir, 'blade_controller.yaml')
-    # with open(ctrl_params_file, 'r') as file:
-    #     ctrl_config = yaml.safe_load(file) # TODO: Move loading of config to CTLBladeController class
-    # blade_ctrl = CTLBladeController(config=ctrl_config)
-    # while True:
-    #     s = env.unwrapped.get_timestep()
-    #     a_next = env.unwrapped.get_next_action()
-    #     # Should log the data before step.
-    #     # Log will conists of the current time, the action taken at the current time, and the current state (prior to applying the action)
-    #     # means last obs will not be recorded
-    #     if done:
-    #         print("Playback finished")
-    #         break
-    #     obs, _, _, done, _ = env.unwrapped.step_playback()
-    #     a_last = env.unwrapped.get_last_action()
-    #     assert a_next == a_last, "Actions do not match!"
-    # env.close() # TODO: implement close method for playback env
-    # debug = 0
-    # TODO: Resume here converting over from record_em_soil_dataset.py
-
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'reprocess_one'
+    RECORD_MODE = 'playback_one'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
     PLOT = True # Plotting for Debugging
-    DIR_NAME = 'data_mapping/'
+    DIR_NAME = 'data_mapping_debug/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
-    playback_one_filename = 'test_raw_filename_soil-Loam_rd-50_depth-0.0_vel-0.76_2025-04-11--1500.02.pickle'
+    reprocess_one_filename = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--0953.01.pickle'
+    playback_one_filename = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--0953.01.npz'
 
 
     # Not used during reprocessing or playback
@@ -355,7 +341,7 @@ if __name__ == "__main__":
 
         if RECORD_MODE == 'reprocess_one':
             file_start_number = 0 # TODO: Set to the file number to start at
-            files = [playback_one_filename]
+            files = [reprocess_one_filename]
         else: # RECORD_MODE == 'reprocess'
             # Get all the files in the directory
             files = os.listdir(RAW_DIR_NAME)
@@ -364,9 +350,8 @@ if __name__ == "__main__":
         I = len(files)
         i = file_start_number
         env = None
-        seed = rnd_seed
         for raw_filename in files[file_start_number:]:
-            soil_type, relative_density, cut_depth, forward_velocity = parse_filename(raw_filename)
+            soil_type, relative_density, cut_depth, forward_velocity = parse_filename(raw_filename, is_raw=True)
             full_raw_filename = RAW_DIR_NAME + '/' + raw_filename
             env_options = dict( playback = True,
                             recorded_data_filename = full_raw_filename,
@@ -377,114 +362,91 @@ if __name__ == "__main__":
             print("Reprocessing: {}".format(full_raw_filename))
             print("Trial {}/{} = {:.2f}%".format(i+1, I, (i+1)/I*100))
             recording_filename = NEW_DIR_NAME + '/' + raw_filename.replace('.pickle', '.npz')
-            env = record_run(env=env, seed=seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename)
-            seed = None # Don't need to set the seed again
+            env = record_run(env=env, seed=rnd_seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename)
+            rnd_seed = None # Don't need to set the seed again
             print("Reprocessed: {}".format(recording_filename))
             print("----------------------------------")
             i += 1
-    # elif RECORD_MODE == 'playback_one':
-    #     playback_one_filename = DIR_NAME + '/' + playback_one_filename
-    #     soil_type, relative_density, cut_depth, forward_velocity = parse_filename(playback_one_filename)
-    #     print("----------------------------------")
-    #     print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
-    #     print("Playback: {}".format(playback_one_filename))
-    #     playback_one_run(em_params, playback_one_filename, seed=rnd_seed, PLOT=True, flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
-    #     print("Played Back: {}".format(playback_one_filename))
-    #     print("----------------------------------")
-    # elif RECORD_MODE == 'record' or RECORD_MODE == 'record_one':
-    #     env = None
-    #     mode = 'human_vortex'
-    #     # plt.ioff()
-    #     if not os.path.exists(DIR_NAME):
-    #         os.makedirs(DIR_NAME)
-    #     TRIAL_NAME_PREFIX = 'debug_recording_obs'
-    #     randomize_hm = False
-    #     randomize_slope = False
-    #     slope_range = {'low': [-0.1, -0.1], 'high':[0.1, 0.1]}
-    #     insert_obstacle = None
-    #     obstacle_position = np.array([0.0,0.0]) # Make None to randomize position
-    #     randomize_z_start = False
-    #     blade_x = -7.0
-    #     randomize_x_start = False
-    #     blade_vx = 0.0
-    #     particle_config = 'Enable' # allowing merging!
-    #     FEE_compatible = True
-    #     allow_reverse = use_manual_control # Allow reverse for manual control
-    #     insert_soil_layer = True
+    elif RECORD_MODE == 'playback_one': # Really just plotting
+        playback_one_filename = DIR_NAME + '/' + playback_one_filename
+        soil_type, relative_density, cut_depth, forward_velocity = parse_filename(playback_one_filename, is_raw=False)
+        print("----------------------------------")
+        print("Playback Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
+        print("Playback: {}".format(playback_one_filename))
+        plot_recorded_data(playback_one_filename, None)
+        print("Played Back: {}".format(playback_one_filename))
+        print("----------------------------------")
+    elif RECORD_MODE == 'record' or RECORD_MODE == 'record_one':
+        env = None
+        mode = 'human_follow' # set to None for no rendering
+        record_raw = True
+        # plt.ioff()
+        if not os.path.exists(DIR_NAME):
+            os.makedirs(DIR_NAME)
+        TRIAL_NAME_PREFIX = 'debug_recording_obs'
 
+        # Define parameter ranges
+        soil_types = ["Sand", "Clay", "Loam", "Gravel"]
+        relative_densities = list(range(0, 101, 10))
+        cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
+        forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
 
-    #     # Define parameter ranges
-    #     soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-    #     relative_densities = list(range(0, 101, 10))
-    #     cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
-    #     forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
+        # For resuming interrupted trials
+        start_soil_type = "Loam"
+        start_relative_density = 10
+        start_cut_depth = 0.1
+        start_forward_velocity = 0.76
+        start = True # Set to False to start at the start_ params
+        if RECORD_MODE == 'record_one':
+            soil_types = [start_soil_type]
+            relative_densities = [start_relative_density]
+            cut_depths = [start_cut_depth]
+            forward_velocities = [start_forward_velocity]
+            start =  False # Shouldn't matter
 
-    #     # For resuming interrupted trials
-    #     start_soil_type = "Loam"
-    #     start_relative_density = 10
-    #     start_cut_depth = 0.1
-    #     start_forward_velocity = 0.76
-    #     start = True # Set to False to start at the start_ params
-    #     if RECORD_MODE == 'record_one':
-    #         soil_types = [start_soil_type]
-    #         relative_densities = [start_relative_density]
-    #         cut_depths = [start_cut_depth]
-    #         forward_velocities = [start_forward_velocity]
-    #         start =  False # Shouldn't matter
+        i = 0
+        I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
+        # Loop through all parameter combinations
+        for cut_depth in cut_depths:
+            for relative_density in relative_densities:
+                for soil_type in soil_types:
+                    for forward_velocity in forward_velocities:
+                        # For resuming interrupted trials
+                        if start == False and \
+                        soil_type == start_soil_type and \
+                        relative_density == start_relative_density and \
+                        cut_depth == start_cut_depth and \
+                        forward_velocity == start_forward_velocity:
+                            start = True
+                        elif start == False:
+                            i += 1
+                            continue
+                        # else: # start == True
+                        timestr = time.strftime("%Y-%m-%d--%H%M.%S")
+                        configstr = "_soil-{}_rd-{}_depth-{}_vel-{}_".format(soil_type, relative_density, cut_depth, forward_velocity)
+                        recording_filename = DIR_NAME+"/"+TRIAL_NAME_PREFIX + configstr + timestr + ".npz"
+                        full_raw_filename = RAW_DIR_NAME+"/"+TRIAL_NAME_PREFIX + configstr + timestr + ".pickle"
+                        # Parse filename to pull out soil_type, relative_density, cut_depth, forward_velocity
 
-    #     i = 0
-    #     I = len(soil_types) * len(relative_densities) * len(cut_depths) * len(forward_velocities)
-    #     # Loop through all parameter combinations
-    #     for cut_depth in cut_depths:
-    #         for relative_density in relative_densities:
-    #             for soil_type in soil_types:
-    #                 for forward_velocity in forward_velocities:
-    #                     # For resuming interrupted trials
-    #                     if start == False and \
-    #                     soil_type == start_soil_type and \
-    #                     relative_density == start_relative_density and \
-    #                     cut_depth == start_cut_depth and \
-    #                     forward_velocity == start_forward_velocity:
-    #                         start = True
-    #                     elif start == False:
-    #                         i += 1
-    #                         continue
-    #                     # else: # start == True
-    #                     controller = BulldozerBladeController(forward_velocity, cut_depth, allow_reverse=allow_reverse)
-    #                     timestr = time.strftime("%Y-%m-%d--%H%M.%S")
-    #                     configstr = "_soil-{}_rd-{}_depth-{}_vel-{}_".format(soil_type, relative_density, cut_depth, forward_velocity)
-    #                     filename = DIR_NAME+"/"+TRIAL_NAME_PREFIX + configstr + timestr + ".npz"
-    #                     # Parse filename to pull out soil_type, relative_density, cut_depth, forward_velocity
+                        print("----------------------------------")
+                        print("Starting Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
+                        print("Filename: {}".format(recording_filename))
+                        print("Trial {}/{} = {:.2f}%".format(i+1, I, (i+1)/I*100))
+                        print("----------------------------------")
+                        # TODO: Add options here as needed
+                        env_options = dict(soil_type=soil_type,
+                                           init_rel_density=relative_density,
+                                           record_raw=record_raw,
+                                           recorded_data_filename=full_raw_filename,
+                                           render_mode=mode)
+                        # target_commands = np.array([forward_velocity, cut_depth])
+                        env = record_run(N=N_rec, env=env, seed=rnd_seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename)
+                        rnd_seed = None # Don't need to set the seed again
+                        # Print percentage completion and number of trials
+                        i += 1
+                        debug = 0
 
-    #                     print("----------------------------------")
-    #                     print("Starting Trial with Soil Type: {}, Relative Density: {}, Cut Depth: {}, Forward Velocity: {}".format(soil_type, relative_density, cut_depth, forward_velocity))
-    #                     print("Filename: {}".format(filename))
-    #                     print("Trial {}/{} = {:.2f}%".format(i+1, I, (i+1)/I*100))
-    #                     print("----------------------------------")
-    #                     options = dict(
-    #                         randomize_hm=randomize_hm,
-    #                         randomize_slope=randomize_slope,
-    #                         slope_range=slope_range,
-    #                         insert_obstacle=insert_obstacle, 
-    #                         obstacle_position=obstacle_position,  
-    #                         blade_x=blade_x, 
-    #                         blade_vx=blade_vx,
-    #                         randomize_z_start=randomize_z_start,
-    #                         randomize_x_start=randomize_x_start, 
-    #                         plot_hm=False,
-    #                         soil_type=soil_type,
-    #                         init_rel_density=relative_density,
-    #                         particle_config=particle_config,
-    #                         FEE_compatible=FEE_compatible,
-    #                         insert_soil_layer=insert_soil_layer)
-    #                     target_commands = np.array([forward_velocity, cut_depth])
-    #                     # TODO: Remove mode and put into options
-    #                     record_run(N, env, options, em_params, controller, filename, mode, seed=rnd_seed, PLOT=PLOT, randomize_command=randomize_command, use_manual_control=use_manual_control, flat_a_priori=flat_a_priori, no_point_cloud=no_point_cloud)
-    #                     # Print percentage completion and number of trials
-    #                     i += 1
-    #                     debug = 0
-
-    #     env.close()
+    # env.close()
 
     debug = 0
     # Be nice to yourself. You are doing a good job. :)
