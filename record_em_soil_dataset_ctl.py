@@ -103,7 +103,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         if not is_playback:
             current_time = env.unwrapped.get_sim_time()
             # h_d = h_d_bias + 0.1*np.sin(2*np.pi*0.1*current_time)
-            h_d = 0.0 # TODO: Update this to be the desired depth of cut and swap des and observed
+            h_d = -0.03 # TODO: Update this to be the desired depth of cut and swap des and observed
             q2_d = 0.0
             # roll_d = roll_bias + 0.1*np.sin(2*np.pi*0.1*current_time)  # 0.0*np.pi/180 # roll is in radians, so 0 degrees
             roll_d = 0.0
@@ -267,7 +267,6 @@ def plot_recorded_data(filename, env):
 
 
     data = data = np.load(filename, allow_pickle=True)
-    em_metadata = data['em_metadata'][()]
     # TODO: Rethink this...
     if env is not None:
         env.unwrapped.plot_test(show=False)
@@ -275,15 +274,17 @@ def plot_recorded_data(filename, env):
         plt.figure()
 
 
-    # Plotting
-    # # TODO: Add plot for estimated FEE params and forces
+    # Plotting FEE stuff
+    em_metadata = data['em_metadata'][()]
+    FEE.plot_FEE_ctl(data, em_metadata,  c1=10, vel_scaling=True, window_len = 1, s_q=1.0, override_sq=True)
+    # TODO: Add plot for estimated FEE params and forces
     # FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window, override_sq=True, s_q=1.0) # vel_scaling=True, override_sq=True, s_q=0.5)
-    # # FEE.plot_FEE_vs_measured(data)
-    # # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
-    # # FEE.plot_forces(data)
+    # FEE.plot_FEE_vs_measured(data)
+    # FEE.plot_FEE_vs_measured(data, use_EM=True, em_metadata=em_metadata)
+    # FEE.plot_forces(data)
     # FEE.plot_positions(data)
-    # # FEE.plot_velocities(data)
-    # # FEE.plot_depth(data)
+    # FEE.plot_velocities(data)
+    # FEE.plot_depth(data)
     plt.show()
 
 
@@ -309,7 +310,7 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'playback_one'
+    RECORD_MODE = 'record_one'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
@@ -321,7 +322,7 @@ if __name__ == "__main__":
 
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 6 # 6 seconds
+    N_rec = 60 * 30 # 6 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 3

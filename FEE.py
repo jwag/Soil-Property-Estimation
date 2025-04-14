@@ -285,9 +285,57 @@ def plot_FEE_F_v_d(phi=0.5, c=52.5, gamma=19.5, delta=0.3, c_a_mult=0.5, alpha=0
     ax.plot(d_range[ind], F[ind], marker="o", markersize=20, markeredgecolor="red", markerfacecolor="red")
     ax.text(d_range[ind], F[ind]+(max(F)-min(F))*0.1, 'd = {:.1f}'.format(d_range[ind]) + ', F = {:.1f}'.format(F[ind]) + ', beta = {:.1f}'.format(beta[ind]*180/math.pi), fontsize=12 )
 
-def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, window_len, override_sq, old_pos):
+# TODO: Resume here modifying these to support multiple transforms...
+def R_z(theta):
+    """Rotation matrices about the z axis for a vector of thetas"""
+    theta = np.asarray(theta)
+    cos_theta = np.cos(theta)
+    sin_theta = np.sin(theta)
+    zeros = np.zeros_like(theta)
+    ones = np.ones_like(theta)
+    return np.stack([
+        np.stack([cos_theta, -sin_theta, zeros], axis=-1),
+        np.stack([sin_theta, cos_theta, zeros], axis=-1),
+        np.stack([zeros, zeros, ones], axis=-1)
+    ], axis=-2)
+
+def get_FEE_transform(blade_position, blade_orientation):
+    """Obtain the transform from the world to FEE frame (will convert world/map frame data into FEE frame data)
+    
+    The FEE frame z axis is aligned with the world frame z axis, and the frame is yawed such that the FEE x axis is equal to the 
+    projection of the blade x axis onto the world frame x-y plane. The FEE frame is located at the center point of the blade for now."""
+    
+    # Ensure blade_position is either (n, 3) or (3,)
+    if blade_position.ndim == 1 and blade_position.shape[0] == 3:
+        blade_position = blade_position.reshape(1, 3)
+    elif blade_position.ndim != 2 or blade_position.shape[1] != 3:
+        raise ValueError("blade_position must be of shape (n, 3) or (3,)")
+
+    # Ensure blade_orientation is either (n, 3) or (3,)
+    if blade_orientation.ndim == 1 and blade_orientation.shape[0] == 3:
+        blade_orientation = blade_orientation.reshape(1, 3)
+    elif blade_orientation.ndim != 2 or blade_orientation.shape[1] != 3:
+        raise ValueError("blade_orientation must be of shape (n, 3) or (3,)")
+    
+    n = blade_position.shape[0]
+    assert blade_orientation.shape[0] == n, "blade_position and blade_orientation must have the same number of rows"
+
+    yaw = blade_orientation[:,2]
+    R_FM = R_z(-yaw)
+    # This is the orientation of the blade in the world frame expressed as extrinsic euler angles
+    # We want just the yaw of the blade in the world frame
+    # TODO: Could make the FEE point the bottom of the blade instead of the center of the blade which may help with network training
+    T_FM = np.tile(np.eye(4, dtype=np.float32), (n, 1, 1))
+    T_FM[:,0:3, 0:3] = R_FM
+    T_FM[:,0:3, 3] = -blade_position[:, 0:3]
+    return T_FM
+
+# TODO: add function to transform all of the data into the FEE frame
+# def transform_FEE_data(data, T_FM):
+
+def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, window_len, override_sq):
     window_len = max(window_len, 1)
-    N = data['position'].shape[0]
+    N = data['action'].shape[0]
     metadata = data['metadata'][()]
     phi = metadata['soil_internal_friction_angle']
     delta = metadata['soil_tool_friction_angle']
@@ -304,18 +352,26 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         else:
             warnings.warn("s_q not found in metadata, using override value {}".format(s_q))
 
-    vel = data['velocity']
-    # This is the chassis x vel and blade z vel. Technically we should be using the blade x and z vel
-    # This may cause issues because the blade is not terribly stiffly connected to the chassis
-    # TODO: clean this up to get rid of loop perhaps
-    
+    # blade velocity is in m/s in world coordinates
+    vel_M = data['blade_linear_velocity']
     vx = np.zeros((N))
     vz = np.zeros((N))
-    for i in range(N):
-        b = max(0, i-window_len+1)
-        e = i+1 # end is inclusive
-        vx[i] = np.mean(vel[b:e,0])
-        vz[i] = np.mean(vel[b:e,2])
+    if not vel_scaling:
+        vx = vx*0.0 + 2.0
+        vz = vz*0.0
+    else:
+        # We need to transform this blade velocity into a coordinate frame with the z axis aligned with the world z axis
+        # and the x axis aligned with the projection of the blade x axis onto the world xy plane. Let us refer to this new frame
+        # as the FEE frame F.
+        T_FM = get_FEE_transform(data['blade_position'], data['blade_orientation'])
+        # Transform the velocity into the FEE frame
+        vel_F = np.einsum('ijk,ik->ij', T_FM[:, 0:3, 0:3], vel_M)
+        for i in range(N):
+            b = max(0, i-window_len+1)
+            e = i+1 # end is inclusive
+            vx[i] = np.mean(vel_F[b:e,0])
+            # z 
+            vz[i] = np.mean(vel_F[b:e,2])
     
     if use_EM:
         def expand_em_metadata(sweep_param, n_steps):
@@ -336,7 +392,9 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             Q_sweep = expand_em_metadata(sweep['Q'], n_steps)
             # Support having forces in the reverse direction (-x)
             F_xdir_sweep = expand_em_metadata(sweep['t_dir'][0], n_steps)
-            assert sweep['t_dir'][1] == 0, "This code does not support FEE forces in the y direction yet"
+            if abs(sweep['t_dir'][0]) < 0.8:
+                # Not sure this is an issue, but throwing this in for now
+                warnings.warn("Sweep {} has a t_dir of {} which may be a problem?".format(s, sweep['t_dir'][0])) 
             if s == 0:
                 step = step_sweep
                 d = d_sweep
@@ -355,6 +413,9 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
                 F_xdir = np.concatenate((F_xdir, F_xdir_sweep))
 
     else:
+        # TODO: if we want to not use the EM data, then we need to rework this for the CTL using the raw data and assuming a flat surface perhaps
+        # Disabling for now
+        raise NotImplementedError("EM data not implemented yet")
         # old_pos is a flag to use the old position data format:
         #     position: [blade x position, chassis z position, blade z position (bottom of blade)]
         # instead of the new format:
@@ -391,10 +452,6 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         d = d_prime * np.sin(rho)/np.sin(rho-alpha)
         N = data['position'].shape[0]
         step = np.arange(N)
-    
-    if not vel_scaling:
-        vx = vx*0.0 + 2.0
-        vz = vz*0.0
 
     # Return as a dictionary
     params =  {
@@ -564,6 +621,73 @@ def plot_FEE_vs_measured(data, use_EM=False, em_metadata=None, use_atan=False, r
     # plt.plot(d, F, marker="o", markersize=10, markeredgecolor="red", markerfacecolor="red")
     # plt.plot(d, FEE, marker="o", markersize=10, markeredgecolor="blue", markerfacecolor="blue")
 
+def plot_FEE_ctl(data, em_metadata, c1=10, vel_scaling=True, window_len = 1, s_q=0.5, override_sq=False):
+    params_em, all_param_names, variable_params_em, em_params_em, step_em = extract_FEE_params(data, use_EM=True, em_metadata=em_metadata, s_q=s_q, use_atan=False, vel_scaling=vel_scaling, window_len=window_len, override_sq=override_sq)
+    F_FEE_em, F_mag_FEE_em = compute_FEE_forces(params_em, step_em, all_param_names, variable_params_em, em_params_em, c1)
+
+    # Start with forces comparison (and depth and surcharge)
+    F = data['cutting_force']
+    Q = data['soil_weight']
+    f_fig = plt.figure()
+    f_fig.clf()
+    f_ax = f_fig.gca()
+    d_ax = f_ax.twinx()
+    f_ax.plot(F[:,0],'-r', label='X Force')
+    f_ax.plot(F[:,1],'-b', label='Z Force') # Figure out where we want to account for gravity
+    f_ax.plot(Q[:,0],'-m', label='Sensed Surcharge Z Force') # From soil weight sensor
+    f_ax.plot(step_em, params_em['Q'],'-m', label='EM Surcharge Z Force', marker='o', markersize=5)
+    f_ax.plot(step_em, F_FEE_em[:,0],'--r', label='EM FEE X Force', marker='o', markersize=5)
+    f_ax.plot(step_em, F_FEE_em[:,1],'--b', label='EM FEE Z Force', marker='o', markersize=5)
+    f_ax.set_ylabel('Force (N)')
+
+    # Second axis for cut depth
+    d_ax.plot(step_em, params_em['d'],'-c', label='Cut Depth', marker='o', markersize=5)
+    # set y axis range for d_ax
+    d_ax.set_ylim(-0.3, 0.3)
+    d_ax.set_ylabel('Cut Depth (m)')
+    h1, l1 = f_ax.get_legend_handles_labels()
+    h2, l2 = d_ax.get_legend_handles_labels()
+    f_ax.legend(h1+h2, l1+l2, loc=2)
+    # Set fixed y limits
+    f_ax.set_ylim(-40000, 40000)
+    plt.title("Comparison of Measured and EM-PGT Derived FEE Forces")
+    # Change size of figure
+    f_fig.set_size_inches(8, 6)
+
+    # Now lets plot some more of the geometric parameters
+    ang_fig = plt.figure()
+    ang_ax = ang_fig.gca()
+    ang_ax.plot(step_em, params_em['alpha']*180/np.pi, '-r', label='EM Alpha', marker='o', markersize=5)
+    ang_ax.plot(step_em, params_em['rho']*180/np.pi, '-b', label='EM Rho', marker='o', markersize=5)
+    ang_ax.set_ylabel('Angle (deg)')
+    ang_ax.set_xlabel('Step')
+    ang_ax.legend()
+    plt.title("EM Derived FEE Angular Parameters")
+
+    # Make a horizontal line for w pgt since it is constant
+    w_fig = plt.figure()
+    w_ax = w_fig.gca()
+    w_ax.plot(step_em, params_em['w'], '-g', label='EM w', marker='o', markersize=5)
+    w_ax.set_ylabel('Width (m)')
+    w_ax.set_xlabel('Step')
+    w_ax.legend()
+    plt.title("EM Derived FEE Width Parameter")
+    # Change size of figure
+    ang_fig.set_size_inches(8, 6)
+    w_fig.set_size_inches(8, 6)
+
+    # Create plot for FEE velocity
+    vel_fig = plt.figure()
+    vel_ax = vel_fig.gca()
+    vel_ax.plot(params_em['vx'], '-r', label='Filtered vx', marker='o', markersize=5)
+    vel_ax.plot9(params_em['vz'], '-g', label='Filtered vz', marker='o', markersize=5)
+    vel_ax.plot(step_em, params_em['Fx_dir'], '-b', label='F_xdir', marker='o', markersize=5)
+    vel_ax.legend()
+    plt.title("Filtered Velocity and Force Direction")
+    # Change size of figure
+    vel_fig.set_size_inches(8, 6)
+
+    debug = 1
 def plot_FEE_param_comparison(data, em_metadata, c1=10, use_atan=False, vel_scaling=True, window_len = 1, s_q=0.5, override_sq=False, old_pos=False):
     # Make multiple plots to help compare FEE params from EM vs vortex pseudo-ground truth (PGT)
     # c_mult = 3.0
