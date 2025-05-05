@@ -276,7 +276,7 @@ def plot_recorded_data(filename, env):
 
     # Plotting FEE stuff
     em_metadata = data['em_metadata'][()]
-    FEE.plot_FEE_ctl(data, em_metadata,  c1=10, vel_scaling=True, window_len = 1, s_q=1.0, override_sq=True)
+    FEE.plot_FEE_ctl(data, em_metadata,  c1=10, vel_scaling=True, window_len = 10, s_q=1.0, override_sq=True)
     # TODO: Add plot for estimated FEE params and forces
     # FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window, override_sq=True, s_q=1.0) # vel_scaling=True, override_sq=True, s_q=0.5)
     # FEE.plot_FEE_vs_measured(data)
@@ -310,16 +310,20 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'record_one'
+    RECORD_MODE = 'playback_one'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
     PLOT = True # Plotting for Debugging
     DIR_NAME = 'data_mapping_debug/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
-    reprocess_one_filename = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--0953.01.pickle'
-    playback_one_filename = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--0953.01.npz'
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
 
+    # moved forward in x straight for a while, then turned to left to 90 deg in slow sweep, pushed forward for a bit, then backed up,
+    # angled a bit further to the left then pushed forward (hit bump and blade ran into ground prettty deep then recovered) continued forward
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-14--1130.13'
+    playback_one_filename = filename_prefix + '.npz'
+    reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
     N_rec = 60 * 30 # 6 seconds

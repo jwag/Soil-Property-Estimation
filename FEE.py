@@ -195,6 +195,13 @@ def FEE(phi, c, gamma, delta, c_a, d, alpha, rho, w, Q, s_q=0.5, vx=2.0, vz=0.0,
             # Compute beta from phi with some assumptions about the other soil properties
             # see: https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
             beta = np.pi/4 - 0.5*phi
+        elif minimizer == "beta_from_phi_fast":
+            # Boud it around the beta from phi value
+            beta_init = np.pi/4 - 0.5*phi
+            beta_buffer = 0.1
+            bounds = [beta_init - beta_buffer, beta_init + beta_buffer]
+            res = minimize_scalar(N_gamma_fn, bounds=bounds, method='bounded')
+            beta = res.x
         if print_ang_sum:
             print("beta = " + str(beta*180/math.pi))
 
@@ -382,6 +389,7 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             return sweep_param
 
         # em_metadata = data['em_metadata'][()]
+        step = None
         for s, sweep in enumerate(em_metadata):
             step_sweep = sweep['step']
             n_steps = len(step_sweep)
@@ -391,11 +399,15 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             w_sweep = expand_em_metadata(sweep['w'], n_steps)
             Q_sweep = expand_em_metadata(sweep['Q'], n_steps)
             # Support having forces in the reverse direction (-x)
-            F_xdir_sweep = expand_em_metadata(sweep['t_dir'][0], n_steps)
-            if abs(sweep['t_dir'][0]) < 0.8:
+            # Transform the translation direction into the FEE frame using the starting position of the blade
+            T_FM_sweep_start = T_FM[sweep['step'][0], :, :]
+            t_dir = T_FM_sweep_start[0:2,0:2] @ sweep['t_dir']
+            F_xdir_sweep = expand_em_metadata(t_dir[0], n_steps)
+            if abs(t_dir[0]) < 0.8:
                 # Not sure this is an issue, but throwing this in for now
-                warnings.warn("Sweep {} has a t_dir of {} which may be a problem?".format(s, sweep['t_dir'][0])) 
-            if s == 0:
+                warnings.warn("Sweep {} has a t_dir of {} which may be a problem? Throwing out".format(s, t_dir))
+                continue
+            if step is None:
                 step = step_sweep
                 d = d_sweep
                 rho = rho_sweep
@@ -468,6 +480,8 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
         'd': d,
         'vx': vx,
         'vz': vz,
+        'vx_M': vel_M[:,0],
+        'vz_M': vel_M[:,1],
         'Fx_dir': F_xdir
     }
     # Make sure they are all numpy arrays with a shape of at least 1
@@ -525,7 +539,7 @@ def compute_FEE_forces(params, step, all_param_names, variable_params, em_params
                 params_s[param] = params[param]
 
         if params_s['d'] > 0:
-            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, min_force=True, print_ang_sum=False, print_components=False, minimizer='fast')
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, min_force=True, print_ang_sum=True, print_components=True, minimizer='beta_from_phi_fast',clip_angsum=True)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
@@ -626,14 +640,21 @@ def plot_FEE_ctl(data, em_metadata, c1=10, vel_scaling=True, window_len = 1, s_q
     F_FEE_em, F_mag_FEE_em = compute_FEE_forces(params_em, step_em, all_param_names, variable_params_em, em_params_em, c1)
 
     # Start with forces comparison (and depth and surcharge)
-    F = data['cutting_force']
+    F_M = data['cutting_force']
+    # We need to transform this cutting force into a coordinate frame with the z axis aligned with the world z axis
+    # and the x axis aligned with the projection of the blade x axis onto the world xy plane. Let us refer to this new frame
+    # as the FEE frame F.
+    T_FM = get_FEE_transform(data['blade_position'], data['blade_orientation'])
+    # Transform the cutting force into the FEE frame
+    F_F = np.einsum('ijk,ik->ij', T_FM[:, 0:3, 0:3], F_M)
     Q = data['soil_weight']
     f_fig = plt.figure()
     f_fig.clf()
     f_ax = f_fig.gca()
     d_ax = f_ax.twinx()
-    f_ax.plot(F[:,0],'-r', label='X Force')
-    f_ax.plot(F[:,1],'-b', label='Z Force') # Figure out where we want to account for gravity
+    f_ax.plot(F_F[:,0],'-r', label='X Force')
+    f_ax.plot(F_F[:,1], '-g', label='Y Force') # Should be close to zero most of the time unless turning with the blade in the ground
+    f_ax.plot(F_F[:,2],'-b', label='Z Force') # Figure out where we want to account for gravity
     f_ax.plot(Q[:,0],'-m', label='Sensed Surcharge Z Force') # From soil weight sensor
     f_ax.plot(step_em, params_em['Q'],'-m', label='EM Surcharge Z Force', marker='o', markersize=5)
     f_ax.plot(step_em, F_FEE_em[:,0],'--r', label='EM FEE X Force', marker='o', markersize=5)
@@ -680,7 +701,9 @@ def plot_FEE_ctl(data, em_metadata, c1=10, vel_scaling=True, window_len = 1, s_q
     vel_fig = plt.figure()
     vel_ax = vel_fig.gca()
     vel_ax.plot(params_em['vx'], '-r', label='Filtered vx', marker='o', markersize=5)
-    vel_ax.plot9(params_em['vz'], '-g', label='Filtered vz', marker='o', markersize=5)
+    vel_ax.plot(params_em['vz'], '-g', label='Filtered vz', marker='o', markersize=5)
+    vel_ax.plot(params_em['vx_M'], '-.r', label='vx_M', marker='o', markersize=5)
+    vel_ax.plot(params_em['vz_M'], '-.g', label='vz_M', marker='o', markersize=5)
     vel_ax.plot(step_em, params_em['Fx_dir'], '-b', label='F_xdir', marker='o', markersize=5)
     vel_ax.legend()
     plt.title("Filtered Velocity and Force Direction")
