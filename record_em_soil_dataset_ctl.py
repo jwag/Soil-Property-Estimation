@@ -5,7 +5,7 @@ import numpy as np
 import os
 import time
 import warnings
-from CTL_ctrl import CTLBladeController
+from CTL_ctrl import CTLBladeController, BulldozerCutController
 import yaml # from pyyaml package # TODO: Move loading of config to CTLBladeController class
 import re
 # Plotting
@@ -36,7 +36,7 @@ def get_action_array(action_dict):
                      np.squeeze(action_dict['Right_Track'])],  dtype=np.float32)
 
 
-def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='default_filename.npz', PLOT=False):
+def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='default_filename.npz', PLOT=False, forward_velocity=0.5, cut_depth=0.1):
     is_playback = env_options.get('playback', False)
     record_raw = env_options.get('record_raw', False)
     # EST_SOIL_PROPS = False # TODO: Add back in, but do it as configuring the underlying env
@@ -57,7 +57,17 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     ctrl_params_file = os.path.join(config_dir, 'blade_controller.yaml')
     with open(ctrl_params_file, 'r') as file:
         ctrl_config = yaml.safe_load(file)
-    blade_ctrl = CTLBladeController(config=ctrl_config)
+    # blade_ctrl = CTLBladeController(config=ctrl_config)
+    data_collection_controller = BulldozerCutController(config=ctrl_config,
+                                                        track_x_vel_des=forward_velocities,
+                                                        track_yaw_des=0*np.pi/180.0,
+                                                        h_des=-cut_depth,
+                                                        q2_des=0.0,
+                                                        roll_des=10*np.pi/180.0,
+                                                        q4_des=0.045,
+                                                        sample_time=1/60.0,
+                                                        current_time=-1/60.0, # offset by one step to get the first command
+                                                        seed=seed)
 
     action_samp = env.action_space.sample()
     action_array = get_action_array(action_samp)
@@ -66,6 +76,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         # Will only exist if this is a playback env
         N = env.unwrapped.ctl_vx.get_num_timesteps()
     M = N # TODO: Replace M with N?
+    start_movement_delay_steps = 30 # TODO: Make this a parameter possibly
 
 
     # TODO: Specify what keys we want to log
@@ -103,34 +114,48 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         if not is_playback:
             current_time = env.unwrapped.get_sim_time()
             # h_d = h_d_bias + 0.1*np.sin(2*np.pi*0.1*current_time)
-            h_d = -0.03 # TODO: Update this to be the desired depth of cut and swap des and observed
+            h_d = -0.05 # TODO: Update this to be the desired depth of cut and swap des and observed
             q2_d = 0.0
             # roll_d = roll_bias + 0.1*np.sin(2*np.pi*0.1*current_time)  # 0.0*np.pi/180 # roll is in radians, so 0 degrees
             roll_d = 0.0
             # Obtain position of bottom of the blade at the center of the blade in the map frame as the height
-            h_rel = obs['blade_map_height']
+            h_rel = obs['blade_map_height'][0]
             # pitch_rel = obs['blade_map_pitch']
-            roll_rel = obs['blade_map_roll']
+            roll_rel = obs['blade_map_roll'][0]
             # h_abs = obs['blade_height']
             # TODO: Log absolute height, roll, pitch, and other values to see how they change over time
             # Consider using those values as part of the input instead of the relative values alone
-            q1 = obs['q1']
-            q1_dot = obs['q1_dot']
-            q2 = obs['q2']
-            q2_dot = obs['q2_dot']
-            q3 = obs['q3']
-            q3_dot = obs['q3_dot']
-            q4 = obs['q4']
-            q4_dot = obs['q4_dot']
-            RPM = obs['engine_speed']
+            q1 = obs['q1'][0]
+            q1_dot = obs['q1_dot'][0]
+            q2 = obs['q2'][0]
+            q2_dot = obs['q2_dot'][0]
+            q3 = obs['q3'][0]
+            q3_dot = obs['q3_dot'][0]
+            q4 = obs['q4'][0]
+            q4_dot = obs['q4_dot'][0]
+            RPM = obs['engine_speed'][0]
+            track_x_vel = obs['chassis_relative_linear_velocity'][0]
+            track_yaw = obs['chassis_orientation'][2]
             # F = obs['cutting_force']
             # surcharge = obs['soil_weight']
-            if h_rel[0] is not None:
-                u1, u2, u3, u4, terms = blade_ctrl.update(h_des=h_d, q2_des=q2_d, roll_des=roll_d,
-                                                        h=h_rel, roll=roll_rel,
-                                                        q1=q1, q2=q2, q3=q3, q4=q4,
-                                                        q1_dot=q1_dot, q2_dot=q2_dot, q3_dot=q3_dot, q4_dot=q4_dot,
-                                                        RPM=RPM, current_time=current_time, return_terms=True)
+            if s > start_movement_delay_steps:
+                use_h_offset = True
+            else:
+                use_h_offset = False
+            u1, u2, u3, u4, lt, rt = data_collection_controller.update( track_x_vel=track_x_vel, track_yaw=track_yaw, h=h_rel, roll=roll_rel,
+                                                                        q1=q1, q2=q2, q3=q3, q4=q4,
+                                                                        q1_dot=q1_dot, q2_dot=q2_dot, q3_dot=q3_dot, q4_dot=q4_dot,
+                                                                        RPM=RPM, current_time=current_time, use_h_offset=use_h_offset)
+            #if h_rel[0] is not None:
+                # u1, u2, u3, u4, terms = blade_ctrl.update(h_des=h_d, q2_des=q2_d, roll_des=roll_d,
+                #                                         h=h_rel, roll=roll_rel,
+                #                                         q1=q1, q2=q2, q3=q3, q4=q4,
+                #                                         q1_dot=q1_dot, q2_dot=q2_dot, q3_dot=q3_dot, q4_dot=q4_dot,
+                #                                         RPM=RPM, current_time=current_time, return_terms=True)
+                # u1 = 0.0
+                # u2 = 0.0
+                # u3 = 0.0
+                # u4 = 0.0
             # else:
             #     if use_manual_control:
             #         # Use manual control to increment the depth and velocity commands
@@ -310,7 +335,7 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'playback_one'
+    RECORD_MODE = 'record_one'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
@@ -321,12 +346,13 @@ if __name__ == "__main__":
 
     # moved forward in x straight for a while, then turned to left to 90 deg in slow sweep, pushed forward for a bit, then backed up,
     # angled a bit further to the left then pushed forward (hit bump and blade ran into ground prettty deep then recovered) continued forward
-    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-14--1130.13'
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-05--1429.56'
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-05--1624.47'
     playback_one_filename = filename_prefix + '.npz'
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 30 # 6 seconds
+    N_rec = 60 * 10 # 6 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 3
@@ -399,7 +425,7 @@ if __name__ == "__main__":
         # For resuming interrupted trials
         start_soil_type = "Loam"
         start_relative_density = 10
-        start_cut_depth = 0.1
+        start_cut_depth = 0.3
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params
         if RECORD_MODE == 'record_one':
@@ -444,8 +470,8 @@ if __name__ == "__main__":
                                            record_raw=record_raw,
                                            recorded_data_filename=full_raw_filename,
                                            render_mode=mode)
-                        # target_commands = np.array([forward_velocity, cut_depth])
-                        env = record_run(N=N_rec, env=env, seed=rnd_seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename)
+                        env = record_run(N=N_rec, env=env, seed=rnd_seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename,
+                                         forward_velocity=forward_velocity, cut_depth=cut_depth)
                         rnd_seed = None # Don't need to set the seed again
                         # Print percentage completion and number of trials
                         i += 1

@@ -539,7 +539,7 @@ def compute_FEE_forces(params, step, all_param_names, variable_params, em_params
                 params_s[param] = params[param]
 
         if params_s['d'] > 0:
-            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, min_force=True, print_ang_sum=True, print_components=True, minimizer='beta_from_phi_fast',clip_angsum=True)
+            F_mag_FEE[i], _, F_FEE[i,0], F_FEE[i,1] = FEE_kwargs(**params_s, c1=c1, min_force=True, print_ang_sum=False, print_components=False, minimizer='beta_from_phi_fast',clip_angsum=True)
             # print("Sum of angles = {}".format(180/math.pi *(alpha+beta[i]+delta+rho+phi)))
         else:
             F_mag_FEE[i] = 0
