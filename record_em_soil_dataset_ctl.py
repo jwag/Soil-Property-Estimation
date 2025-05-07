@@ -347,7 +347,7 @@ if __name__ == "__main__":
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
-    PLOT = True # Plotting for Debugging
+    PLOT = False # Plotting for Debugging
     DIR_NAME = 'data_mapping_ctl1/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
@@ -417,7 +417,9 @@ if __name__ == "__main__":
         print("----------------------------------")
     elif RECORD_MODE == 'record' or RECORD_MODE == 'record_one':
         env = None
-        mode = 'human_follow' # set to None for no rendering
+        # mode = 'human_follow' # set to None for no rendering
+        mode = 'machine_follow'
+        # mode = None
         record_raw = True
         # plt.ioff()
         if not os.path.exists(DIR_NAME):
@@ -425,9 +427,16 @@ if __name__ == "__main__":
         TRIAL_NAME_PREFIX = 'debug_recording_obs'
 
         # Define parameter ranges
+        # For real data collection
+        # soil_types = ["Sand", "Clay", "Loam", "Gravel"]
+        # relative_densities = list(range(0, 101, 10))
+        # cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
+        # forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
+
+        # For fast dataset collection
         soil_types = ["Sand", "Clay", "Loam", "Gravel"]
-        relative_densities = list(range(0, 101, 10))
-        cut_depths = [round(x, 2) for x in np.arange(0.05, 0.31, 0.05)]
+        relative_densities = list(range(0, 101, 20))
+        cut_depths = [round(x, 2) for x in np.arange(0.1, 0.31, 0.1)]
         forward_velocities = [round(x, 2) for x in np.arange(0.3, 1.1, 0.23)]
 
         # For resuming interrupted trials
