@@ -42,13 +42,17 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     # EST_SOIL_PROPS = False # TODO: Add back in, but do it as configuring the underlying env
     # Initialize the Recording Variables
     if env is None:
+        # Add the seed to the env_options dict for reproducibility of vortex terrain generation
+        env_options['seed'] = seed
         env = gym.make("ctl_env/CTLVxEMEnv-v0", **env_options)
+        # Now remove the seed so that we only use it initially
+        env_options.pop('seed', None)
         # quick_reset=True enables us to get the obs without a costly Vortex reset which just happened anyway
         env_options['quick_reset'] = True
-        obs, _ = env.reset(seed=seed, options=env_options)
+        obs, _ = env.reset(seed=None, options=env_options)
     else:
         env_options['quick_reset'] = False # Ensure we don't do a quick reset if we have an env already
-        obs, _ = env.reset(seed=seed, options=env_options)
+        obs, _ = env.reset(seed=None, options=env_options)
 
      # Setup controller
     # randomize_command = False # Set to false for debugging controller
@@ -67,7 +71,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     # Randomize the blade roll and blade yaw at the start of the run
     # Leave the blade q2 at 0.0 for now to avoid too high of of cut angle
     # Use the desired track_x_vel, current chassis orientation, desired depth of cut as the other setpoints (i.e. not randomized)
-    data_collection_controller.set_random_setpoints(track_x_vel_des=forward_velocities, track_yaw_des=track_yaw_start, h_des=-cut_depth, q2_des=0.0,)
+    data_collection_controller.set_random_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_start, h_des=-cut_depth, q2_des=0.0,)
 
     action_samp = env.action_space.sample()
     action_array = get_action_array(action_samp)
@@ -212,6 +216,8 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     # Plot For debugging
     if PLOT:
         plot_recorded_data(recording_filename, env)
+    
+    return env # Return the env for playback or further processing
 
 
 def plot_recorded_data(filename, env):
@@ -337,12 +343,12 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'record_one'
+    RECORD_MODE = 'record'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
     PLOT = True # Plotting for Debugging
-    DIR_NAME = 'data_mapping_debug/'
+    DIR_NAME = 'data_mapping_ctl1/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
 
@@ -354,7 +360,7 @@ if __name__ == "__main__":
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 10 # 6 seconds
+    N_rec = 60 * 10 # 10 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 5

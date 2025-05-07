@@ -403,7 +403,7 @@ def extract_FEE_params(data, em_metadata, s_q, use_EM, use_atan, vel_scaling, wi
             T_FM_sweep_start = T_FM[sweep['step'][0], :, :]
             t_dir = T_FM_sweep_start[0:2,0:2] @ sweep['t_dir']
             F_xdir_sweep = expand_em_metadata(t_dir[0], n_steps)
-            if abs(t_dir[0]) < 0.8:
+            if abs(t_dir[0]) < 0.1:
                 # Not sure this is an issue, but throwing this in for now
                 warnings.warn("Sweep {} has a t_dir of {} which may be a problem? Throwing out".format(s, t_dir))
                 continue
