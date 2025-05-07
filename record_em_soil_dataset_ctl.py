@@ -59,15 +59,15 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         ctrl_config = yaml.safe_load(file)
     # blade_ctrl = CTLBladeController(config=ctrl_config)
     data_collection_controller = BulldozerCutController(config=ctrl_config,
-                                                        track_x_vel_des=forward_velocities,
-                                                        track_yaw_des=0*np.pi/180.0,
-                                                        h_des=-cut_depth,
-                                                        q2_des=0.0,
-                                                        roll_des=10*np.pi/180.0,
-                                                        q4_des=0.045,
                                                         sample_time=1/60.0,
                                                         current_time=-1/60.0, # offset by one step to get the first command
                                                         seed=seed)
+    
+    track_yaw_start = obs['chassis_orientation'][2]
+    # Randomize the blade roll and blade yaw at the start of the run
+    # Leave the blade q2 at 0.0 for now to avoid too high of of cut angle
+    # Use the desired track_x_vel, current chassis orientation, desired depth of cut as the other setpoints (i.e. not randomized)
+    data_collection_controller.set_random_setpoints(track_x_vel_des=forward_velocities, track_yaw_des=track_yaw_start, h_des=-cut_depth, q2_des=0.0,)
 
     action_samp = env.action_space.sample()
     action_array = get_action_array(action_samp)
@@ -140,12 +140,14 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
             # surcharge = obs['soil_weight']
             if s > start_movement_delay_steps:
                 use_h_offset = True
+                randomize = True
             else:
                 use_h_offset = False
+                randomize = False # Don't randomize the command during the first few steps
             u1, u2, u3, u4, lt, rt = data_collection_controller.update( track_x_vel=track_x_vel, track_yaw=track_yaw, h=h_rel, roll=roll_rel,
                                                                         q1=q1, q2=q2, q3=q3, q4=q4,
                                                                         q1_dot=q1_dot, q2_dot=q2_dot, q3_dot=q3_dot, q4_dot=q4_dot,
-                                                                        RPM=RPM, current_time=current_time, use_h_offset=use_h_offset)
+                                                                        RPM=RPM, current_time=current_time, use_h_offset=use_h_offset, randomize_command=randomize)
             #if h_rel[0] is not None:
                 # u1, u2, u3, u4, terms = blade_ctrl.update(h_des=h_d, q2_des=q2_d, roll_des=roll_d,
                 #                                         h=h_rel, roll=roll_rel,
@@ -355,7 +357,7 @@ if __name__ == "__main__":
     N_rec = 60 * 10 # 6 seconds
 
     # Configure the seeds for reproducibility
-    rnd_seed = 3
+    rnd_seed = 5
     # rnd_seed = None # TODO: SET TO None for dataset recording
     # WARNING: EM does not seem to be able to be made reproducible currently. IDK what the source of this is.
     # This affects the controller as well because it uses the EM to get the depth of cut.
@@ -425,7 +427,7 @@ if __name__ == "__main__":
         # For resuming interrupted trials
         start_soil_type = "Loam"
         start_relative_density = 10
-        start_cut_depth = 0.3
+        start_cut_depth = 0.1
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params
         if RECORD_MODE == 'record_one':
