@@ -7,7 +7,8 @@ from sklearn.model_selection import train_test_split
 import math
 import warnings
 import copy
-from FEE import FEE
+from FEE import FEE, get_FEE_transform
+from scipy.spatial.transform import Rotation
 
 # Defining here because I'm not sure where else to put it
 metadata_FEE_param_names = ['phi', 'c', 'gamma', 'delta', 'c_a', 'alpha',
@@ -28,11 +29,12 @@ def load_file(data_dir, filename, remove_keys=['depth', 'lidar_rear', 'lidar_fro
             del keys[keys.index(key)]
     data_dict = {key: data[key] for key in keys}
 
-    if not EM_data:
+    # if not EM_data:
         # Throw out data where forward velocity is too low and relative density is too high
         # TODO: Possibly remove this
-        if data['action'][1,0] < 0.3:
-            return None
+        # CTLREVIEW - Disabling for now, but may need a similar check for the CTL data in the future
+        # if data['action'][1,0] < 0.3:
+        #     return None
     
     metadata = data_dict['metadata'][()]
     # Add in original file name for tracking later on
@@ -778,6 +780,7 @@ def compute_logvar_ranges(range: list, min_range_scale=0.1, max_range_scale=1.0,
 
 
 def build_FEELimits( metadata_FEE_param_names):
+    # CTLREVIEW  - Should review these values and make sure none need to change for CTL. maybe some of the residual ranges need expanded
     # Dict that hold bounds for the metadata fee_params that is used for clipping, (and regularization)
     # These values should be chosen to ensure that the params to the FEE model are within a reasonable range
     # such that the model is valid. Specifically we want to avoid issues where the model becomes invalid due to singularities.
@@ -800,13 +803,13 @@ def build_FEELimits( metadata_FEE_param_names):
     rho_buffer_deg = 2
     FEEClipBounds['rho'] = [(0.0+rho_buffer_deg)*torch.pi/180, (180 - rho_buffer_deg)*torch.pi/180] # If terrain is sloped alpha could be >90 deg
     FEEClipBounds['rho_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
-    FEEClipBounds['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEEClipBounds['w'] = [0.0, 1.850] # 1.850 is the width of the CTL blade
     FEEClipBounds['w_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['Q'] = [0.0, None]
     FEEClipBounds['Q_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     FEEClipBounds['s_q'] = [0.0, 1.0] # surcharge contribution factor. nominally will be 0.5
     FEEClipBounds['s_q_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
-    FEEClipBounds['d'] = [0.0, 0.660] # 0.660 is the height of the blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
+    FEEClipBounds['d'] = [0.0, 0.760] # 0.760 is the height of the CTL blade. the depth of cut will be less than this when rho < 90 deg] # Possibly reduce this....
     FEEClipBounds['d_res'] = [None, None] # No clipping currently possible for residual parameters.... If we want this ability can modify network
     # The 2 degree buffer is arbitrary, but shouldn't be 0 as this results in the nan values
     # beta_buffer_deg = 2
@@ -899,7 +902,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['rho'] = [(rho_deg_nominal-rho_deg_maxmin)*torch.pi/180, (rho_deg_nominal+rho_deg_maxmin)*torch.pi/180]
     allowed_res_rho_ = allowed_res_alpha_ # allow the network to correct up to 5 degrees
     FEERanges['rho_res'] = [-allowed_res_rho_, allowed_res_rho_]
-    FEERanges['w'] = [0.0, 3.164] # 3.164 is the width of the tool
+    FEERanges['w'] = [0.0, 1.850] # 1.850 is the width of the CTL blade
     allowed_res_w_ = 0.1 # allow the network to correct up to 10 cm
     FEERanges['w_res'] = [-allowed_res_w_, allowed_res_w_]
     FEERanges['Q'] = [0.0, 15e3] # Max force of the tool is 30,000 N in the x direction and 20,000 in the positive z, but that doesn't really correspond to surcharge...
@@ -911,7 +914,7 @@ def build_FEELimits( metadata_FEE_param_names):
     FEERanges['s_q'] = [nominal_s_q-s_q_maxmin, nominal_s_q+s_q_maxmin] # surcharge contribution factor. nominally will be 0.5
     allowed_res_s_q_ = 0.2 # allow the network to correct up to 10%
     FEERanges['s_q_res'] = [-allowed_res_s_q_, allowed_res_s_q_]
-    FEERanges['d'] = [0.0, 0.30] # 0.660 is the height of the blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
+    FEERanges['d'] = [0.0, 0.30] # 0.0.760 is the height of the CTL blade, but we only allow the blade to go down to 0.3 in the controller. the depth of cut will be less than this when rho < 90 deg], we are allowing for negative values here even though they are clipped in the FEE
     allowed_d_res_ = 0.05 # 10 cm
     FEERanges['d_res'] = [-allowed_d_res_, allowed_d_res_]
     # The 2 degree buffer is arbitrary
@@ -1050,6 +1053,7 @@ def build_force_covar_ranges(std, physics_infused=False):
     # If we aren't physics infused but we are doing uncertainty then we need to estimate a variance for the output force
     min_range_scale=0.05
     max_range_scale=1.0
+    # CTLREVIEW - cuttingForce vs cutting_force might need fixed or could do it in the metadata import instead
     range = compute_covar_ranges(std, 'cuttingForce', min_range_scale=min_range_scale, max_range_scale=max_range_scale)
     # Add the cuttingForce covariance range to the ranges dictionary
     force_covar_ranges = {'cuttingForce_covar' : range}
@@ -1073,6 +1077,7 @@ class TransformMetadata(object):
         Fix friction angles in metadata so that instead of tan(phi) it is phi
         Compute soil tool angle from blade angle
     """
+    # CTLREVIEW - This is where the the blade_velocity should be transformed to the FEE frame using the blade_position and blade_orientation (see FEE.py)
 
     def __init__(self, metadata_FEE_param_names, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[], apply_extra_em_transform=True):
         self.correct_friction_angles = correct_friction_angles
@@ -1201,11 +1206,28 @@ class TransformMetadata(object):
         # TODO: Move all FEE calcs into single file that can be referenced across all places in the code
         if 'phi' in metadata:
             metadata['beta'] = (np.pi/4 - 0.5*metadata['phi']).astype(self.dtype)#https://eng.libretexts.org/Bookshelves/Civil_Engineering/Book%3A_The_Delft_Sand_Clay_and_Rock_Cutting_Model_(Miedema)/02%3A_Basic_Soil_Mechanics/2.10%3A_Passive_Soil_Failure
+        # Pull out the blade velocity depending on the data source
+        # Old simple vortex model
+        if 'velocity' in data:
+            vel_F = data['velocity']
+        # CTL Vortex model
+        elif 'blade_linear_velocity' in data:
+            # We have the blade velocity in the map frame
+            vel_M = data['blade_linear_velocity']
+            # We need to transform this blade velocity into a coordinate frame with the z axis aligned with the world z axis
+            # and the x axis aligned with the projection of the blade x axis onto the world xy plane. Let us refer to this new frame
+            # as the FEE frame F.
+            T_FM = get_FEE_transform(data['blade_position'], data['blade_orientation'])
+            # Transform the velocity into the FEE frame
+            vel_F = np.einsum('ijk,ik->ij', T_FM[:, 0:3, 0:3], vel_M)
+        else:
+            raise Exception("No velocity data found in the dataset")
+        
         # apply a simple moving average filter to the velocity to reduce noise
         neg_start = self.pred_len+self.vel_filter_window-1
-        neg_start = min(neg_start, len(data['velocity']))
-        metadata['vx'] = np.convolve(data['velocity'][-(neg_start):,0], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
-        metadata['vz'] = np.convolve(data['velocity'][-(neg_start):,2], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
+        neg_start = min(neg_start, len(vel_F))
+        metadata['vx'] = np.convolve(vel_F[-(neg_start):,0], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
+        metadata['vz'] = np.convolve(vel_F[-(neg_start):,2], np.ones(self.vel_filter_window, dtype=self.dtype)/self.vel_filter_window, mode='full')[-(self.pred_len+self.vel_filter_window-1):-(self.vel_filter_window-1)]
 
 
         # Remove transforms
@@ -1222,6 +1244,8 @@ class TransformMetadata(object):
 
 class TransformMetadataWithVariances(TransformMetadata):
     """Extend the TransformMetadata class to include the log variances of the FEE parameters"""
+
+    # CTLREVIEW - Will have to modify this in concert with TransformMetadata
 
     def __init__(self, metadata_FEE_param_names, metadata_std, correct_friction_angles=True, pred_len=10, vel_filter_window=5, s_q_default=0.5, EM_data=False, old_pos=True, extra_EM_metadata_keys=[], apply_extra_em_transform=True):
         super().__init__(metadata_FEE_param_names, correct_friction_angles=correct_friction_angles, pred_len=pred_len, vel_filter_window=vel_filter_window, s_q_default=s_q_default, EM_data=EM_data, old_pos=old_pos, extra_EM_metadata_keys=extra_EM_metadata_keys, apply_extra_em_transform=apply_extra_em_transform)
@@ -1265,6 +1289,7 @@ class CorrectDataset(object):
     """
 
     def __init__(self, remove_gravity=False):
+        # CTLREVIEW - Could put transforms here, but will probably just make a new class
         self.remove_gravity = remove_gravity
         self.mass = 400 # kg
 
@@ -1537,6 +1562,7 @@ class RemoveEMMetadata(object):
 class MakePositionRelative(object):
     """Transform to make the position relative to the first position
     """
+    # CTLREVIEW - Make a new version of this class that is for transforming all the CTL data that is not EM data
     def __init__(self, old_pos=True):
         self.old_pos = old_pos
         return
@@ -1571,6 +1597,100 @@ class MakePositionAbsolute(object):
             # Remove starting position from metadata so that we aren't confused about if the resulting data is relative or absolute
             del sample['metadata']['starting_position']
         return sample
+
+class TransformCTLData(object):
+    """Currently just transform all of the chassis data to be relative to the first position and orientation
+    Could extend for blade data as well, but not planning on including as features
+    """
+    def __init__(self):
+        return
+
+    def transform_orientation(self, R_C0M, eulers):
+        # TODO: Revisit this, but I think this is overkill and we may be able to just subract the initial yaw and get the same result
+        # eulers[:,2] -= eulers[0,2] # Subtract the initial yaw from the yaw of the rest of the sequence
+        # Euler angles are assumed to be expressed in radians wrt a fixed axis world frame
+        # and are in the order of roll, pitch, yaw (i.e. x, y, z)
+        # Assume eulers is an Nx3 array of angles in radias
+        rotations = Rotation.from_euler('xyz', eulers, degrees=False)
+
+        # Get the initial rotation matrix from the T_C0M transform which inverts the yaw
+        # and rotates the x axis to be aligned with the world x axis
+        initial_inv = Rotation.from_matrix(R_C0M[0])
+
+        # Apply to the whole sequence
+        relative_rotations = initial_inv * rotations
+
+        # Convert back to Euler angles
+        relative_eulers = relative_rotations.as_euler('xyz', degrees=False)
+
+        return relative_eulers
+
+    def __call__(self, sample):
+        if 'T_C0M' in sample['metadata']:
+            raise Exception('Chassis start frame transform T_C0M already in metadata. Cannot make data relative')
+        
+        # We need to transform these chassis observations into a coordinate frame with the z axis aligned with the world z axis
+        # and the x axis aligned with the projection of the chassis x axis at the start of the sweep onto the world xy plane. Let us refer to this new frame
+        # as the chassis start frame C0.
+        T_C0M = get_FEE_transform(sample['chassis_position'][0,:], sample['chassis_orientation'][0,:])
+        R_C0M = T_C0M[:,0:3, 0:3]
+                    
+        sample['metadata']['T_C0M'] = T_C0M
+        # Data to transform
+        # "chassis_position", # Transformed into frame aligning with starting yaw of the vehicle then made relative to that starting postion (i.e. chassis start frame C0)
+        # "chassis_orientation", # Relative to starting yaw of the vehicle (i.e. chassis start frame C0) (don't pull out roll and pitch)
+        # "chassis_linear_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+        # "chassis_angular_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+
+        # TODO: Clean this up and use library to do the rotation and translation - Also verify that the get_FEE_transform function is removing the yaw correctly
+        # I think this is correct and that these are all expressed in the world frame, but need to verify again
+        sample['chassis_position'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_position']) + T_C0M[:, 0:3, 3]
+        sample['chassis_orientation'] = self.transform_orientation(R_C0M, sample['chassis_orientation'])
+        sample['chassis_linear_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_linear_velocity'])
+        sample['chassis_angular_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_angular_velocity'])
+        return sample
+
+class InverseTransformCTLData(object):
+    """Currently just transform all of the chassis data to be absolute using the starting position and orientation
+    Could extend for blade data as well, but not planning on including as features
+    """
+    def __init__(self):
+        return
+
+    def inverse_transform_orientation(self, R_MC0, relative_eulers):
+        # TODO: Revisit this, but I think this is overkill and we may be able to just add the initial yaw and get the same result
+        # eulers[:,2] += eulers_start_yaw # Add the initial yaw from the yaw to the rest of the sequence
+        # Euler angles are assumed to be expressed in radians wrt a fixed axis world frame
+        # and are in the order of roll, pitch, yaw (i.e. x, y, z)
+        # Assume eulers is an Nx3 array of angles in radias
+        relative_rotations = Rotation.from_euler('xyz', relative_eulers, degrees=False)
+
+        # Get the initial rotation matrix from the T_C0M transform which inverts the yaw
+        # and rotates the x axis to be aligned with the world x axis
+        initial = Rotation.from_matrix(R_MC0)
+
+        # Apply to the whole sequence
+        rotations = initial * relative_rotations
+
+        # Convert back to Euler angles
+        eulers = rotations.as_euler('xyz', degrees=False)
+
+        return eulers
+
+    def __call__(self, sample):
+        if 'T_C0M' not in sample['metadata']:
+            raise Exception('Chassis start frame transform T_C0M not in metadata. Cannot make data absolute')
+        
+        T_C0M = sample['metadata']['T_C0M']
+        R_C0M = T_C0M[:, 0:3, 0:3]
+        R_C0M_inv = np.linalg.inv(R_C0M)
+        L_C0M = T_C0M[:, 0:3, 3]
+        
+        # Data to transform
+        sample['chassis_position'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_position'] - L_C0M)
+        sample['chassis_orientation'] = self.inverse_transform_orientation(R_C0M_inv, sample['chassis_orientation'])
+        sample['chassis_linear_velocity'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_linear_velocity'])
+        sample['chassis_angular_velocity'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_angular_velocity'])
 class DozerSoilDataset(Dataset):
     def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None, pred_len=10, EM_data=False, extra_EM_metadata_keys=[]):
         # TODO: Consider moving dataset to tensor and put of GPU to speed up training
@@ -1636,7 +1756,7 @@ class DozerSoilDataset(Dataset):
         keys.remove('metadata')
         data_new = np.array([])
         for i in range(len(data)):
-            key = 'position'
+            key = 'position' # CTLREVIEW - Will need to select a key that actually exists in the data
             N = ceildiv(len(data[i][key]),sample_len)
             if N != len(data[i][key])/sample_len:
                 # TODO: Handle this case by changing the start step and valid_pred_len
@@ -1680,7 +1800,8 @@ class DozerSoilDataset(Dataset):
         N = 0
         for r, rec in enumerate(data):
             n_sweeps = len(rec['em_metadata'])
-            data_new = np.append(data_new, np.asarray([{} for _ in range(n_sweeps)]))
+            # data_new = np.append(data_new, np.asarray([{} for _ in range(n_sweeps)]))
+            debug=1
             for s, sweep in enumerate(rec['em_metadata']):
                 step_sweep = sweep['step']
                 n_steps = len(step_sweep)
@@ -1688,10 +1809,14 @@ class DozerSoilDataset(Dataset):
                 if step_sweep[-1]+1 - sample_len < 0:
                     # TODO: Could pad the sweep data with edge values, but for now just skip the sweep
                     # This shouldn't occur given how data is recorded with the startup period
-                    warnings.warn("Not enough data prior to the sweep to feed the network. Skipping sweep.")
+                    warnings.warn("Not enough data prior to the sweep to feed the network. Skipping sweep {}/{} of recording {}".format(s,n_sweeps, r))
+                    # This could mess up the reconstruction for plotting.... Might need to fix this on the recording level
                     continue
+                # Only append if the sweep is long enough to be useful
+                data_new = np.append(data_new, np.asarray([{}]))
                 em_metadata = {}
                 for key in em_keys:
+                    # TODO: Consider modifying this to allow padding using prior sweep values if we have them
                     em_metadata[key] = self.expand_em_metadata(sweep[key], pred_len, n_steps)
                 data_new[N]['em_metadata'] = em_metadata.copy()
                 # metadata = self.expand_metadata(rec['metadata'], pred_len, step_sweep[-1])
@@ -1706,6 +1831,9 @@ class DozerSoilDataset(Dataset):
                     # TODO: Double check range here
                     data_new[N][key] = rec[key][start_step:end_step]
                 N += 1
+            debug=1
+            if not data_new[- 1]:
+                warnings.warn("Last element of data_new is an empty dictionary.")
         return data_new
 
     # def expand_metadata(self, metadata, pred_len, end_step):
@@ -1737,38 +1865,221 @@ class DozerSoilDataset(Dataset):
             elif n_sweep_param < pred_len:
                 # TODO: Debug this and check datatypes too, could pad with edge values
                 # Make sure that this is padded from the left not the rigth
+                # TODO: Consider filling using the previous sweep values if we have them
+                warnings.warn("Sweep parameter shorter than pred_len. {} < {} Padding sweep data.".format(n_sweep_param, pred_len))
                 sweep_param = np.pad(sweep_param, (pred_len-n_sweep_param, 0), 'edge')
             # else: # No change needed
         return sweep_param
 
 if __name__ == '__main__':
-    train, val, test = create_splits(data_dir='./data/debug_dataset_loader')
-    # Test out the transforms
-    metadata_transform = TransformMetadata(correct_friction_angles=True)
-    data_transform = TransformDozerSoil()
-    train_data = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform)
-    ind = 0
-    train_dataloader = DataLoader(train_data, batch_size=len(train_data))
-    train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data)//4)
-    # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data))
-    std, mean = std_mean(train_dataloader)
-    std_b, mean_b, rng_b = batch_std_mean_rng(train_dataloader_batch)
-    print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position']))))
-    data_transform_n = transforms.Compose([TransformDozerSoil(),
-                                        NormalizeDozerSoil(mean, std)])
-    train_data_tfd = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform_n)
-    train_dataloader_tfd = DataLoader(train_data_tfd, batch_size=len(train_data_tfd))
+    # CTLREVIEW - Might be a good idea to start out here instead of in train_model
+    hparams = {
+        # Required hparams
+        # Data Parameters
+        "data_dir": './data_mapping_ctl1_debug',
+        'correct_friction_angles': False,
+        's_q_default': 1.0,
+        'vel_filter_window': 5,
+        'remove_gravity': False,
+        'EM_data': True,
+        'old_pos': False,
+        'dataset_shorthand': None,
+        'test_fraction': 0.3,
+        'val_fraction_of_train': 0.3,
+        'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
+        'metadata_norm_method': 'range',
+        'random_vis_state': 42, # For selecting Visualization ranges
+        'random_state': 3, # For Making training deterministic
+        # Optional hparams
+        "num_workers": 0, # Keep this at 0 because of windows bug
+        "accelerator": "gpu",
+        "devices": 1,
+        "lr": 1e-2,
+        "limit_train_batches": None,
+        "max_epochs": 50,
+        "n_gpu": 1,
+        "batch_size": 100,
+        # allows us to "simulate" having larger batches 
+        "accumulate_grad_batches": 1,
+        "gradient_clip_val": 0, # possiblu use this to reduce big jumps in the loss # TODO: Try this soon
+        "disable_logging": False,
+        "checkpoint_monitor": "Train/Loss/N_mag_mean",
+        "checkpoint_monitor_mode": "min",
+        "checkpoint_every_n_epochs": 1,
+        # "early_stop_monitor": "Validation/Loss/N_mag_mean", # TODO: Should probably be validation if we are using validation
+        "early_stop_monitor": "Train/Loss/N_mag_mean",
+        "early_stop_min_delta": 10,
+        "early_stop_patience": 200, # TODO: Could be smaller for default dataset
+        "num_sanity_val_steps": None, # TODO: For debugging long sanity checking
+        "log_every_n_steps": 1,
+        "n_vis_seq": 8, # Number of sequences to visualize during training
+        # Network Parameters
+        'd_model': 12,
+        'num_heads': 2,
+        'num_layers': 2,
+        'dim_feedforward': 20,
+        'dropout': 0.1,
+        'pos_encoding': 'fixed',
+        'activation': 'gelu',
+        'normalization_layer': 'LayerNorm',
+        'freeze': False,
+        'feat_keys': [
+                "q1", # Regular scaling
+                "q2", # Regular scaling
+                "q3", # Regular scaling
+                "q4", # Regular scaling
+                "q1_dot", # Regular scaling
+                "q2_dot", # Regular scaling
+                "q3_dot", # Regular scaling
+                "q4_dot", # Regular scaling
+                "track_vel", # Regular scaling
+                "chassis_position", # Transformed into frame aligning with starting yaw of the vehicle then made relative to that starting postion (i.e. chassis start frame C0)
+                # "chassis_orientation", # Relative to starting yaw of the vehicle (i.e. chassis start frame C0) (don't pull out roll and pitch)
+                "chassis_linear_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+                # "chassis_angular_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+                "chassis_relative_linear_velocity",  # Regular scaling
+                "chassis_relative_angular_velocity", # Regular scaling
+                # Not including blade data because it is implicit in the q1-4 and q1_dot-4_dot data when combined with the chassis data and vehicle kinematics
+                # However, do need this data to obtain the velocity of the blade for the FEE scaling. See FEE.py for example of how to do this. Should
+                # Be able to reproduce this for chassis data as well to get chassis start frame C0
+                # "blade_position",
+                # "blade_orientation",
+                # "blade_linear_velocity", # Part of known data, but Transform into blade FEE frame using blade_position and blade_orientation measurements (see FEE.py)
+                # "blade_angular_velocity",
+                # "blade_relative_linear_velocity",  # Regular scaling
+                # "blade_relative_angular_velocity",  # Regular scaling
+                "engine_speed",  # Regular scaling
+                # "cutting_force", # part of known data
+                # "soil_weight", # part of known data
+                # These are already relative to the surface of the soil
+                "blade_map_roll",  # Regular scaling
+                "blade_map_pitch", # Regular scaling
+                "blade_map_height", # Regular scaling
+                "blade_height" # Regular scaling
+            ],
+        'sample_len': 60,
+        't_reduction': 6,
+        'pred_len': 30,
+        'physics_infused': True, # Enable physics infused model
+        'add_end2end': True, # Add end2end/residual force
+        'add_uncertainty': True, # Enable uncertainty for FEE params
+        'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
+        'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma', 'c_a'],
+        'fixed_learnable_FEE_params': [ ], # These are the parameters that are fixed and learnable
+        'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
+        'apply_extra_em_transform': False, # Currently will take a square root of the extra_int_net_FEE_params
+        'beta_from_phi': True, # If true then beta will be estimated from phi using pi/4-.5*phi
+        'residual_FEE_params': ['d', 'beta', 'alpha', 'rho'], # Designates an parameter in unknown_FEE_params to be computed as a residual from the known parameters # test with and without s_q
+        'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'vz', 'gamma', 'c_a'], # not trying w or s_q
+        'loss_weights': None,
+        'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
+        'notes' : [ "Testing out modifications to model for CTL data",
+                    ]
+    }
+
+    train, val, test, full = create_splits(data_dir=hparams.get("data_dir",'./data/debug_dataset_loader'),
+                                    test_fraction = hparams.get("test_fraction", 0.3),
+                                    val_fraction_of_train = hparams.get("val_fraction_of_train", 0.1),
+                                    soil_type_test_holdout=hparams['soil_type_test_holdout'],
+                                    EM_data=hparams.get("EM_data", False))
     
-    std_tfd, mean_tfd = std_mean(train_dataloader_tfd)
+    # Code here mostly taken from _build_transforms(self, data=None, mean=None, std=None, ranges=None, FEE_Metadata_std=None):
+    # and working through details here
+    # Test with training data for now
+    data = train
+    mean=None
+    std=None
+    ranges=None
+    FEE_Metadata_std = None
 
-    for key in std_tfd.keys():
-        print("Key: {}".format(key))
-        print("Unnormalized std: {}, Normalized std: {}".format(std[key], std_tfd[key]))
-        print("Unnormalized mean: {}, Normalized mean: {}".format(mean[key], mean_tfd[key]))
+    # CTLREVIEW - Will need to change these transforms to use new classes for CTL
+    removeEMMetadata = RemoveEMMetadata(EM_data=hparams.get("EM_data", False))
+    #corrDataset = CorrectDataset(remove_gravity=hparams.get("remove_gravity", False)) # should not be inverted later
+    #posRel = MakePositionRelative(hparams.get("old_pos", True))
+    CTLTransform = TransformCTLData()
+    #data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel])
+    data_transform = transforms.Compose([removeEMMetadata, CTLTransform])
+    metadata_FEE_param_names = get_metadata_FEE_param_names()
+    # For extr integration network parameters use data to compute normalization
+    extra_int_net_FEE_params = hparams.get("extra_int_net_FEE_params", [])
 
-    td = train_data[10]['position']
+    if data is None:
+        if hparams.get("add_uncertainty", False):
+            assert FEE_Metadata_std is not None, "FEE_Metadata_std must be provided if add_uncertainty is True and no data is provided"
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=hparams.get("correct_friction_angles", False), pred_len=hparams["pred_len"], vel_filter_window=hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=hparams.get("EM_data", False), old_pos=hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=hparams.get("apply_extra_em_transform", False))
+    else:
+        # Create temporary datasets and dataloders to compute the mean and std of the data if 
+        FEEClipBounds, FEERegBounds, FEERanges = build_FEELimits(metadata_FEE_param_names)
+        # Should maybe consider not filtering velocity here if using it for std calcs... but not worrying about for now
+        metadata_transform = TransformMetadata(metadata_FEE_param_names, correct_friction_angles=hparams.get("correct_friction_angles", False), pred_len=hparams["pred_len"], vel_filter_window=hparams.get("vel_filter_window", 5), s_q_default=hparams.get("s_q_default", 0.5), EM_data=hparams.get("EM_data", False), old_pos=hparams.get("old_pos", True), extra_EM_metadata_keys=hparams.get("extra_int_net_FEE_params", []), apply_extra_em_transform=hparams.get("apply_extra_em_transform", False))
+        train_data_unnorm = DozerSoilDataset(data, sample_len=hparams['sample_len'], pred_len=hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=hparams.get("EM_data", False), extra_EM_metadata_keys=extra_int_net_FEE_params)
+        train_dataloader = DataLoader(train_data_unnorm, batch_size=hparams.get("batch_size", 100))
+        params_to_compute_stats = metadata_FEE_param_names.copy()
 
-    tdt = train_data_tfd[10]['position']
-    np.all(np.equal(td,tdt))
+        ranges = FEERanges
+        if extra_int_net_FEE_params != []:
+            params_to_compute_stats += extra_int_net_FEE_params
+        std, mean, range = batch_std_mean_rng(train_dataloader, params_to_compute_stats)
+        for param in extra_int_net_FEE_params:
+            ranges[param] = range['metadata'][param]
 
-    debug = true
+        # If we are estimating the uncertainty of the FEE parameters then we need to build the metadata transform with the variances
+        # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
+        if hparams.get("add_uncertainty", False):
+            FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
+            metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=hparams.get("correct_friction_angles", False), pred_len=hparams["pred_len"], vel_filter_window=hparams.get("vel_filter_window", 5), s_q_default=hparams.get("s_q_default", 0.5), EM_data=hparams.get("EM_data", False), old_pos=hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=hparams.get("apply_extra_em_transform", False))
+            force_covar_ranges = build_force_covar_ranges(std, physics_infused=hparams.get("physics_infused", False))
+            ranges = {**ranges, **force_covar_ranges}
+        # Add in the end2end parameter normalizations if we are using them
+        if hparams.get("add_end2end", False):
+            std, mean, end2end_covar_ranges = build_end2end_norms(std, mean, add_end2end_uncertainty=hparams.get("add_end2end_uncertainty", False))
+            ranges = {**ranges, **end2end_covar_ranges}
+
+
+    same_norm_keys_dict = build_same_norm_keys_dict()
+
+    # Now build the transforms
+    normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=hparams.get("accelerator", "auto"))
+    inverse_normalize_transform = InverseNormalize(mean, std, ranges, hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=hparams.get("accelerator", "auto"))
+    #data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
+    data_transform = transforms.Compose([removeEMMetadata, CTLTransform, normalize_transform])
+    inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
+    # if data is None:
+    #     return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
+    # else:
+    #     return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges, mean, std, FEE_Metadata_std
+
+
+
+
+
+
+    # Test out the transforms
+    # metadata_transform = TransformMetadata(correct_friction_angles=True)
+    # data_transform = TransformDozerSoil()
+    # train_data = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform)
+    # ind = 0
+    # train_dataloader = DataLoader(train_data, batch_size=len(train_data))
+    # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data)//4)
+    # # train_dataloader_batch = DataLoader(train_data, batch_size=len(train_data))
+    # std, mean = std_mean(train_dataloader)
+    # std_b, mean_b, rng_b = batch_std_mean_rng(train_dataloader_batch)
+    # print("Full and Batch methods return the same Normalization: {}".format(np.all(np.equal(std['position'],std_b['position']))))
+    # data_transform_n = transforms.Compose([TransformDozerSoil(),
+    #                                     NormalizeDozerSoil(mean, std)])
+    # train_data_tfd = DozerSoilDataset(train, metadata_transform=metadata_transform, data_transform=data_transform_n)
+    # train_dataloader_tfd = DataLoader(train_data_tfd, batch_size=len(train_data_tfd))
+    
+    # std_tfd, mean_tfd = std_mean(train_dataloader_tfd)
+
+    # for key in std_tfd.keys():
+    #     print("Key: {}".format(key))
+    #     print("Unnormalized std: {}, Normalized std: {}".format(std[key], std_tfd[key]))
+    #     print("Unnormalized mean: {}, Normalized mean: {}".format(mean[key], mean_tfd[key]))
+
+    # td = train_data[10]['position']
+
+    # tdt = train_data_tfd[10]['position']
+    # np.all(np.equal(td,tdt))
+
+    debug = True

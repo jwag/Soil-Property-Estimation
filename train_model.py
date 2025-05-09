@@ -1119,6 +1119,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
         return train_data, val_data, test_data, full_data, train_vis_data, val_vis_data, test_vis_data
     
     def _build_transforms(self, data=None, mean=None, std=None, ranges=None, FEE_Metadata_std=None):
+        # CTLREVIEW - Will need to change these transforms to use new classes for CTL
         removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
         corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
         posRel = MakePositionRelative(self.hparams.get("old_pos", True))
