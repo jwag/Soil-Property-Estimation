@@ -302,6 +302,7 @@ def unchunk_data(data):
         if completion_percent >= print_update:
             print_update += 0.1
             print("Unchunked Batch: {}/{} = {}%".format(b, N_batch, completion_percent*100))
+        # CTLREVIEW - replace position with another key
         N = len(input['position']) # Number of samples in the batch
         for i in range(N): # loop through samples in batch
             # This is the next element in the sequence
@@ -1217,9 +1218,16 @@ class TransformMetadata(object):
             # We need to transform this blade velocity into a coordinate frame with the z axis aligned with the world z axis
             # and the x axis aligned with the projection of the blade x axis onto the world xy plane. Let us refer to this new frame
             # as the FEE frame F.
-            T_FM = get_FEE_transform(data['blade_position'], data['blade_orientation'])
+            # Given how we chunk the data into sample_len chunks with pred_len sweeps, and the fact that the real sweep data is sometimes shorter than pred_len,
+            # and is therefore padded, we use the valid_pred_len to ensure this padding doesn't affect the training negatively. We want to obtain the velocity
+            # with respect to the FEE frame F as defined as the pose at the beginning of the unpadded sweep starting at data['metadata']['valid_pred_len']
+            # from the end of the sample.
+            sweep_start = data['metadata']['valid_pred_len']
+            T_FM = get_FEE_transform(data['blade_position'][-sweep_start], data['blade_orientation'][-sweep_start])
+            # Extract the rotation matrix and ensure it is broadcasted correctly
+            R_FM = T_FM[0, :3, :3]  # Extract the 3x3 rotation matrix from the first transform
             # Transform the velocity into the FEE frame
-            vel_F = np.einsum('ijk,ik->ij', T_FM[:, 0:3, 0:3], vel_M)
+            vel_F = np.einsum('ij,kj->ki', R_FM, vel_M)
         else:
             raise Exception("No velocity data found in the dataset")
         
@@ -1627,11 +1635,16 @@ class TransformCTLData(object):
 
     def __call__(self, sample):
         if 'T_C0M' in sample['metadata']:
-            raise Exception('Chassis start frame transform T_C0M already in metadata. Cannot make data relative')
+            raise Exception('Chassis start frame transform T_C0M already in metadata. CTL Data already transformed')
         
+        # NOTE: This data is transformed with respect to the pose at the beginning of the sample_len not the beginning of the sweep...
+        #       The velocity in the metadata is transformed with respect to the start of the sweep. AND if the sweep has been padded
         # We need to transform these chassis observations into a coordinate frame with the z axis aligned with the world z axis
         # and the x axis aligned with the projection of the chassis x axis at the start of the sweep onto the world xy plane. Let us refer to this new frame
         # as the chassis start frame C0.
+        # We select the first pose of the chassis in the sample_len sequence to be the starting position and orientation of the chassis
+        # This is somewhat arbitrary as any index would work as long as it is the same for all data. We don't choose to use the valid_pred_len index
+        # as this will vary depending on the sweep in the case that some sweeps are padded.
         T_C0M = get_FEE_transform(sample['chassis_position'][0,:], sample['chassis_orientation'][0,:])
         R_C0M = T_C0M[:,0:3, 0:3]
                     
@@ -1648,6 +1661,13 @@ class TransformCTLData(object):
         sample['chassis_orientation'] = self.transform_orientation(R_C0M, sample['chassis_orientation'])
         sample['chassis_linear_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_linear_velocity'])
         sample['chassis_angular_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_angular_velocity'])
+
+        # Rename the cutting_force to cuttingForce
+        # TODO: need to transform the cutting force too! and it shoudl be with respect to the prediciton start
+        cutting_force = sample.pop('cutting_force', None)
+        if cutting_force is not None:
+            # Extract just the x and z
+            sample['cuttingForce'] = np.einsum('ijk,ik->ij', R_C0M, cutting_force)[:,[0,2]]
         return sample
 
 class InverseTransformCTLData(object):
@@ -1680,17 +1700,28 @@ class InverseTransformCTLData(object):
     def __call__(self, sample):
         if 'T_C0M' not in sample['metadata']:
             raise Exception('Chassis start frame transform T_C0M not in metadata. Cannot make data absolute')
-        
-        T_C0M = sample['metadata']['T_C0M']
-        R_C0M = T_C0M[:, 0:3, 0:3]
-        R_C0M_inv = np.linalg.inv(R_C0M)
-        L_C0M = T_C0M[:, 0:3, 3]
-        
+        device=sample['chassis_position'].device
+        T_C0M = torch.tensor(sample['metadata']['T_C0M'][0], dtype=torch.float32, device=device)  # Convert the single (4,4) matrix to a tensor and move it to the same device as the data
+        R_C0M = T_C0M[0:3, 0:3]  # Extract the rotation matrix (3,3)
+        R_C0M_inv = torch.linalg.inv(R_C0M)  # Invert the rotation matrix
+        L_C0M = T_C0M[0:3, 3]  # Extract the translation vector (3,)
+
         # Data to transform
-        sample['chassis_position'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_position'] - L_C0M)
-        sample['chassis_orientation'] = self.inverse_transform_orientation(R_C0M_inv, sample['chassis_orientation'])
-        sample['chassis_linear_velocity'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_linear_velocity'])
-        sample['chassis_angular_velocity'] = np.einsum('ijk,ik->ij', R_C0M_inv, sample['chassis_angular_velocity'])
+        # Apply the single transform to all (n,3) data
+        sample['chassis_position'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_position'] - L_C0M)
+        # TODO: Clean this up. This conversion stuff is ugly, but I don't have the time to fix it right now.
+        # Convert to numpy for transformation
+        chassis_orientation_np = sample['chassis_orientation'].cpu().numpy()
+        # Perform the inverse transformation
+        chassis_orientation_np = self.inverse_transform_orientation(R_C0M_inv.cpu().numpy(), chassis_orientation_np)
+        # Convert back to tensor and move to the original device
+        sample['chassis_orientation'] = torch.tensor(chassis_orientation_np, dtype=torch.float32, device=sample['chassis_orientation'].device)
+        sample['chassis_linear_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_linear_velocity'])
+        sample['chassis_angular_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_angular_velocity'])
+        # Don't transform cuttingForce back as it isn't needed downstream
+
+        return sample
+
 class DozerSoilDataset(Dataset):
     def __init__(self, dataset, sample_len=60, metadata_transform=None, data_transform=None, pred_len=10, EM_data=False, extra_EM_metadata_keys=[]):
         # TODO: Consider moving dataset to tensor and put of GPU to speed up training
@@ -1801,7 +1832,7 @@ class DozerSoilDataset(Dataset):
         for r, rec in enumerate(data):
             n_sweeps = len(rec['em_metadata'])
             # data_new = np.append(data_new, np.asarray([{} for _ in range(n_sweeps)]))
-            debug=1
+            sweeps_skipped = 0
             for s, sweep in enumerate(rec['em_metadata']):
                 step_sweep = sweep['step']
                 n_steps = len(step_sweep)
@@ -1810,30 +1841,37 @@ class DozerSoilDataset(Dataset):
                     # TODO: Could pad the sweep data with edge values, but for now just skip the sweep
                     # This shouldn't occur given how data is recorded with the startup period
                     warnings.warn("Not enough data prior to the sweep to feed the network. Skipping sweep {}/{} of recording {}".format(s,n_sweeps, r))
+                    if s != 0:
+                        # Putting this here for now, but it may not be a big problem. I just want the chance to debug this if it does occur
+                        raise Exception("Can only skip the first sweep.")
                     # This could mess up the reconstruction for plotting.... Might need to fix this on the recording level
+                    sweeps_skipped += 1
                     continue
                 # Only append if the sweep is long enough to be useful
                 data_new = np.append(data_new, np.asarray([{}]))
                 em_metadata = {}
                 for key in em_keys:
-                    # TODO: Consider modifying this to allow padding using prior sweep values if we have them
+                    # TODO: Consider modifying this to allow padding using prior sweep values if we have them 
                     em_metadata[key] = self.expand_em_metadata(sweep[key], pred_len, n_steps)
                 data_new[N]['em_metadata'] = em_metadata.copy()
                 # metadata = self.expand_metadata(rec['metadata'], pred_len, step_sweep[-1])
                 metadata = rec['metadata'].copy()
-                metadata['chunk'] = s # Set the chunk number to the sweep number
+                metadata['chunk'] = s - sweeps_skipped # Set the chunk number to the sweep number, but account for skipped sweeps
                 start_step = step_sweep[-1] - sample_len + 1 # start of the input observation data
                 end_step = step_sweep[-1] + 1
                 metadata['start_step'] = start_step
-                metadata['valid_pred_len'] = np.min([pred_len, n_steps])
+                metadata['valid_pred_len'] = np.min([pred_len, n_steps]) # This is needed because it is used as a mask for predictions during training
                 data_new[N]['metadata'] = metadata
                 for key in data_keys:
                     # TODO: Double check range here
                     data_new[N][key] = rec[key][start_step:end_step]
+                # The 'valid_pred_len' can be used to obtain the data at the begining of the real sweep data to properly transform the velocity
+                # into the blade frame of reference. This is done in the TransformMetadata class
+                # rec['chassis_position'][step_sweep[0]] == data_new[N]['chassis_position'][-data_new[N]['metadata']['valid_pred_len']]
                 N += 1
             debug=1
             if not data_new[- 1]:
-                warnings.warn("Last element of data_new is an empty dictionary.")
+                raise Exception("Data not appended correctly")
         return data_new
 
     # def expand_metadata(self, metadata, pred_len, end_step):
@@ -1876,7 +1914,7 @@ if __name__ == '__main__':
     hparams = {
         # Required hparams
         # Data Parameters
-        "data_dir": './data_mapping_ctl1_debug',
+        "data_dir": './data_mapping_ctl1_sweep_fix_raw_fix_debug',
         'correct_friction_angles': False,
         's_q_default': 1.0,
         'vel_filter_window': 5,
@@ -2043,12 +2081,26 @@ if __name__ == '__main__':
     inverse_normalize_transform = InverseNormalize(mean, std, ranges, hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=hparams.get("accelerator", "auto"))
     #data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
     data_transform = transforms.Compose([removeEMMetadata, CTLTransform, normalize_transform])
-    inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
+    inverse_data_transform = transforms.Compose([inverse_normalize_transform, InverseTransformCTLData()])
     # if data is None:
     #     return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
     # else:
     #     return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform, FEEClipBounds, FEERegBounds, ranges, mean, std, FEE_Metadata_std
-
+    debug=1
+    # Test out inverse transform
+    samp_ind = 0
+    noctltf = transforms.Compose([removeEMMetadata])
+    debug_data_notransform = DozerSoilDataset(data, sample_len=hparams['sample_len'], pred_len=hparams['pred_len'], metadata_transform=metadata_transform, data_transform=noctltf, EM_data=hparams.get("EM_data", False), extra_EM_metadata_keys=extra_int_net_FEE_params)
+    debug_data_samp = debug_data_notransform[samp_ind]
+    debug_data_t_dataset = DozerSoilDataset(data, sample_len=hparams['sample_len'], pred_len=hparams['pred_len'], metadata_transform=metadata_transform, data_transform=data_transform, EM_data=hparams.get("EM_data", False), extra_EM_metadata_keys=extra_int_net_FEE_params)
+    debug_data_t_samp = debug_data_t_dataset[samp_ind]
+    debug_data_t_inv = inverse_data_transform(debug_data_t_samp)
+    # Check that some of the data is close
+    keys = ['chassis_position', 'chassis_orientation', 'chassis_linear_velocity', 'chassis_angular_velocity']
+    for key in keys:
+        same_val = np.allclose(debug_data_samp[key], debug_data_t_inv[key].cpu().numpy(), atol=1e-6)
+        if not same_val:
+            warnings.warn("Data not close for key {}".format(key))
 
 
 

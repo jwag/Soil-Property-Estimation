@@ -348,7 +348,7 @@ if __name__ == "__main__":
     # use_manual_control = True
     # no_point_cloud = False
     PLOT = False # Plotting for Debugging
-    DIR_NAME = 'data_mapping_ctl1_sweep_fix/'
+    DIR_NAME = 'data_mapping_ctl1_sweep_fix_raw_fix/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
 
