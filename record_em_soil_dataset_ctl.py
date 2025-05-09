@@ -204,7 +204,7 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         os.remove(recording_filename)
     if recording_dict['em_metadata'].shape[0] == 0:
         warnings.warn("No FEE params were recorded. This is likely due to the soil being too hard or the blade not engaging the terrain.")
-        return
+        return env
     # elif recording_FEE_em_params['d_prime'].max() < min_cut_depth_to_record:
     #     warnings.warn("The blade did not engage the terrain. The maximum depth recorded was {}".format(recording_FEE_em_params['d'].max()))
     #     return
@@ -348,7 +348,7 @@ if __name__ == "__main__":
     # use_manual_control = True
     # no_point_cloud = False
     PLOT = False # Plotting for Debugging
-    DIR_NAME = 'data_mapping_ctl1/'
+    DIR_NAME = 'data_mapping_ctl1_sweep_fix/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
 
