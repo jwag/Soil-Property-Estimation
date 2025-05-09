@@ -303,7 +303,7 @@ def unchunk_data(data):
             print_update += 0.1
             print("Unchunked Batch: {}/{} = {}%".format(b, N_batch, completion_percent*100))
         # CTLREVIEW - replace position with another key
-        N = len(input['position']) # Number of samples in the batch
+        N = len(input['action']) # Number of samples in the batch
         for i in range(N): # loop through samples in batch
             # This is the next element in the sequence
             next_chunk = input['metadata']['chunk'][i]
@@ -1623,7 +1623,7 @@ class TransformCTLData(object):
 
         # Get the initial rotation matrix from the T_C0M transform which inverts the yaw
         # and rotates the x axis to be aligned with the world x axis
-        initial_inv = Rotation.from_matrix(R_C0M[0])
+        initial_inv = Rotation.from_matrix(R_C0M)
 
         # Apply to the whole sequence
         relative_rotations = initial_inv * rotations
@@ -1645,10 +1645,11 @@ class TransformCTLData(object):
         # We select the first pose of the chassis in the sample_len sequence to be the starting position and orientation of the chassis
         # This is somewhat arbitrary as any index would work as long as it is the same for all data. We don't choose to use the valid_pred_len index
         # as this will vary depending on the sweep in the case that some sweeps are padded.
-        T_C0M = get_FEE_transform(sample['chassis_position'][0,:], sample['chassis_orientation'][0,:])
-        R_C0M = T_C0M[:,0:3, 0:3]
-                    
-        sample['metadata']['T_C0M'] = T_C0M
+        T_C0M = get_FEE_transform(sample['chassis_position'][0,:], sample['chassis_orientation'][0,:])[0]
+        R_C0M = T_C0M[0:3, 0:3]
+
+        # Had to flatten this due to bad handling of multi-dimensional tensors in the metadata dict processing downstream
+        sample['metadata']['T_C0M'] = T_C0M.flatten()
         # Data to transform
         # "chassis_position", # Transformed into frame aligning with starting yaw of the vehicle then made relative to that starting postion (i.e. chassis start frame C0)
         # "chassis_orientation", # Relative to starting yaw of the vehicle (i.e. chassis start frame C0) (don't pull out roll and pitch)
@@ -1657,17 +1658,17 @@ class TransformCTLData(object):
 
         # TODO: Clean this up and use library to do the rotation and translation - Also verify that the get_FEE_transform function is removing the yaw correctly
         # I think this is correct and that these are all expressed in the world frame, but need to verify again
-        sample['chassis_position'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_position']) + T_C0M[:, 0:3, 3]
+        sample['chassis_position'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_position']) + T_C0M[0:3, 3]
         sample['chassis_orientation'] = self.transform_orientation(R_C0M, sample['chassis_orientation'])
-        sample['chassis_linear_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_linear_velocity'])
-        sample['chassis_angular_velocity'] = np.einsum('ijk,ik->ij', R_C0M, sample['chassis_angular_velocity'])
+        sample['chassis_linear_velocity'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_linear_velocity'])
+        sample['chassis_angular_velocity'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_angular_velocity'])
 
         # Rename the cutting_force to cuttingForce
         # TODO: need to transform the cutting force too! and it shoudl be with respect to the prediciton start
         cutting_force = sample.pop('cutting_force', None)
         if cutting_force is not None:
             # Extract just the x and z
-            sample['cuttingForce'] = np.einsum('ijk,ik->ij', R_C0M, cutting_force)[:,[0,2]]
+            sample['cuttingForce'] = np.einsum('ij,kj->ki', R_C0M, cutting_force)[:,[0,2]]
         return sample
 
 class InverseTransformCTLData(object):
@@ -1675,6 +1676,7 @@ class InverseTransformCTLData(object):
     Could extend for blade data as well, but not planning on including as features
     """
     def __init__(self):
+        self.transform_keys = ['chassis_position', 'chassis_orientation', 'chassis_linear_velocity', 'chassis_angular_velocity']
         return
 
     def inverse_transform_orientation(self, R_MC0, relative_eulers):
@@ -1698,27 +1700,40 @@ class InverseTransformCTLData(object):
         return eulers
 
     def __call__(self, sample):
-        if 'T_C0M' not in sample['metadata']:
-            raise Exception('Chassis start frame transform T_C0M not in metadata. Cannot make data absolute')
-        device=sample['chassis_position'].device
-        T_C0M = torch.tensor(sample['metadata']['T_C0M'][0], dtype=torch.float32, device=device)  # Convert the single (4,4) matrix to a tensor and move it to the same device as the data
-        R_C0M = T_C0M[0:3, 0:3]  # Extract the rotation matrix (3,3)
-        R_C0M_inv = torch.linalg.inv(R_C0M)  # Invert the rotation matrix
-        L_C0M = T_C0M[0:3, 3]  # Extract the translation vector (3,)
+        if any(key in sample for key in self.transform_keys):
+            if 'T_C0M' not in sample['metadata']:
+                raise Exception('Chassis start frame transform T_C0M not in metadata. Cannot make data absolute')
+            device=sample['chassis_position'].device
+            n_sweeps = sample['metadata']['T_C0M'].numel() // 16  # Number of sweeps in the T_C0M matrix
+            if n_sweeps > 1:
+                # If there are multiple sweeps, we need to apply to each
+                # TODO: This is tricky when called from generate_plots() as I would have to deal with all of the indexing to correct the positions
+                # using the logic where things where the data was un_chunked. Throwing a warning for now and will deal with if I need to later, but
+                # I dont' think this data actually gets used, so maybe could just remove it
+                # T_C0M = sample['metadata']['T_C0M'].view(n_sweeps, 4, 4)
+                warnings.warn("Multiple sweeps in T_C0M. This is not supported yet. CTLData NOT re-transformed!")
+                return sample
+            T_C0M = torch.tensor(sample['metadata']['T_C0M'], dtype=torch.float32, device=device)  # Convert the single (4,4) matrix to a tensor and move it to the same device as the data
+            T_C0M = T_C0M.view(4, 4)  # Reshape to (4,4)
+            R_C0M = T_C0M[0:3, 0:3]  # Extract the rotation matrix (3,3)
+            R_C0M_inv = torch.linalg.inv(R_C0M)  # Invert the rotation matrix
+            L_C0M = T_C0M[0:3, 3]  # Extract the translation vector (3,)
 
-        # Data to transform
-        # Apply the single transform to all (n,3) data
-        sample['chassis_position'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_position'] - L_C0M)
-        # TODO: Clean this up. This conversion stuff is ugly, but I don't have the time to fix it right now.
-        # Convert to numpy for transformation
-        chassis_orientation_np = sample['chassis_orientation'].cpu().numpy()
-        # Perform the inverse transformation
-        chassis_orientation_np = self.inverse_transform_orientation(R_C0M_inv.cpu().numpy(), chassis_orientation_np)
-        # Convert back to tensor and move to the original device
-        sample['chassis_orientation'] = torch.tensor(chassis_orientation_np, dtype=torch.float32, device=sample['chassis_orientation'].device)
-        sample['chassis_linear_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_linear_velocity'])
-        sample['chassis_angular_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_angular_velocity'])
-        # Don't transform cuttingForce back as it isn't needed downstream
+            # Data to transform
+            # Apply the single transform to all (n,3) data
+            sample['chassis_position'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_position'] - L_C0M)
+            # TODO: Clean this up. This conversion stuff is ugly, but I don't have the time to fix it right now.
+            # Convert to numpy for transformation
+            chassis_orientation_np = sample['chassis_orientation'].cpu().numpy()
+            # Perform the inverse transformation
+            chassis_orientation_np = self.inverse_transform_orientation(R_C0M_inv.cpu().numpy(), chassis_orientation_np)
+            # Convert back to tensor and move to the original device
+            sample['chassis_orientation'] = torch.tensor(chassis_orientation_np, dtype=torch.float32, device=sample['chassis_orientation'].device)
+            sample['chassis_linear_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_linear_velocity'])
+            sample['chassis_angular_velocity'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_angular_velocity'])
+            # Don't transform cuttingForce back as it isn't needed downstream
+            # Remove the T_C0M transform from the metadata so that we aren't confused about if the resulting data is relative or absolute
+            del sample['metadata']['T_C0M']
 
         return sample
 

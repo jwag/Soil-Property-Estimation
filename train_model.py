@@ -18,7 +18,8 @@ from import_dataset import create_splits, unchunk_data, extract_FEE_vs_rd, logva
                                         DozerSoilDataset, \
                                         NormalizeDozerSoil, InverseNormalize,\
                                         MakePositionRelative, MakePositionAbsolute, \
-                                        TransformMetadata, TransformMetadataWithVariances, CorrectDataset, RemoveEMMetadata
+                                        TransformMetadata, TransformMetadataWithVariances, CorrectDataset, RemoveEMMetadata, \
+                                        TransformCTLData, InverseTransformCTLData
 from DozerSoilPropEstNet import DozerSoilPropEstNet, CuttingForceLoss
 import warnings
 from FEE import FEE
@@ -1121,9 +1122,11 @@ class DozerSoilPropEstModel(pl.LightningModule):
     def _build_transforms(self, data=None, mean=None, std=None, ranges=None, FEE_Metadata_std=None):
         # CTLREVIEW - Will need to change these transforms to use new classes for CTL
         removeEMMetadata = RemoveEMMetadata(EM_data=self.hparams.get("EM_data", False))
-        corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
-        posRel = MakePositionRelative(self.hparams.get("old_pos", True))
-        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel])
+        # corrDataset = CorrectDataset(remove_gravity=self.hparams.get("remove_gravity", False)) # should not be inverted later
+        # posRel = MakePositionRelative(self.hparams.get("old_pos", True))
+        # data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel])
+        CTLTransform = TransformCTLData()
+        data_transform = transforms.Compose([removeEMMetadata, CTLTransform])
         metadata_FEE_param_names = get_metadata_FEE_param_names()
         # For extr integration network parameters use data to compute normalization
         extra_int_net_FEE_params = self.hparams.get("extra_int_net_FEE_params", [])
@@ -1152,7 +1155,7 @@ class DozerSoilPropEstModel(pl.LightningModule):
             # This doesn't affect the normalization of the input data (it may affect normalization of the metadata, but assuming range is used this should be fine)
             if self.hparams.get("add_uncertainty", False):
                 FEE_Metadata_std = build_FEE_Metadata_std(FEERanges, metadata_FEE_param_names)
-                metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=self.hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
+                metadata_transform = TransformMetadataWithVariances(metadata_FEE_param_names, FEE_Metadata_std, correct_friction_angles=self.hparams.get("correct_friction_angles", False), pred_len=hparams["pred_len"], vel_filter_window=self.hparams.get("vel_filter_window", 5), s_q_default=self.hparams.get("s_q_default", 0.5), EM_data=self.hparams.get("EM_data", False), old_pos=self.hparams.get("old_pos", True), extra_EM_metadata_keys=extra_int_net_FEE_params, apply_extra_em_transform=self.hparams.get("apply_extra_em_transform", False))
                 force_covar_ranges = build_force_covar_ranges(std, physics_infused=self.hparams.get("physics_infused", False))
                 ranges = {**ranges, **force_covar_ranges}
             # Add in the end2end parameter normalizations if we are using them
@@ -1164,8 +1167,10 @@ class DozerSoilPropEstModel(pl.LightningModule):
         # Now build the transforms
         normalize_transform = NormalizeDozerSoil(mean, std, ranges, get_metadata_FEE_param_names(), self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=self.hparams.get("accelerator", "auto"))
         inverse_normalize_transform = InverseNormalize(mean, std, ranges, self.hparams.get("metadata_norm_method", "range"), same_norm_keys_dict=same_norm_keys_dict, accelerator=self.hparams.get("accelerator", "auto"))
-        data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
-        inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
+        # data_transform = transforms.Compose([removeEMMetadata, corrDataset, posRel, normalize_transform])
+        # inverse_data_transform = transforms.Compose([inverse_normalize_transform, MakePositionAbsolute()])
+        data_transform = transforms.Compose([removeEMMetadata, CTLTransform, normalize_transform])
+        inverse_data_transform = transforms.Compose([inverse_normalize_transform, InverseTransformCTLData()])
         if data is None:
             return metadata_transform, metadata_FEE_param_names, data_transform, inverse_data_transform, normalize_transform, inverse_normalize_transform
         else:
@@ -1406,15 +1411,20 @@ def dataset_helper(dataset_shorthand):
         s_q_default = None
         EM_data = True
         old_pos = False
+    elif dataset_shorthand == 'CTL-debug1':
+        data_dir = './data_mapping_ctl1_sweep_fix_raw_fix_debug'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = None
+        EM_data = True
+        old_pos = False
     else:
         raise ValueError('Invalid dataset shorthand')
     return data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'Elevation-Mapping1_debug'
-    # dataset_shorthand = 'Elevation-Mapping1'
-    # dataset_shorthand = 'Vortex-default-thin-debug'
+    dataset_shorthand = 'CTL-debug1'
     data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -1441,7 +1451,7 @@ if __name__ == '__main__':
                     'Sigma_F_fee_contribxz_mae_reg': [[1.0, 0.25], [0.25, 0.5]] # May want to change this (even weight for xx, zz, xz) (0.5 for xz and zx due to averaging)
                     }
 
-    hparams = hparams = {
+    hparams = {
         # Required hparams
         # Data Parameters
         "data_dir": data_dir,
@@ -1452,8 +1462,8 @@ if __name__ == '__main__':
         'EM_data': EM_data,
         'old_pos': old_pos,
         'dataset_shorthand': dataset_shorthand,
-        'test_fraction': 0.1,
-        'val_fraction_of_train': 0.1,
+        'test_fraction': 0.3, # TODO: Turn back to .1 for both
+        'val_fraction_of_train': 0.3,
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
         'random_vis_state': 42, # For selecting Visualization ranges
@@ -1491,8 +1501,40 @@ if __name__ == '__main__':
         'activation': 'gelu',
         'normalization_layer': 'LayerNorm',
         'freeze': False,
-        'feat_keys': ['position', 'velocity', 'action'],#, 'surchargeForce'],
-        # 'feat_keys': ['cuttingForce'],
+        'feat_keys': [
+                "q1", # Regular scaling
+                "q2", # Regular scaling
+                "q3", # Regular scaling
+                "q4", # Regular scaling
+                "q1_dot", # Regular scaling
+                "q2_dot", # Regular scaling
+                "q3_dot", # Regular scaling
+                "q4_dot", # Regular scaling
+                "track_vel", # Regular scaling
+                "chassis_position", # Transformed into frame aligning with starting yaw of the vehicle then made relative to that starting postion (i.e. chassis start frame C0)
+                # "chassis_orientation", # Relative to starting yaw of the vehicle (i.e. chassis start frame C0) (don't pull out roll and pitch)
+                "chassis_linear_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+                # "chassis_angular_velocity", # Rotated into frame aligning with starting yaw of the vehicle (i.e. chassis start frame C0)
+                "chassis_relative_linear_velocity",  # Regular scaling
+                "chassis_relative_angular_velocity", # Regular scaling
+                # Not including blade data because it is implicit in the q1-4 and q1_dot-4_dot data when combined with the chassis data and vehicle kinematics
+                # However, do need this data to obtain the velocity of the blade for the FEE scaling. See FEE.py for example of how to do this. Should
+                # Be able to reproduce this for chassis data as well to get chassis start frame C0
+                # "blade_position",
+                # "blade_orientation",
+                # "blade_linear_velocity", # Part of known data, but Transform into blade FEE frame using blade_position and blade_orientation measurements (see FEE.py)
+                # "blade_angular_velocity",
+                # "blade_relative_linear_velocity",  # Regular scaling
+                # "blade_relative_angular_velocity",  # Regular scaling
+                "engine_speed",  # Regular scaling
+                # "cutting_force", # part of known data
+                # "soil_weight", # part of known data
+                # These are already relative to the surface of the soil
+                "blade_map_roll",  # Regular scaling
+                "blade_map_pitch", # Regular scaling
+                "blade_map_height", # Regular scaling
+                "blade_height" # Regular scaling
+            ],
         'sample_len': 60,
         't_reduction': 6,
         'pred_len': 30,
@@ -1509,51 +1551,7 @@ if __name__ == '__main__':
         'unknown_FEE_params_logvars': ['c', 'phi', 'delta', 'vz', 'gamma', 'c_a'], # not trying w or s_q
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
-        'notes' : [ "v0 - Debugging Training with New Dataset",
-                    "v1 - Increasing end2end weight to see we get better force ests for high rd.",
-                    "v2 - Reverting end2end weight. Setting higher z end2end weight only.",
-                    "v3 - Reverting back to original weights. Disabling delta estimation to see if that results in better z forces",
-                    "v4 - Now increasing the z end2end weight and the end2end overall weight while leaving delta known to see if phi ests get better for clay and loam.",
-                    "v5 - Leaving weights where they are at and adding delta back in. Hope to see better delta est and better phi and c est for sand and gravel at low end.",
-                    "v6 - Try turning up z force gain to see if we can force better estimation of delta and push it into a realm where phi and c are better.",
-                    "v7 - Turning up z force gain further.",
-                    "v8 - v7 was an improvement on parameter estiamtes. Increasing z force gain again by doubling.",
-                    "v9 - v8 was an improvement on parameter estiamtes. Now trying to reduce end2end z by increasing z weight for end2end.",
-                    "v10 - v9 was also an improvement on parameter estimates. Now increasing z force gain agian by doubling again to see if we can get lower z force errors for low rds.",
-                    "v11 - v10 helped with c substatially but made phi worse. Want to try to increase x force gain (x2) to see if we can get better phi ests while maintaining delta and c., but first disabling the delta_leq_phi loss because it is violated for correct phi values.",
-                    "v12 - disabling delta_leq_phi improved clay phi, but made c, delta, worse. and made all ests worse for other soils. Trying increasing x force gain by 2x. Also fixed force error plot labels.",
-                    "v13 - Lookign at v12 vs v9 we see better phi, c, and delta in the metrics. Going to try and increase end2endz weight to replicate. although 9 had delta_leq_phi enabled pushing phi up and delta down a bit.",
-                    "v14 - v13 made delta substantially better and c a bit better, but made phi worse overall. Reverting weights to v9, but leaving delta_leq_phi disabled. Also Big change to invalidate in loss to only use end2end.",
-                    "v15 - v14 did well on clay, but phi was bad for the others. Needs tuning, but for now trying changing end2end loss invalidation to d < 0.05. Hope this allows model to focus on lower rds when physics is working properly.",
-                    "v16 - Starting back at v0 loss weights, but with changes to loss function (no delta_leq_phi, end2end loss invalidation for d<0.05, invalid loss for just end2end not full cuttingForce).",
-                    "v17 - This looks similar to v0 results now. Going to try and increase the end2end weight to see if we can get better delta and c without making phi worse.",
-                    "v18 - Debugging adding res params for alpha, Q, w, rho. (slight change to rho range normalization)",
-                    "v19 - Enabed Q res as an intial test.",
-                    "v20 - Turning off Q res to get a baseline. Should start the same as v18.0,"
-                    "v21 - Enabling Q res again but with added .05 mse reg loss.",
-                    "v22 - v21, didn't have much of an effect. Trying to increase Q res reg to 0.2.",
-                    "v23 - Instead of Q res use s_q.",
-                    "v24 - v23 had much better delta and somewhat beter phi, but worse c. Changing s_q normalization range, and enabling Q res again, but with doubling Q mse gain. Also enabling Q variance est.",
-                    "v25 - Don't like fact that Q_res is just a constant offset. Disabling Q_res and allowing s_q to vary from .3-.7.",
-                    "v26 - Turning off s_q and adding alpha, rho res with .1 mse reg and variance est.",
-                    "v27 - disabling alpha, rho, Q variance est. and decreasing alpha, rho res reg to .05. Want to see if varainces look better for c and phi and if there are improvements in param ests at all or this makes it worse.(Best Run Yet)",
-                    "v28 - Trying adding var_alpha_t, var_alpha_perp_t, var_d_t, var_d_perp_t to the extra_int_net_FEE_params. Want to see if network is more discerning where it changes geom params.",
-                    "v29 - Trying now by using std instead of var for the extra_int_net_FEE_params to see if scaling has an effect.",
-                    "v30 - v29 was a bit worse, but that might just be initialization differences. Now trying to see if we can get rid of gamma. (interrupted trial, at 5 epoch, but still looks good. may need to add unc est.)",
-                    "v31 - Testing with s_q as a fixed learnable param (to better handle learning on real platform) and residual to allow for some surcharge compensation.",
-                    "v32 - Adding gamma unc. Changed s_q range for plotting, but will increase clipping reg gain effectively. increased reg bounds from 0-.6 to 0-1.",
-                    "v33 - Debugging constant gamma variance estimation. Setting rtol in jacobian inverse to 1e-15 from 1e-2. Essentially reducing the size of the approximate nullspace.",
-                    "v34 - Determined this is Jacobian related and related to rtol. Doing more debugging with scale_only for null parameters.",
-                    "v35 - Got Nullspace stuff working a bit better, but still not happy. Now trying to make sure that adding a residual parameter as a logvar means nullspace logvar is not used for that param.",
-                    "v36 - Happy enough with nullspace unc. Essentially the same as before. Now trying adding c_a as a parameter to estimate with logvar est.",
-                    "v37 - c_a estimates weren't bad. Try running for longer this time and change the seed/random_state.",
-                    "v14debug - verify no cross contamination between known and unknown metadata.",
-                    "v38 - Testing again with change to end2end invalid loss. Same config as 37 otherwise, but also changed random state.",
-                    "v39 - Upping F mag loss, lowering end2end loss to see if we can get better force error and improve phi param ests.",
-                    "v40 - v39 was better with phi, c. delta was worse, s_q ended up at .98, alpha and rho were very close to EM values. unc are allright. Try setting s_q to 1(not estimating) and increasing end2end weight.", 
-                    "v41 - v40 was great. Now trying to add Q residual back in along with logvar for Q.  -Not great. ended early",
-                    "v42 - Debugging saving normalization params."
-                    "v43 - Trying to debug gpu cpu issues."
+        'notes' : [ "Testing out modifications to model for CTL data",
                     ]
     }
 
