@@ -343,24 +343,29 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'record'
+    RECORD_MODE = 'reprocess_one'
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
-    PLOT = False # Plotting for Debugging
-    DIR_NAME = 'data_mapping_ctl1_sweep_fix_raw_fix/'
+    PLOT = True # Plotting for Debugging
+    # DIR_NAME = 'data_mapping_ctl1_sweep_fix_raw_fix/'
+    DIR_NAME = 'test_FEE_index/'
     RAW_DIR_NAME = DIR_NAME + 'raw/'
+    REPROCESSED_SUFFIX = '_reprocessed/'
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-04-13--2111.40'
 
     # moved forward in x straight for a while, then turned to left to 90 deg in slow sweep, pushed forward for a bit, then backed up,
     # angled a bit further to the left then pushed forward (hit bump and blade ran into ground prettty deep then recovered) continued forward
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-05--1429.56'
-    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-05--1624.47'
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-0_depth-0.2_vel-0.76_2025-05-09--0441.56'
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-10--2040.11' # flat 15 sec test
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-50_depth-0.1_vel-0.76_2025-05-10--2127.22' # flat 15 sec test but with 50% density
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-70_depth-0.1_vel-0.76_2025-05-10--2142.17' # flat 15 sec test but with 70% density
     playback_one_filename = filename_prefix + '.npz'
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 10 # 10 seconds
+    N_rec = 60 * 15 # 10 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 5
@@ -372,7 +377,7 @@ if __name__ == "__main__":
     # For resuming reprocessing
     file_start_number = 0
     if RECORD_MODE in ['reprocess', 'reprocess_one']:
-        NEW_DIR_NAME = DIR_NAME.rstrip('/') + '_reprocessed/'
+        NEW_DIR_NAME = DIR_NAME.rstrip('/') + REPROCESSED_SUFFIX
         if not os.path.exists(NEW_DIR_NAME):
             os.makedirs(NEW_DIR_NAME)
         else:
@@ -441,7 +446,7 @@ if __name__ == "__main__":
 
         # For resuming interrupted trials
         start_soil_type = "Loam"
-        start_relative_density = 10
+        start_relative_density = 70
         start_cut_depth = 0.1
         start_forward_velocity = 0.76
         start = True # Set to False to start at the start_ params

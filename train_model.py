@@ -251,10 +251,11 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
         else:
             rd_str = '{:0.2f}'.format(rd)
         est_err = torch.abs(est_vals - vx_vals)
-        est_err = est_err.unsqueeze(1)
+        est_err = est_err.unsqueeze(1).cpu()
         mean_error = torch.mean(est_err)
         param_stats = concat_stats(param_stats, mean_error, 'mean_error')
         if est_std is not None:
+            est_std = est_std.cpu()
             mean_est_std = torch.mean(est_std)
             param_stats = concat_stats(param_stats, mean_est_std, 'mean_est_std')
             # Fit a line to the data
@@ -291,9 +292,11 @@ def compute_FEE_param_stats_unc(FEE_params_dict, vx_FEE_params_dict, soil_key, p
         fig = None
         ax = None
 
-    Est_Vals = torch.tensor([])
+    first_key = next(iter(FEE_params_dict[soil_key][param_name]))
+    device = FEE_params_dict[soil_key][param_name][first_key].device
+    Est_Vals = torch.tensor([], device=device)
     Est_Std = None
-    Vx_Vals = torch.tensor([])
+    Vx_Vals = torch.tensor([], device=device)
     for rd in FEE_params_dict[soil_key]['relative_density']: # In here somewhere resume for plotting partial stds...
         rd_key = 'relative_density_{:0.2f}'.format(rd.item())
         rd_stats = torch.cat((rd_stats, rd.unsqueeze(0)), dim=0)
@@ -400,11 +403,11 @@ def plot_avg_FEE_param_preds(est_FEE_params_dict, vx_FEE_params_dict, FEERanges)
                 ylabel += ' $+\hat{\sigma}$'
             else:
                 std_val = est_vals_stats['std']
-            axs[i].errorbar(rd_stats, est_vals_stats['mean'], yerr=std_val, fmt='o', c='b', label='$\hat{\Theta}_u$')
+            axs[i].errorbar(rd_stats, est_vals_stats['mean'].cpu(), yerr=std_val.cpu(), fmt='o', c='b', label='$\hat{\Theta}_u$')
             # est_pl_handles.append(est_pl)
             # We don't have an actual ground truth beta for end2end
             if param_name not in  ['beta', 'end2endx', 'end2endz']:
-                axs[i].errorbar(rd_stats, vx_vals_stats['mean'], yerr=vx_vals_stats['std'], fmt='o', c='g', label='$\Theta_u$', alpha=0.7)
+                axs[i].errorbar(rd_stats, vx_vals_stats['mean'].cpu(), yerr=vx_vals_stats['std'].cpu(), fmt='o', c='g', label='$\Theta_u$', alpha=0.7)
                 # vx_pl = axs[i].scatter(rds, vx_vals, c='g', label='Vortex')
                 # vx_pl_handles.append(vx_pl)
             fontsize = 10
@@ -664,7 +667,7 @@ def plot_FEE_force_error_avgs_vs_rd(est_Forces_dict, vx_Forces_dict, no_end2end=
         sorted_rds = rds[sorted_indices]  # Sort the rds array
         for rd_i, rd in enumerate(sorted_rds):
             rd_key = 'relative_density_{:0.2f}'.format(rd.item())
-            F_err = truth_force[rd_key] - comp_force[rd_key]
+            F_err = (truth_force[rd_key] - comp_force[rd_key]).cpu()
             F_mae[rd_i] = torch.mean(torch.abs(F_err), dim=0)
         F_pl = axs[0].plot(sorted_rds, abs(F_mae[:,0])/f_x_max*100, marker=markers[f_i], ls=linestyles[f_i], c=colors[s])
         # Plot z component of force
@@ -1418,13 +1421,20 @@ def dataset_helper(dataset_shorthand):
         s_q_default = None
         EM_data = True
         old_pos = False
+    elif dataset_shorthand == 'CTL1':
+        data_dir = './data_mapping_ctl1_sweep_fix_raw_fix'
+        correct_friction_angles =  False
+        remove_gravity =  False
+        s_q_default = None
+        EM_data = True
+        old_pos = False
     else:
         raise ValueError('Invalid dataset shorthand')
     return data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos
 
 if __name__ == '__main__':
     # TODO: Load this from file
-    dataset_shorthand = 'CTL-debug1'
+    dataset_shorthand = 'CTL1'
     data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
@@ -1462,7 +1472,7 @@ if __name__ == '__main__':
         'EM_data': EM_data,
         'old_pos': old_pos,
         'dataset_shorthand': dataset_shorthand,
-        'test_fraction': 0.3, # TODO: Turn back to .1 for both
+        'test_fraction': 0.3, # TODO: Turn back to .1 for both  !!
         'val_fraction_of_train': 0.3,
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
@@ -1533,7 +1543,8 @@ if __name__ == '__main__':
                 "blade_map_roll",  # Regular scaling
                 "blade_map_pitch", # Regular scaling
                 "blade_map_height", # Regular scaling
-                "blade_height" # Regular scaling
+                "blade_height", # Regular scaling
+                # "action", # Regular scaling # Try adding this in
             ],
         'sample_len': 60,
         't_reduction': 6,
@@ -1542,6 +1553,7 @@ if __name__ == '__main__':
         'add_end2end': True, # Add end2end/residual force
         'add_uncertainty': True, # Enable uncertainty for FEE params
         'add_end2end_uncertainty': False, # Independently enable uncertainty for end2end/residual force
+        # TODO: remember to change the fee_index.py values when params are added or removed
         'unknown_FEE_params': ['c', 'phi', 'delta', 'd', 'beta', 'alpha', 'rho', 'gamma', 'c_a'],
         'fixed_learnable_FEE_params': [ ], # These are the parameters that are fixed and learnable
         'extra_int_net_FEE_params': ['var_alpha_t', 'var_alpha_perp_t', 'var_d_t', 'var_d_perp_t'],
@@ -1552,18 +1564,25 @@ if __name__ == '__main__':
         'loss_weights': loss_weights,
         'loss_type': 'mae-nll', # 'mae' or 'mse' or 'nll' or 'mae-nll'
         'notes' : [ "Testing out modifications to model for CTL data",
+                    "v0 - just testing out in debug mode",
+                    "v1 - with alpha as recorded",
+                    "v2 - with hacky -18.3 deg alpha offset",
+                    "v3 - same but rho not alpha... oops - Best model so far!!!!!!!!",
+                    "v4 - with rho correction in and delta assumed to be fixed and learnable",
+                    "v5 - with rho correction in and delta assumed to be known",
                     ]
     }
 
     # task = ['train', 'eval'] # ['train', 'test', 'eval', 'resume-train']
     task = ['resume-train','eval']
     task = ['eval']
-    task = ['train']
+    task = ['train', 'eval']
     
 
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
-    dataset_shorthand_eval = 'Elevation-Mapping1'; version_eval = 42; d_eval = 0.2; Q_eval = 0.0; w_eval=3.164; alpha_eval=0.0; rho_eval=1.39626
+    ## Remember to change back rho/alpha offset before running
+    dataset_shorthand_eval = 'CTL1'; version_eval = 4; d_eval = 0.2; Q_eval = 0.0; w_eval=1.850; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1

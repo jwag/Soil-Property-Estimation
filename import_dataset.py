@@ -331,7 +331,8 @@ def clip_FEE_params(FEE_params, FEEClipBounds, invalidation_params):
     # and return the clipped parameters along with an index of which samples had clipped parameters
     FEE_params_keys = list(FEE_params.keys())
     FEE_params_clipped = copy.deepcopy(FEE_params)
-    valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool)
+    device = FEE_params[FEE_params_keys[0]].device
+    valid = torch.ones(FEE_params[FEE_params_keys[0]].shape, dtype=torch.bool, device=device)
     # Note that we are using the FEEClipBounds not the FEERegBounds here meanning that d is 
     # clipped to be > 0 and the FEE is deemed invalid if d < 0. This is what we want because
     # we don't want the plotting to show the FEE parameters for only valid model configurations
@@ -472,18 +473,20 @@ def extract_FEE_vs_rd(dz, preds, FEEClipBounds, param_invalidation_params=['d'],
         FEE_params_pred.update(FEE_params_unc_pred)
         # Add in end2end force if it is enabled
         if dz.hparams['add_end2end']:
-            end2end = output['end2end'].detach().cpu()
+            # end2end = output['end2end'].detach().cpu()
+            end2end = output['end2end'].detach()
             FEE_params_pred['end2endx'] = end2end[:,0]
             FEE_params_pred['end2endz'] = end2end[:,1]
         
         if run_forces:
             # Compute the derived FEE force from the pseudo ground truth
             pred_len = len(input['metadata']['Q'])
-            input['cuttingForce_FEE_beta_from_phi'] = torch.zeros(pred_len, 2, dtype=torch.float32)
+            in_device = input['metadata']['Q'].device
+            input['cuttingForce_FEE_beta_from_phi'] = torch.zeros(pred_len, 2, dtype=torch.float32, device=in_device)
             for i in range(pred_len):
                 vx_params = {}
                 for param in FEE_params_vx:
-                    vx_params[param] = FEE_params_vx[param][i]
+                    vx_params[param] = FEE_params_vx[param][i].cpu().numpy()
                 # Only using the beta derived from phi currently. Could add optimized method later, but it will be time consuming
                 # WARNING: FEE function doesn't currenlty clip the parameters, but is F=0 for d <= 0.
                 # TODO: could try to make this function support batched inputs
@@ -1228,6 +1231,10 @@ class TransformMetadata(object):
             R_FM = T_FM[0, :3, :3]  # Extract the 3x3 rotation matrix from the first transform
             # Transform the velocity into the FEE frame
             vel_F = np.einsum('ij,kj->ki', R_FM, vel_M)
+
+            # Hacky fix to correct alpha value
+            # Will have to comment back out for verison 1
+            metadata['rho'] -= 18.3*np.pi/180
         else:
             raise Exception("No velocity data found in the dataset")
         
@@ -1856,9 +1863,9 @@ class DozerSoilDataset(Dataset):
                     # TODO: Could pad the sweep data with edge values, but for now just skip the sweep
                     # This shouldn't occur given how data is recorded with the startup period
                     warnings.warn("Not enough data prior to the sweep to feed the network. Skipping sweep {}/{} of recording {}".format(s,n_sweeps, r))
-                    if s != 0:
+                    if s != sweeps_skipped:
                         # Putting this here for now, but it may not be a big problem. I just want the chance to debug this if it does occur
-                        raise Exception("Can only skip the first sweep.")
+                        raise Exception("Can only skip beginning sweeps.")
                     # This could mess up the reconstruction for plotting.... Might need to fix this on the recording level
                     sweeps_skipped += 1
                     continue
