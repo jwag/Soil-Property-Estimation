@@ -6,6 +6,7 @@ import os
 import time
 import warnings
 from CTL_ctrl import CTLBladeController, BulldozerCutController
+import keyboard # for manual control
 import yaml # from pyyaml package # TODO: Move loading of config to CTLBladeController class
 import re
 # Plotting
@@ -35,8 +36,43 @@ def get_action_array(action_dict):
                      np.squeeze(action_dict['Left_Track']),
                      np.squeeze(action_dict['Right_Track'])],  dtype=np.float32)
 
+def get_keyboard_action(track_x_vel, track_yaw):
+    dx = 0.05
+    dyaw = 0.01
 
-def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='default_filename.npz', PLOT=False, forward_velocity=0.5, cut_depth=0.1):
+    # Check for key presses
+    up = keyboard.is_pressed('up')
+    down = keyboard.is_pressed('down')
+    left = keyboard.is_pressed('left')
+    right = keyboard.is_pressed('right')
+
+    # Increment or decrement track_x_vel
+    if up:
+        track_x_vel += dx
+    elif down:
+        track_x_vel -= dx
+
+    # Increment or decrement track_yaw
+    if right:
+        track_yaw -= dyaw
+    elif left:
+        track_yaw += dyaw
+
+    # Roll over the track_yaw angle at -pi or pi
+    if track_yaw > np.pi + 0.01:
+        track_yaw -= 2 * np.pi
+    elif track_yaw < -np.pi - 0.01:
+        track_yaw += 2 * np.pi
+
+    # Clip track_x_vel to be between -1.0 and 1.0
+    track_x_vel = np.clip(track_x_vel, -1.0, 1.0)
+
+    raise_arm = keyboard.is_pressed('space')
+
+    return track_x_vel, track_yaw, raise_arm
+
+
+def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='default_filename.npz', PLOT=False, forward_velocity=0.5, cut_depth=0.1, keyboard_control=False):
     is_playback = env_options.get('playback', False)
     record_raw = env_options.get('record_raw', False)
     # EST_SOIL_PROPS = False # TODO: Add back in, but do it as configuring the underlying env
@@ -61,17 +97,28 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
     ctrl_params_file = os.path.join(config_dir, 'blade_controller.yaml')
     with open(ctrl_params_file, 'r') as file:
         ctrl_config = yaml.safe_load(file)
+    if keyboard_control:
+        # override the min_cut_height to be 0.5 to enable lifting when pressing space
+        ctrl_config['h_offset_config']['min_cut_height'] = 0.5
+        ctrl_config['h_offset_config']['max_dist_above_surface'] = 0.5
+        ctrl_config['j1_height_config']['x_des_limits'][1] = 0.5
+        ctrl_config['track_x_vel_config']['x_des_limits'][0] = -1.0
     # blade_ctrl = CTLBladeController(config=ctrl_config)
     data_collection_controller = BulldozerCutController(config=ctrl_config,
                                                         sample_time=1/60.0,
                                                         current_time=-1/60.0, # offset by one step to get the first command
                                                         seed=seed)
     
-    track_yaw_start = obs['chassis_orientation'][2]
+    track_yaw_des = obs['chassis_orientation'][2]
     # Randomize the blade roll and blade yaw at the start of the run
     # Leave the blade q2 at 0.0 for now to avoid too high of of cut angle
     # Use the desired track_x_vel, current chassis orientation, desired depth of cut as the other setpoints (i.e. not randomized)
-    data_collection_controller.set_random_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_start, h_des=-cut_depth, q2_des=0.0,)
+    if not keyboard_control:
+        # Randomize the blade roll and yaw
+        data_collection_controller.set_random_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_des, h_des=-cut_depth, q2_des=0.0,)
+    else:
+        # Set the setpoints to the desired values
+        data_collection_controller.set_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_des, h_des=-cut_depth, q2_des=0.0, roll_des=0.0, q4_des=0.0)
 
     action_samp = env.action_space.sample()
     action_array = get_action_array(action_samp)
@@ -145,9 +192,24 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
             if s > start_movement_delay_steps:
                 use_h_offset = True
                 randomize = True
+                # randomize = False # override for testing fee index
             else:
                 use_h_offset = False
                 randomize = False # Don't randomize the command during the first few steps
+            
+            if keyboard_control:
+                forward_velocity, track_yaw_des, raise_arm = get_keyboard_action(forward_velocity, track_yaw_des)
+                if raise_arm:
+                    h_des = 0.4
+                    use_h_offset = False
+                else:
+                    h_des = -cut_depth
+                    use_h_offset = True
+                data_collection_controller.set_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_des, h_des=h_des)
+                # Disable randomization when using keyboard control
+                randomize = False
+
+
             u1, u2, u3, u4, lt, rt = data_collection_controller.update( track_x_vel=track_x_vel, track_yaw=track_yaw, h=h_rel, roll=roll_rel,
                                                                         q1=q1, q2=q2, q3=q3, q4=q4,
                                                                         q1_dot=q1_dot, q2_dot=q2_dot, q3_dot=q3_dot, q4_dot=q4_dot,
@@ -343,7 +405,8 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'reprocess_one'
+    RECORD_MODE = 'record_one'
+    keyboard_control = True # Set to True to use keyboard control
     # TODO: Addd this capability later
     # use_manual_control = True
     # no_point_cloud = False
@@ -365,7 +428,7 @@ if __name__ == "__main__":
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 15 # 10 seconds
+    N_rec = 60 * 30 # 10 seconds
 
     # Configure the seeds for reproducibility
     rnd_seed = 5
@@ -493,7 +556,7 @@ if __name__ == "__main__":
                                            recorded_data_filename=full_raw_filename,
                                            render_mode=mode)
                         env = record_run(N=N_rec, env=env, seed=rnd_seed, env_options=env_options, PLOT=PLOT, recording_filename=recording_filename,
-                                         forward_velocity=forward_velocity, cut_depth=cut_depth)
+                                         forward_velocity=forward_velocity, cut_depth=cut_depth, keyboard_control=keyboard_control)
                         rnd_seed = None # Don't need to set the seed again
                         # Print percentage completion and number of trials
                         i += 1

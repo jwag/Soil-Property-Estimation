@@ -1472,8 +1472,8 @@ if __name__ == '__main__':
         'EM_data': EM_data,
         'old_pos': old_pos,
         'dataset_shorthand': dataset_shorthand,
-        'test_fraction': 0.3, # TODO: Turn back to .1 for both  !!
-        'val_fraction_of_train': 0.3,
+        'test_fraction': 0.1,
+        'val_fraction_of_train': 0.1,
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
         'random_vis_state': 42, # For selecting Visualization ranges
@@ -1570,6 +1570,7 @@ if __name__ == '__main__':
                     "v3 - same but rho not alpha... oops - Best model so far!!!!!!!!",
                     "v4 - with rho correction in and delta assumed to be fixed and learnable",
                     "v5 - with rho correction in and delta assumed to be known",
+                    "v6 - with rho corr, standard params, just decreasing the test and val set size",
                     ]
     }
 
