@@ -368,7 +368,8 @@ def plot_recorded_data(filename, env):
     data = data = np.load(filename, allow_pickle=True)
     # TODO: Rethink this...
     if env is not None:
-        env.unwrapped.plot_test(show=False)
+        # env.unwrapped.plot_test(show=False)
+        env.unwrapped.plot_ISTVS(disable_FEE_index=True, show=False)
     else:
         plt.figure()
 
@@ -409,7 +410,7 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'reprocess_one'
+    RECORD_MODE = 'reprocess_one' # 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     keyboard_control = True # Set to True to use keyboard control
     # TODO: Addd this capability later
     # use_manual_control = True
@@ -454,13 +455,32 @@ if __name__ == "__main__":
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1248.35' # Figure run hopefully (almost) - 2 reverse pass
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1323.31' # try again but DON't turn around (normalization issue in model. poses not being transformed correctly  I think) all forward
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1655.07' # single sweep at center of map (trying with q=0 now)
-    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1904.16' # trying 2 passes again - much better with pitch fix
-    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1916.20' # trying again multiple passes # right one I think
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1904.16' # trying 2 passes again - much better with pitch fix
+    
+    #short testing runs
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-14--0340.49'
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1655.07' # single sweep at center of map (trying with q=0 now)
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1132.16'  dont use for some reason...
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1136.07'
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1148.55' # screenshot end run .1 depth
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.0_vel-0.5_2025-05-15--1154.02' # zero depth screenshot
+    # all recordings before had incorrect final heightmap without merging of particles
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.0_vel-0.5_2025-05-15--1208.19' # with 0 depth command and fixed merging 14 sec
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1211.03' # with .1 depth command and fixed merging 7 sec
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1247.20' # 14 sec with reverse .1 depth
+
+    # Heightmap error plot run - REMEMBER TO DISABLE LIDAR - line 790 world: em_disable_lidar = True
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-15--1303.34'
+
+    # FEE Index run - REMEMBER TO ENABLE LIDAR - line 790 world: em_disable_lidar = False
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1916.20' # trying again multiple passes # right one I think
+
     playback_one_filename = filename_prefix + '.npz'
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 45 * (4) # 4ish sweeps
+    N_rec = 60* 14
+    # N_rec = 60 * 45 * (4) # 4ish sweeps
     # N_rec = 60 *45 *2 # 1 sweep
 
     # Configure the seeds for reproducibility
