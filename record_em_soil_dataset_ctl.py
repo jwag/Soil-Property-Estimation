@@ -37,7 +37,7 @@ def get_action_array(action_dict):
                      np.squeeze(action_dict['Right_Track'])],  dtype=np.float32)
 
 def get_keyboard_action(track_x_vel, track_yaw):
-    dx = 0.05
+    dx = 0.01
     dyaw = 0.01
 
     # Check for key presses
@@ -65,7 +65,8 @@ def get_keyboard_action(track_x_vel, track_yaw):
         track_yaw += 2 * np.pi
 
     # Clip track_x_vel to be between -1.0 and 1.0
-    track_x_vel = np.clip(track_x_vel, -1.0, 1.0)
+    # backup faster than move forward for obtaining map with interpretable FEE index
+    track_x_vel = np.clip(track_x_vel, -1.0, 0.5) # to avoid oscillations upon transitions
 
     raise_arm = keyboard.is_pressed('space')
 
@@ -99,9 +100,9 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
         ctrl_config = yaml.safe_load(file)
     if keyboard_control:
         # override the min_cut_height to be 0.5 to enable lifting when pressing space
-        ctrl_config['h_offset_config']['min_cut_height'] = 0.5
-        ctrl_config['h_offset_config']['max_dist_above_surface'] = 0.5
-        ctrl_config['j1_height_config']['x_des_limits'][1] = 0.5
+        ctrl_config['h_offset_config']['min_cut_height'] = 0.1
+        ctrl_config['h_offset_config']['max_dist_above_surface'] = 0.1
+        ctrl_config['j1_height_config']['x_des_limits'][1] = 0.1
         ctrl_config['track_x_vel_config']['x_des_limits'][0] = -1.0
     # blade_ctrl = CTLBladeController(config=ctrl_config)
     data_collection_controller = BulldozerCutController(config=ctrl_config,
@@ -200,11 +201,14 @@ def record_run(N=None, env=None, seed=None, env_options={}, recording_filename='
             if keyboard_control:
                 forward_velocity, track_yaw_des, raise_arm = get_keyboard_action(forward_velocity, track_yaw_des)
                 if raise_arm:
-                    h_des = 0.4
+                    h_des = 0.1
                     use_h_offset = False
+                    max_dist_above_surface = 0.1 # Set the max distance above surface to 0.1 to allow raising the blade
                 else:
                     h_des = -cut_depth
                     use_h_offset = True
+                    max_dist_above_surface = -0.0 # Set the max distance above surface to -0.05 to enforce cutting
+                data_collection_controller.max_dist_above_surface = max_dist_above_surface # This hacky, TODO: fix this
                 data_collection_controller.set_setpoints(track_x_vel_des=forward_velocity, track_yaw_des=track_yaw_des, h_des=h_des)
                 # Disable randomization when using keyboard control
                 randomize = False
@@ -405,7 +409,7 @@ if __name__ == "__main__":
     # Configure the Recording. Either 'record', 'record_one', 'reprocess', 'reprocess_one', 'playback_one'
     # Want ability to rercord a single run, multiple runs, recpocess a single run, reprocess multiple runs, or playback a single run
     # Playback would just be for plotting, using the recorded obs data not the raw data
-    RECORD_MODE = 'record_one'
+    RECORD_MODE = 'reprocess_one'
     keyboard_control = True # Set to True to use keyboard control
     # TODO: Addd this capability later
     # use_manual_control = True
@@ -421,14 +425,43 @@ if __name__ == "__main__":
     # angled a bit further to the left then pushed forward (hit bump and blade ran into ground prettty deep then recovered) continued forward
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-05--1429.56'
     # filename_prefix = 'debug_recording_obs_soil-Clay_rd-0_depth-0.2_vel-0.76_2025-05-09--0441.56'
-    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-10--2040.11' # flat 15 sec test
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-10--2040.11' # flat 15 sec test
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-50_depth-0.1_vel-0.76_2025-05-10--2127.22' # flat 15 sec test but with 50% density
     # filename_prefix = 'debug_recording_obs_soil-Loam_rd-70_depth-0.1_vel-0.76_2025-05-10--2142.17' # flat 15 sec test but with 70% density
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-14--0328.38'
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-14--0340.49'
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-14--0401.20'#10 to 65 with correct position
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.76_2025-05-14--0412.58' # 10 to 90, best one, but need to slow down, change scale of plots
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--0432.34' # 10 to 90 new best, slowed to .5 too hard and still too fast
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--0442.38' # 10 to 70, slowed to 0.5... Not much difference between strip and rest...
+    filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--0458.04' # BEST! Trying 10 to 100 but with clay and aiming for 0.5 but allowin backing up at -1, depth 0.1
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--0510.46' # better 10-100, clay, longer
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--1106.04' # 90 sec two seprate straight cuts 10-100 clay
+    filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--1121.03' # 10-100 clay two seprate straight cuts but with lower -.05 max dist above surface during non-raise arm
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--1133.29' # Now make it 2m wide instead of 3, 10-80 clay, max dist above surface 0.0
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.1_vel-0.5_2025-05-14--1147.12' # still clay 2m, 10-90, max depth above surface -0.05 again, 
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.3_vel-0.5_2025-05-14--1155.29' #try changing cut setpoint to .3
+    # filename_prefix = 'debug_recording_obs_soil-Clay_rd-10_depth-0.2_vel-0.5_2025-05-14--1202.04' #trying .2 with min height 0.0
+    # BELOW is the right combination for getting something meaningful with FEE index map
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1210.36' # going back to loam with .1 depth, 10-80, 0.0 min height
+    # Loam (appears to have most variation in the force with respect to relative density)
+    # starting at 10% going to 80% - not too hard so the blade can still cut, but significant enough to cause a change in the force
+    # max forward speed of 0.5 and make sure to have the vehicle reach this speed during the cut so that it doesn't stall out and oscillate the lift
+    # A desired depth of cut of 0.1m and a max dist above surface of 0.0m to keep the blade engaged
+    # perform multiple passes relatively perpendicular to the dense strip to get multiple estimates
+    # run for 45*4 to get 4 sweeps and start the vehicle out on one side to enable just moving in one direction
+    # Use version 8 of the trained model (with pitch correction and use of action in input)
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1248.35' # Figure run hopefully (almost) - 2 reverse pass
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1323.31' # try again but DON't turn around (normalization issue in model. poses not being transformed correctly  I think) all forward
+    # filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1655.07' # single sweep at center of map (trying with q=0 now)
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1904.16' # trying 2 passes again - much better with pitch fix
+    filename_prefix = 'debug_recording_obs_soil-Loam_rd-10_depth-0.1_vel-0.5_2025-05-14--1916.20' # trying again multiple passes # right one I think
     playback_one_filename = filename_prefix + '.npz'
     reprocess_one_filename = filename_prefix + '.pickle'
 
     # Not used during reprocessing or playback
-    N_rec = 60 * 30 # 10 seconds
+    N_rec = 60 * 45 * (4) # 4ish sweeps
+    # N_rec = 60 *45 *2 # 1 sweep
 
     # Configure the seeds for reproducibility
     rnd_seed = 5
@@ -509,9 +542,9 @@ if __name__ == "__main__":
 
         # For resuming interrupted trials
         start_soil_type = "Loam"
-        start_relative_density = 70
+        start_relative_density = 10
         start_cut_depth = 0.1
-        start_forward_velocity = 0.76
+        start_forward_velocity = 0.5
         start = True # Set to False to start at the start_ params
         if RECORD_MODE == 'record_one':
             soil_types = [start_soil_type]

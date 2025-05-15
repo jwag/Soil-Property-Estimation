@@ -1232,7 +1232,7 @@ class TransformMetadata(object):
             # Transform the velocity into the FEE frame
             vel_F = np.einsum('ij,kj->ki', R_FM, vel_M)
 
-            # Hacky fix to correct alpha value
+            # Hacky fix to correct rho value
             # Will have to comment back out for verison 1
             metadata['rho'] -= 18.3*np.pi/180
         else:
@@ -1665,7 +1665,7 @@ class TransformCTLData(object):
 
         # TODO: Clean this up and use library to do the rotation and translation - Also verify that the get_FEE_transform function is removing the yaw correctly
         # I think this is correct and that these are all expressed in the world frame, but need to verify again
-        sample['chassis_position'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_position']) + T_C0M[0:3, 3]
+        sample['chassis_position'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_position'] + T_C0M[0:3, 3])
         sample['chassis_orientation'] = self.transform_orientation(R_C0M, sample['chassis_orientation'])
         sample['chassis_linear_velocity'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_linear_velocity'])
         sample['chassis_angular_velocity'] = np.einsum('ij,kj->ki', R_C0M, sample['chassis_angular_velocity'])
@@ -1728,7 +1728,7 @@ class InverseTransformCTLData(object):
 
             # Data to transform
             # Apply the single transform to all (n,3) data
-            sample['chassis_position'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_position'] - L_C0M)
+            sample['chassis_position'] = torch.einsum('ij,kj->ki', R_C0M_inv, sample['chassis_position'])-L_C0M
             # TODO: Clean this up. This conversion stuff is ugly, but I don't have the time to fix it right now.
             # Convert to numpy for transformation
             chassis_orientation_np = sample['chassis_orientation'].cpu().numpy()

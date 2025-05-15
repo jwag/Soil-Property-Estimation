@@ -1438,7 +1438,7 @@ if __name__ == '__main__':
     data_dir, correct_friction_angles, remove_gravity, s_q_default, EM_data, old_pos = dataset_helper(dataset_shorthand)
     loss_weights = {'fee_param_range_reg_invalidate': 10.0,
                     'fee_param_range_reg': 1.0,
-                    'fee_param_logvar_range_reg': 0.1,
+                    'fee_param_logvar_range_reg': 0.1, # could try increasing this to get rid of too large variances
                     'd_res_mse_reg': 0.1, # possibly revert to 0.05
                     'beta_res_mse_reg': 0.05, # comment in our out to disable these res reg terms
                     'Q_res_mse_reg': 0.4,
@@ -1477,7 +1477,7 @@ if __name__ == '__main__':
         'soil_type_test_holdout': [None], # Must be capitalized [None, 'Clay', 'Loam', 'Sand', 'Gravel']
         'metadata_norm_method': 'range',
         'random_vis_state': 42, # For selecting Visualization ranges
-        'random_state': 3, # For Making training deterministic
+        'random_state': 4, # For Making training deterministic
         # Optional hparams
         "num_workers": 0, # Keep this at 0 because of windows bug
         "accelerator": "gpu",
@@ -1544,7 +1544,7 @@ if __name__ == '__main__':
                 "blade_map_pitch", # Regular scaling
                 "blade_map_height", # Regular scaling
                 "blade_height", # Regular scaling
-                # "action", # Regular scaling # Try adding this in
+                "action", # Regular scaling # Try adding this in
             ],
         'sample_len': 60,
         't_reduction': 6,
@@ -1571,6 +1571,10 @@ if __name__ == '__main__':
                     "v4 - with rho correction in and delta assumed to be fixed and learnable",
                     "v5 - with rho correction in and delta assumed to be known",
                     "v6 - with rho corr, standard params, just decreasing the test and val set size",
+                    "v7 - with rho corr, adding in action as a feature",
+                    "v8  -same as v7, just running agian because it died. changed random seed from 3 to 4 to see how stable it is",
+                    "v9 - attempting fix to chassis position transform",
+                    "v10 - I think I fixed it. trying for real now",
                     ]
     }
 
@@ -1583,7 +1587,7 @@ if __name__ == '__main__':
     # Config for loading a checkpoint. overrides hparams if not training.
     phys_inf_eval = True
     ## Remember to change back rho/alpha offset before running
-    dataset_shorthand_eval = 'CTL1'; version_eval = 4; d_eval = 0.2; Q_eval = 0.0; w_eval=1.850; alpha_eval=0.0; rho_eval=1.39626
+    dataset_shorthand_eval = 'CTL1'; version_eval = 10; d_eval = 0.1; Q_eval = 5000.0; w_eval=1.850; alpha_eval=0.0; rho_eval=1.39626
     # dataset_shorthand_eval = 'Vortex-default'
     # dataset_shorthand_eval = 'FEE-FY24'; version_eval = 7; d_eval = 0.1
     # dataset_shorthand_eval = 'Vortex-default-thin'; version_eval = 57; d_eval = 0.1
