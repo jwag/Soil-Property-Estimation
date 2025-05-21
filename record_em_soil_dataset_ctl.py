@@ -369,14 +369,17 @@ def plot_recorded_data(filename, env):
     # TODO: Rethink this...
     if env is not None:
         # env.unwrapped.plot_test(show=False)
-        env.unwrapped.plot_ISTVS(disable_FEE_index=True, show=False)
+        env.unwrapped.plot_ISTVS(disable_FEE_index=True, show=False) # for hm errror plots
+        # env.unwrapped.plot_ISTVS(disable_FEE_index=False, show=False) # For FEE index plots
     else:
         plt.figure()
 
 
     # Plotting FEE stuff
+    # Disabling temporarily
     em_metadata = data['em_metadata'][()]
     FEE.plot_FEE_ctl(data, em_metadata,  c1=10, vel_scaling=True, window_len = 10, s_q=1.0, override_sq=True)
+
     # TODO: Add plot for estimated FEE params and forces
     # FEE.plot_FEE_param_comparison(data, em_metadata, window_len=vel_filter_window, override_sq=True, s_q=1.0) # vel_scaling=True, override_sq=True, s_q=0.5)
     # FEE.plot_FEE_vs_measured(data)
