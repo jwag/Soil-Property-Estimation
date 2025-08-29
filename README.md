@@ -12,9 +12,9 @@ PYTHONPATH=C:\CM Labs\Vortex Studio 2024.9\bin
 
 1. First clone the repo and install the submodules
     ```bash
-    git clone git@public.git.erdc.dren.mil:erdc_robotics/earthmoving/soil-property-estimation.git
-    git checkout soil_mapping
-    git submodule update --init --recursive
+    git clone https://github.com/jwag/Soil-Property-Estimation.git
+    git checkout ISTVS2025
+    # git submodule update --init --recursive
     ```
 
 2. Setup a virtual environment.
